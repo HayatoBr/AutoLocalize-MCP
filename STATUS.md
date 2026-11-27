@@ -329,7 +329,9 @@ consolidação.
   evita criar `projects/<pasta-de-teste>` ao escanear `temp/`.
 - **Glossário aprovado nasce vazio** (semente fica no rascunho), então traduzir
   sem revisar `02_glossaries/glossary.json` perde consistência de termos.
-- Projetos ficam fora do git por escolha (dados de jogo); não há `.gitignore`.
+- Projetos ficam fora do git por escolha (dados de jogo): o `.gitignore` versiona
+  código/docs e exclui `projects/`, `temp/`, `node_modules/`, `tools/env/` e os
+  binários de `tools/` (só `tools/README.md` entra).
 
 ## 8. Convenção de manutenção (permanente)
 
