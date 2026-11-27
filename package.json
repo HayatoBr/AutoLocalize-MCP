@@ -1,0 +1,21 @@
+{
+  "name": "autolocalize-mcp",
+  "version": "0.12.0",
+  "description": "AutoLocalize-MCP — servidor MCP local para tradução autônoma de jogos (multi-projeto isolado, extração, strings hardcoded, repack; texturas 100% internas via ComfyUI com máscara poligonal e tipografia estilizada)",
+  "type": "module",
+  "main": "src/index.js",
+  "bin": {
+    "autolocalize-mcp": "src/index.js"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node tests/run-all.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "zod": "^3.25.76"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

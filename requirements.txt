@@ -1,0 +1,20 @@
+# Requisitos unificados do AutoLocalize-MCP (venv do projeto: tools/env)
+# Núcleo (extração): UnityPy sem dependências pesadas.
+UnityPy>=1.25,<2
+
+# Pipeline interno de texturas (scripts/textures/):
+# - PIL é obrigatório (máscara, alpha, render PT-BR com ç/ã/õ).
+# - opencv-python acelera a dilatação (fallback PIL MaxFilter se ausente).
+# - paddleocr + paddlepaddle dão o OCR de polígonos (sem eles, o pipeline
+#   marca needs_review em vez de inventar caixas — testes passam sem GPU).
+# - huggingface_hub dá resume no download do big-lama.pt (senão urllib direto).
+# - requests é opcional (o código usa urllib da stdlib).
+pillow>=10
+opencv-python>=4.8
+paddleocr>=2.7
+paddlepaddle>=2.6
+huggingface_hub>=0.20
+requests>=2.31
+
+# Visão local (fallback de LEITURA, nunca tradução): Ollama qwen3-vl:8b
+# Tradução de texto: Ollama qwen3.5:9b (fora deste requirements — servidor local).

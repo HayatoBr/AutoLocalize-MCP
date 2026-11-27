@@ -1,0 +1,19 @@
+{
+  "$comment": "Fallback: LaMa direto na textura inteira (sem Crop+Stitch). Usado quando TEXTURE_DISABLE_CROP_STITCH=1 ou quando o pacote comfyui-inpaint-cropandstitch nao esta instalado.",
+  "1": {
+    "class_type": "LoadImage",
+    "inputs": { "image": "__INPUT_IMAGE__", "upload": "input" }
+  },
+  "2": {
+    "class_type": "LoadImageMask",
+    "inputs": { "image": "__INPUT_MASK__", "channel": "red", "upload": "mask" }
+  },
+  "3": {
+    "class_type": "LaMaInpainting",
+    "inputs": { "image": ["1", 0], "mask": ["2", 0], "lama_model": "big-lama.pt", "dilate": 0 }
+  },
+  "4": {
+    "class_type": "SaveImage",
+    "inputs": { "images": ["3", 0], "filename_prefix": "__OUTPUT_PREFIX__" }
+  }
+}

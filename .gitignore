@@ -1,0 +1,20 @@
+# Dependências e ambientes locais (recrie com npm install / pip -r requirements.txt)
+node_modules/
+tools/env/
+__pycache__/
+*.pyc
+
+# Ferramentas de terceiros baixadas em tools/ (binários; instruções em tools/README.md)
+tools/*
+!tools/README.md
+
+# Dados de jogo e artefatos de trabalho (fora do git por escolha)
+projects/
+temp/
+
+# Metadados locais do app
+.freebuff/
+.cloud-attachments/
+
+# Logs e saídas locais
+*.log

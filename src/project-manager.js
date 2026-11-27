@@ -1,0 +1,678 @@
+/**
+ * Gerenciador de projetos isolados.
+ *
+ * Cada jogo traduzido vira um projeto em `projects/<slug>/`, com pastas por
+ * fase (01_extracted .. 06_build). Nada de misturar glossário/checkpoint/textura
+ * de jogos diferentes em `temp/workspace`.
+ *
+ * Resolução do projeto ativo (ordem):
+ *   1. argumento `project` da tool
+ *   2. env `AUTOLOCALIZE_PROJECT`
+ *   3. `projects/_active.json`
+ *   4. fallback legado `temp/workspace` (mantém compatibilidade; nada é criado)
+ *
+ * Espelho Python: `scripts/project_paths.py` (mesmas chaves de caminho).
+ */
+import fs from "node:fs";
+import path from "node:path";
+import { CONFIG, PROJECT_ROOT } from "./config.js";
+
+export const PROJECTS_DIR = CONFIG.projectsDir;
+export const ACTIVE_FILE = CONFIG.activeProjectFile;
+export const SHARED_DIR = path.join(PROJECTS_DIR, "_shared");
+export const SHARED_GLOSSARY = CONFIG.sharedGlossaryFile;
+
+/** Subpastas criadas em todo projeto novo. */
+export const PROJECT_SUBDIRS = [
+  "01_extracted",
+  "02_glossaries",
+  "03_translated",
+  "04_textures/original",
+  "04_textures/clean",
+  "04_textures/pt",
+  "04_textures/checkpoints",
+  "05_review",
+  "06_build",
+];
+
+/** Termos universais de UI gamer (PT-BR). Servem de semente, nunca sobrescrevem. */
+export const SHARED_GLOSSARY_SEED = [
+  ["Save", "Salvar"], ["Save Game", "Salvar Jogo"], ["Load", "Carregar"],
+  ["Load Game", "Carregar Jogo"], ["New Game", "Novo Jogo"], ["Continue", "Continuar"],
+  ["Settings", "Configurações"], ["Options", "Opções"], ["Quit", "Sair"],
+  ["Exit", "Sair"], ["Back", "Voltar"], ["Cancel", "Cancelar"],
+  ["Confirm", "Confirmar"], ["Accept", "Aceitar"], ["Yes", "Sim"], ["No", "Não"],
+  ["Start", "Iniciar"], ["Play", "Jogar"], ["Pause", "Pausa"], ["Resume", "Retomar"],
+  ["Restart", "Reiniciar"], ["Main Menu", "Menu Principal"], ["Inventory", "Inventário"],
+  ["Items", "Itens"], ["Equipment", "Equipamento"], ["Skills", "Habilidades"],
+  ["Stats", "Atributos"], ["Level", "Nível"], ["Experience", "Experiência"],
+  ["HP", "HP"], ["MP", "MP"], ["Health", "Vida"], ["Mana", "Mana"],
+  ["Stamina", "Vigor"], ["Gold", "Ouro"], ["Coins", "Moedas"], ["Potion", "Poção"],
+  ["Quest", "Missão"], ["Journal", "Diário"], ["Map", "Mapa"], ["Shop", "Loja"],
+  ["Buy", "Comprar"], ["Sell", "Vender"], ["Equip", "Equipar"], ["Use", "Usar"],
+  ["Drop", "Descartar"], ["Attack", "Ataque"], ["Defense", "Defesa"], ["Damage", "Dano"],
+  ["Strength", "Força"], ["Dexterity", "Destreza"], ["Intelligence", "Inteligência"],
+  ["Speed", "Velocidade"], ["Difficulty", "Dificuldade"], ["Easy", "Fácil"],
+  ["Normal", "Normal"], ["Hard", "Difícil"], ["Audio", "Áudio"], ["Video", "Vídeo"],
+  ["Controls", "Controles"], ["Language", "Idioma"], ["Subtitles", "Legendas"],
+  ["Credits", "Créditos"], ["Tutorial", "Tutorial"], ["Loading", "Carregando"],
+  ["Saving", "Salvando"], ["Game Over", "Fim de Jogo"], ["Victory", "Vitória"],
+  ["Defeat", "Derrota"], ["Warning", "Aviso"], ["Danger", "Perigo"],
+  ["Locked", "Bloqueado"], ["Unlocked", "Desbloqueado"], ["Empty", "Vazio"],
+  ["Full", "Cheio"],
+];
+
+const META_KEYS = ["name", "gameDir", "exePath", "engine", "sourceLang", "tone"];
+
+function nowIso() {
+  return new Date().toISOString();
+}
+
+/** "Gujian 3" -> "gujian-3"; tira acento, espaço e símbolo. */
+export function slugify(value) {
+  const slug = String(value ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 64)
+    .replace(/-+$/g, "");
+  if (!slug) throw new Error("slug inválido: use letras/números (ex.: gujian-1).");
+  return slug;
+}
+
+export function ensureProjectsRoot() {
+  fs.mkdirSync(SHARED_DIR, { recursive: true });
+  if (!fs.existsSync(SHARED_GLOSSARY)) {
+    const entries = SHARED_GLOSSARY_SEED.map(([source, target]) => ({ source, target, translate: true }));
+    fs.writeFileSync(
+      SHARED_GLOSSARY,
+      JSON.stringify({ meta: { kind: "shared-gamer-glossary", updatedAt: nowIso() }, entries }, null, 1),
+      "utf8",
+    );
+  }
+  if (!fs.existsSync(ACTIVE_FILE)) writeActiveSlug("");
+  return PROJECTS_DIR;
+}
+
+/**
+ * Semente canônica do glossário: o próprio `_shared/shared_glossary.json`.
+ * O espelho Python lê o mesmo arquivo (nenhuma lista duplicada).
+ */
+export function loadSharedGlossary() {
+  ensureProjectsRoot();
+  try {
+    const doc = JSON.parse(fs.readFileSync(SHARED_GLOSSARY, "utf8"));
+    const entries = Array.isArray(doc) ? doc : doc.entries;
+    if (Array.isArray(entries)) {
+      const valid = entries.filter((e) => e && e.source && e.target);
+      if (valid.length) return valid;
+    }
+  } catch { /* arquivo ilegível: cai na semente em memória */ }
+  return SHARED_GLOSSARY_SEED.map(([source, target]) => ({ source, target, translate: true }));
+}
+
+/** Caminhos canônicos de um projeto (não cria nada). */
+export function projectPaths(slugOrName) {
+  const slug = slugify(slugOrName);
+  const baseDir = path.join(PROJECTS_DIR, slug);
+  const textures = path.join(baseDir, "04_textures");
+  const glossaries = path.join(baseDir, "02_glossaries");
+  const translated = path.join(baseDir, "03_translated");
+  const review = path.join(baseDir, "05_review");
+  return {
+    slug,
+    baseDir,
+    projectJson: path.join(baseDir, "project.json"),
+    statusMd: path.join(baseDir, "STATUS.md"),
+    extracted: path.join(baseDir, "01_extracted"),
+    glossaries,
+    glossary: path.join(glossaries, "glossary.json"),
+    glossaryDraft: path.join(glossaries, "glossary-draft.json"),
+    textureGlossary: path.join(glossaries, "texture_glossary.json"),
+    textureGlossaryDraft: path.join(glossaries, "texture_glossary.draft.json"),
+    coverage: path.join(baseDir, "01_extracted", "coverage.json"),
+    translated,
+    translationMemory: path.join(translated, "translation_memory.json"),
+    textures,
+    original: path.join(textures, "original"),
+    clean: path.join(textures, "clean"),
+    pt: path.join(textures, "pt"),
+    checkpoints: path.join(textures, "checkpoints"),
+    review,
+    needsReview: path.join(review, "needs_review.json"),
+    build: path.join(baseDir, "06_build"),
+  };
+}
+
+/** Caminhos do modo legado (temp/workspace) — usado só quando não há projeto. */
+export function legacyPaths() {
+  return {
+    slug: null,
+    baseDir: CONFIG.workspaceDir,
+    projectJson: null,
+    statusMd: null,
+    extracted: CONFIG.workspaceDir,
+    glossaries: CONFIG.workspaceDir,
+    glossary: path.join(PROJECT_ROOT, "glossary.json"),
+    glossaryDraft: path.join(CONFIG.workspaceDir, "glossary-draft.json"),
+    textureGlossary: path.join(CONFIG.workspaceDir, "texture_glossary.json"),
+    textureGlossaryDraft: path.join(CONFIG.workspaceDir, "texture_glossary.draft.json"),
+    coverage: path.join(CONFIG.workspaceDir, "coverage.json"),
+    translated: CONFIG.translatedDir,
+    translationMemory: path.join(CONFIG.translatedDir, "translation_memory.json"),
+    textures: path.join(CONFIG.workspaceDir, "textures-pt"),
+    original: CONFIG.workspaceDir,
+    clean: CONFIG.workspaceDir,
+    pt: path.join(CONFIG.workspaceDir, "textures-pt"),
+    checkpoints: path.join(CONFIG.workspaceDir, "textures-pt"),
+    review: CONFIG.workspaceDir,
+    needsReview: path.join(CONFIG.workspaceDir, "needs_review.json"),
+    build: CONFIG.workspaceDir,
+  };
+}
+
+export function ensureProjectDirs(slugOrName) {
+  const p = projectPaths(slugOrName);
+  for (const sub of PROJECT_SUBDIRS) fs.mkdirSync(path.join(p.baseDir, sub), { recursive: true });
+  return p;
+}
+
+export function projectExists(slugOrName) {
+  try {
+    return fs.existsSync(projectPaths(slugOrName).projectJson);
+  } catch {
+    return false;
+  }
+}
+
+export function readProject(slugOrName) {
+  const p = projectPaths(slugOrName);
+  if (!fs.existsSync(p.projectJson)) throw new Error(`Projeto não encontrado: ${p.slug}`);
+  try {
+    return JSON.parse(fs.readFileSync(p.projectJson, "utf8"));
+  } catch {
+    throw new Error(`project.json inválido: ${p.projectJson}`);
+  }
+}
+
+function writeActiveSlug(slug) {
+  fs.mkdirSync(PROJECTS_DIR, { recursive: true });
+  fs.writeFileSync(ACTIVE_FILE, JSON.stringify({ slug: slug || null, updatedAt: nowIso() }, null, 1), "utf8");
+}
+
+export function readActiveSlug() {
+  try {
+    const doc = JSON.parse(fs.readFileSync(ACTIVE_FILE, "utf8"));
+    return typeof doc?.slug === "string" ? doc.slug : "";
+  } catch {
+    return "";
+  }
+}
+
+export function clearActive() {
+  ensureProjectsRoot();
+  writeActiveSlug("");
+  return { ok: true, active: "" };
+}
+
+export function setActiveProject(slugOrName) {
+  const slug = slugify(slugOrName);
+  if (!projectExists(slug)) throw new Error(`Projeto não existe: ${slug}. Use project_create primeiro.`);
+  ensureProjectsRoot();
+  writeActiveSlug(slug);
+  return { ok: true, slug, activeFile: ACTIVE_FILE };
+}
+
+/** Projetos salvos (ordem alfabética), com o ativo marcado. */
+export function listProjects() {
+  ensureProjectsRoot();
+  const active = readActiveSlug();
+  const out = [];
+  for (const e of fs.readdirSync(PROJECTS_DIR, { withFileTypes: true })) {
+    if (!e.isDirectory() || e.name.startsWith("_")) continue;
+    const p = projectPaths(e.name);
+    if (!fs.existsSync(p.projectJson)) continue;
+    try {
+      const meta = JSON.parse(fs.readFileSync(p.projectJson, "utf8"));
+      out.push({
+        slug: e.name,
+        name: meta.name || e.name,
+        engine: meta.engine || "",
+        sourceLang: meta.sourceLang || "",
+        tone: meta.tone || "",
+        gameDir: meta.gameDir || "",
+        createdAt: meta.createdAt || "",
+        updatedAt: meta.updatedAt || "",
+        active: e.name === active,
+      });
+    } catch {
+      out.push({ slug: e.name, name: e.name, broken: true, active: e.name === active });
+    }
+  }
+  return out.sort((a, b) => a.slug.localeCompare(b.slug));
+}
+
+export function createProject(input = {}) {
+  const name = String(input.name || input.slug || "").trim();
+  if (!name) throw new Error("project_create precisa de `name` (ou `slug`).");
+  const slug = slugify(input.slug || name);
+  ensureProjectsRoot();
+  const p = projectPaths(slug);
+  if (fs.existsSync(p.projectJson)) {
+    throw new Error(`Projeto "${slug}" já existe. Use project_use para ativá-lo.`);
+  }
+  ensureProjectDirs(slug);
+  const ts = nowIso();
+  const meta = {
+    name,
+    slug,
+    gameDir: input.gameDir || "",
+    exePath: input.exePath || "",
+    engine: input.engine || "",
+    sourceLang: input.sourceLang || "en",
+    tone: input.tone || "neutro",
+    createdAt: ts,
+    updatedAt: ts,
+    schema: 1,
+  };
+  fs.writeFileSync(p.projectJson, JSON.stringify(meta, null, 1), "utf8");
+
+  seedGlossaries(p, ts);
+  const migrated = input.migrateLegacy ? migrateFromLegacy(slug) : null;
+  const status = writeProjectStatus(slug);
+  const activate = input.activate !== false;
+  if (activate) writeActiveSlug(slug);
+  return { ok: true, slug, dir: p.baseDir, paths: p, project: meta, activated: activate, migrated, status: status.summary };
+}
+
+/**
+ * Semente vai para o RASCUNHO (revisão humana); o glossário aprovado nasce
+ * vazio até alguém revisar. Textura usa mapa plano (aplicado direto no render).
+ * Idempotente: nunca sobrescreve arquivo já existente.
+ */
+function seedGlossaries(p, ts) {
+  const shared = loadSharedGlossary();
+  if (!fs.existsSync(p.glossaryDraft)) {
+    fs.writeFileSync(p.glossaryDraft, JSON.stringify({
+      meta: { seededFrom: "_shared/shared_glossary.json", createdAt: ts },
+      entries: shared.map((e) => ({ source: e.source, target: e.target, translate: e.translate !== false })),
+    }, null, 1), "utf8");
+  }
+  if (!fs.existsSync(p.glossary)) {
+    fs.writeFileSync(p.glossary, JSON.stringify({ meta: { status: "draft-pending-review", createdAt: ts }, entries: [] }, null, 1), "utf8");
+  }
+  if (!fs.existsSync(p.textureGlossary)) {
+    const flat = Object.fromEntries(shared.filter((e) => e.translate !== false).map((e) => [e.source, e.target]));
+    fs.writeFileSync(p.textureGlossary, JSON.stringify(flat, null, 1), "utf8");
+  }
+}
+
+/**
+ * init_project: cria (ou atualiza) o projeto do jogo e o define como ativo.
+ * `gameDir` é obrigatório; o slug sai de projectName (ou do nome da pasta).
+ */
+export function initProject(input = {}) {
+  const gameDir = String(input.gameDir || input.game_dir || "").trim();
+  if (!gameDir) throw new Error("init_project precisa de `gameDir`.");
+  if (!fs.existsSync(gameDir)) throw new Error(`Pasta do jogo não encontrada: ${gameDir}`);
+  const name = String(input.projectName || input.name || path.basename(gameDir) || "projeto").trim();
+  const slug = slugify(input.slug || name);
+  const existed = projectExists(slug);
+  let project;
+  if (existed) {
+    const dirs = ensureProjectDirs(slug);
+    seedGlossaries(dirs, nowIso());
+    const patch = { gameDir, engine: input.engine, exePath: input.exePath, tone: input.tone, sourceLang: input.sourceLang };
+    if (input.projectName || input.name) patch.name = name;
+    project = updateProject(slug, patch);
+  } else {
+    project = createProject({ name, slug, gameDir, engine: input.engine, exePath: input.exePath, sourceLang: input.sourceLang, tone: input.tone, activate: false }).project;
+  }
+  const activate = input.activate !== false;
+  if (activate) writeActiveSlug(slug);
+  const st = writeProjectStatus(slug);
+  return { ok: true, created: !existed, slug, project: readProject(slug), paths: projectPaths(slug), status: st.summary, statusPath: st.statusPath, activated: activate };
+}
+
+/** select_project: troca o ativo e devolve project.json + resumo do STATUS.md. */
+export function selectProject(slugOrName) {
+  const slug = slugify(slugOrName);
+  if (!projectExists(slug)) throw new Error(`Projeto não existe: ${slug}. Use init_project ou list_projects.`);
+  ensureProjectsRoot();
+  writeActiveSlug(slug);
+  const st = writeProjectStatus(slug);
+  return {
+    ok: true,
+    slug,
+    active: slug,
+    project: readProject(slug),
+    status: st.summary,
+    nextStep: st.nextStep,
+    statusPath: st.statusPath,
+    statusMd: fs.readFileSync(st.statusPath, "utf8"),
+  };
+}
+
+/** list_projects: ativo + engine + contagens (extraídas/traduzidas/texturas/revisão). */
+export function listProjectsDetailed() {
+  const active = readActiveSlug();
+  const projects = listProjects().map((p) => {
+    if (p.broken) return { ...p, extractedStrings: 0, translatedStrings: 0, texturesDone: 0, reviewOpen: 0 };
+    const s = projectSummary(p.slug);
+    return {
+      ...p,
+      extractedStrings: s.extractedStrings,
+      translatedStrings: s.translatedStrings,
+      texturesDone: s.texturesPt,
+      reviewOpen: s.reviewOpen,
+    };
+  });
+  return { ok: true, projectsDir: PROJECTS_DIR, active, sharedGlossary: SHARED_GLOSSARY, count: projects.length, projects };
+}
+
+/**
+ * detect_engine + projeto: com `projectSlug` explícito cria/atualiza; sem ele,
+ * atualiza um projeto que já aponte para o mesmo gameDir (ou nome de pasta) e
+ * cria automaticamente só para jogos fora do repositório (evita registrar
+ * pastas de teste/scrap em `projects/`).
+ */
+export function registerProjectForGame(gameDir, opts = {}) {
+  const explicit = opts.projectSlug !== undefined && String(opts.projectSlug).trim() !== "";
+  const slugFromName = slugify(path.basename(gameDir));
+  const slug = explicit ? slugify(opts.projectSlug) : slugFromName;
+  const byGameDir = listProjects().find((p) => p.gameDir && path.resolve(p.gameDir) === path.resolve(gameDir));
+  const insideRepo = path.resolve(gameDir).startsWith(PROJECT_ROOT + path.sep);
+  const target = byGameDir?.slug || slug;
+  if (projectExists(target)) {
+    const patch = { gameDir, engine: opts.engine };
+    if (opts.exePath) patch.exePath = opts.exePath;
+    updateProject(target, patch);
+    writeProjectStatus(target);
+    return { ok: true, slug: target, created: false, updated: true, active: target === readActiveSlug() };
+  }
+  if (!explicit && insideRepo) return null;
+  const r = initProject({ gameDir, slug: target, projectName: opts.projectName || path.basename(gameDir), engine: opts.engine, activate: false });
+  return { ok: true, slug: target, created: r.created, updated: false, active: target === readActiveSlug() };
+}
+
+export function updateProject(slugOrName, patch = {}) {
+  const meta = readProject(slugOrName);
+  for (const k of META_KEYS) if (patch[k] !== undefined) meta[k] = patch[k];
+  meta.updatedAt = nowIso();
+  const p = projectPaths(slugOrName);
+  fs.writeFileSync(p.projectJson, JSON.stringify(meta, null, 1), "utf8");
+  return meta;
+}
+
+export function touchProject(slugOrName) {
+  if (!projectExists(slugOrName)) return null;
+  try {
+    return updateProject(slugOrName, {});
+  } catch {
+    return null;
+  }
+}
+
+/** Copia o legado temp/workspace para o projeto novo (nunca move). */
+export function migrateFromLegacy(slugOrName) {
+  const p = ensureProjectDirs(slugOrName);
+  const src = CONFIG.workspaceDir;
+  if (!fs.existsSync(src)) return { copied: 0, textures: 0, note: "temp/workspace não existe" };
+  let copied = 0;
+  const copy = (from, to) => {
+    if (!fs.existsSync(from) || fs.existsSync(to)) return false;
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.copyFileSync(from, to);
+    copied++;
+    return true;
+  };
+  for (const f of fs.readdirSync(src, { withFileTypes: true })) {
+    if (!f.isFile()) continue;
+    const from = path.join(src, f.name);
+    if (f.name.endsWith(".jsonl")) copy(from, path.join(p.extracted, f.name));
+    else if (/^coverage\.json$/.test(f.name)) copy(from, path.join(p.extracted, f.name));
+    else if (/^(glossary|texture_glossary).*\.json$/.test(f.name)) copy(from, path.join(p.glossaries, f.name));
+    else if (/\.(zip|pak)$/i.test(f.name)) copy(from, path.join(p.build, f.name));
+  }
+  let textures = 0;
+  const legacyTex = path.join(src, "textures-pt");
+  if (fs.existsSync(legacyTex)) {
+    fs.cpSync(legacyTex, p.pt, { recursive: true, force: false, errorOnExist: false });
+    for (const f of fs.readdirSync(p.pt)) {
+      if (f.endsWith("_clean.png")) fs.copyFileSync(path.join(p.pt, f), path.join(p.clean, f));
+      if (f.endsWith(".png") || f.endsWith(".tga")) textures++;
+    }
+  }
+  return { copied, textures };
+}
+
+/** Fila unificada de revisão (strings reprovadas + texturas barradas no gate). */
+export function readNeedsReview(slugOrName) {
+  const p = projectPaths(slugOrName);
+  let doc = null;
+  try {
+    doc = JSON.parse(fs.readFileSync(p.needsReview, "utf8"));
+  } catch { /* fila vazia */ }
+  const items = (Array.isArray(doc) ? doc : (Array.isArray(doc?.items) ? doc.items : []))
+    .map((i) => ({ ...i, type: i.type || i.kind || "text" }));
+  return { items, updatedAt: doc?.updatedAt || "", path: p.needsReview };
+}
+
+export function addNeedsReview(slugOrName, items) {
+  const p = ensureProjectDirs(slugOrName);
+  const list = (Array.isArray(items) ? items : [items]).filter(Boolean);
+  if (!list.length) return { ok: true, added: 0, updated: 0, total: readNeedsReview(p.slug).items.length, path: p.needsReview };
+  const doc = readNeedsReview(p.slug);
+  const ts = nowIso();
+  let added = 0, updated = 0;
+  for (const raw of list) {
+    const item = { ...raw };
+    const type = String(item.type || item.kind || "text");
+    const ref = String(item.path || item.source || item.ref || item.file || "");
+    const original = String(item.original ?? item.source ?? "");
+    const id = [type, ref, original, String(item.reason || "")].join("|");
+    const idx = doc.items.findIndex((x) => x && x.id === id);
+    if (idx >= 0) {
+      doc.items[idx] = { ...doc.items[idx], ...item, id, type, path: ref, original, updatedAt: ts };
+      updated++;
+    } else {
+      doc.items.push({ addedAt: ts, ...item, id, type, path: ref, original });
+      added++;
+    }
+  }
+  fs.writeFileSync(p.needsReview, JSON.stringify({ updatedAt: ts, items: doc.items }, null, 1), "utf8");
+  return { ok: true, slug: p.slug, added, updated, total: doc.items.length, path: p.needsReview };
+}
+
+function countLines(file) {
+  try {
+    return fs.readFileSync(file, "utf8").split("\n").filter((l) => l.trim()).length;
+  } catch {
+    return 0;
+  }
+}
+
+function jsonlStats(dir) {
+  const stats = { files: 0, lines: 0 };
+  let entries = [];
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return stats; }
+  for (const e of entries) {
+    if (!e.isFile() || !e.name.endsWith(".jsonl")) continue;
+    stats.files++;
+    stats.lines += countLines(path.join(dir, e.name));
+  }
+  return stats;
+}
+
+function countFiles(dir, re) {
+  try {
+    return fs.readdirSync(dir).filter((f) => re.test(f)).length;
+  } catch {
+    return 0;
+  }
+}
+
+function glossarySize(file) {
+  try {
+    const doc = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (Array.isArray(doc?.entries)) return doc.entries.length;
+    if (Array.isArray(doc)) return doc.length;
+    return Object.keys(doc || {}).length;
+  } catch {
+    return 0;
+  }
+}
+
+/** Contadores do projeto (sem side effects). */
+export function projectSummary(slugOrName) {
+  const p = projectPaths(slugOrName);
+  const extracted = jsonlStats(p.extracted);
+  const translated = jsonlStats(p.translated);
+  let coverage = null;
+  try { coverage = JSON.parse(fs.readFileSync(p.coverage, "utf8")); } catch { /* sem coverage */ }
+  let batch = null;
+  try { batch = JSON.parse(fs.readFileSync(path.join(p.checkpoints, "summary.json"), "utf8")); } catch { /* sem lote */ }
+  let batchStats = { ok: 0, needs_review: 0, error: 0 };
+  if (batch && typeof batch === "object") {
+    for (const r of Object.values(batch)) {
+      const st = r?.status || (r?.ok ? "success" : "error");
+      if (st === "success") batchStats.ok++;
+      else if (st === "needs_review") batchStats.needs_review++;
+      else batchStats.error++;
+    }
+  }
+  const review = readNeedsReview(p.slug);
+  return {
+    slug: p.slug,
+    extractedFiles: extracted.files,
+    extractedStrings: extracted.lines,
+    coverage: coverage?.coverage || null,
+    orphans: coverage?.orphansTotal ?? null,
+    glossaryEntries: glossarySize(p.glossary),
+    textureGlossaryEntries: glossarySize(p.textureGlossary),
+    translatedFiles: translated.files,
+    translatedStrings: translated.lines,
+    texturesOriginal: countFiles(p.original, /\.(png|tga|dds)$/i),
+    texturesClean: countFiles(p.clean, /_clean\.png$/i),
+    texturesPt: countFiles(p.pt, /_pt\.(png|tga)$/i),
+    batchOk: batchStats.ok,
+    batchNeedsReview: batchStats.needs_review,
+    batchErrors: batchStats.error,
+    doneCheckpoints: countLines(path.join(p.checkpoints, ".done")),
+    reviewOpen: review.items.length,
+    reviewByKind: review.items.reduce((acc, i) => {
+      const k = i.type || i.kind || "text";
+      acc[k] = (acc[k] || 0) + 1;
+      return acc;
+    }, {}),
+    buildFiles: countFiles(p.build, /\./),
+  };
+}
+
+function nextStepFor(s) {
+  if (!s.extractedStrings) return "plan_extraction + extrair (dados -> levels -> sweep -> coverage)";
+  if (!s.glossaryEntries) return "build_glossary e revisar 02_glossaries/glossary.json";
+  if (!s.translatedStrings) return "translate_texts (lotes vão para 03_translated/)";
+  if (s.reviewOpen) return "resolver 05_review/needs_review.json antes do lote final";
+  if (!s.buildFiles) return "build_translation_patch (saída em 06_build/)";
+  return "rodar smoke_test_game e validar o patch";
+}
+
+/** Gera STATUS.md do projeto a partir do conteúdo real das pastas. */
+export function writeProjectStatus(slugOrName) {
+  const meta = readProject(slugOrName);
+  const p = projectPaths(slugOrName);
+  const s = projectSummary(p.slug);
+  const ts = nowIso();
+  const cov = s.coverage ? `${s.coverage}${s.orphans ? ` · ${s.orphans} órfão(s)` : ""}` : "ainda não rodou";
+  const lines = [
+    `# ${meta.name} — status do projeto`,
+    "",
+    `> Gerado automaticamente por \`project_status\` em ${ts}. Não edite à mão: rode a tool de novo.`,
+    "",
+    `- **slug**: \`${meta.slug}\``,
+    `- **engine**: ${meta.engine || "(não detectado)"} · **idioma**: ${meta.sourceLang || "en"} → PT-BR · **tom**: ${meta.tone || "neutro"}`,
+    `- **gameDir**: ${meta.gameDir || "(não informado)"}`,
+    `- **exePath**: ${meta.exePath || "(não informado)"}`,
+    `- **criado**: ${meta.createdAt} · **atualizado**: ${meta.updatedAt}`,
+    "",
+    "| Fase | Pasta | Conteúdo |",
+    "| --- | --- | --- |",
+    `| 01 Extração | \`01_extracted/\` | ${s.extractedFiles} JSONL · ${s.extractedStrings} strings · cobertura: ${cov} |`,
+    `| 02 Glossários | \`02_glossaries/\` | ${s.glossaryEntries} termos (texto) · ${s.textureGlossaryEntries} (textura) |`,
+    `| 03 Tradução | \`03_translated/\` | ${s.translatedFiles} JSONL · ${s.translatedStrings} strings traduzidas |`,
+    `| 04 Texturas | \`04_textures/\` | original: ${s.texturesOriginal} · clean: ${s.texturesClean} · PT: ${s.texturesPt} · lote: ${s.batchOk} ok / ${s.batchNeedsReview} revisão / ${s.batchErrors} erro |`,
+    `| 05 Revisão | \`05_review/\` | ${s.reviewOpen} item(ns) aberto(s)${s.reviewOpen ? ` (${Object.entries(s.reviewByKind).map(([k, v]) => `${k}: ${v}`).join(", ")})` : ""} |`,
+    `| 06 Build | \`06_build/\` | ${s.buildFiles} arquivo(s) de patch |`,
+    "",
+    `## Próximo passo`,
+    "",
+    `- ${nextStepFor(s)}`,
+    "",
+  ];
+  fs.writeFileSync(p.statusMd, lines.join("\n"), "utf8");
+  return { ok: true, slug: p.slug, statusPath: p.statusMd, summary: s, nextStep: nextStepFor(s), updatedAt: ts };
+}
+
+/** Resolve o slug do projeto (explícito > env > ativo) ou "" para o modo legado. */
+export function resolveProjectSlug(projectName) {
+  const explicit = projectName !== undefined && projectName !== null && String(projectName).trim() !== "";
+  let candidate = "";
+  if (explicit) candidate = slugify(projectName);
+  else if (CONFIG.projectSlug) candidate = slugify(CONFIG.projectSlug);
+  else candidate = readActiveSlug();
+  if (!candidate) return "";
+  if (!projectExists(candidate)) {
+    if (!explicit) return ""; // ativo aponta para projeto removido → segue legado
+    throw new Error(`Projeto não encontrado: ${candidate}. Crie com project_create ou veja project_list.`);
+  }
+  return candidate;
+}
+
+/** Contexto usado pelas tools: diretórios do projeto ou o legado temp/workspace. */
+export function projectContext(projectName) {
+  const slug = resolveProjectSlug(projectName);
+  if (!slug) return { slug: null, legacy: true, dirs: legacyPaths() };
+  return { slug, legacy: false, dirs: projectPaths(slug) };
+}
+
+// ---------------- Tools MCP ----------------
+
+export function toolProjectCreate(input = {}) {
+  return createProject(input);
+}
+
+export function toolProjectList() {
+  const projects = listProjects();
+  return { ok: true, projectsDir: PROJECTS_DIR, active: readActiveSlug(), sharedGlossary: SHARED_GLOSSARY, count: projects.length, projects };
+}
+
+export function toolProjectUse(slug) {
+  const r = setActiveProject(slug);
+  const meta = readProject(r.slug);
+  return { ok: true, ...r, project: meta, dir: projectPaths(r.slug).baseDir };
+}
+
+export function toolProjectStatus(project) {
+  const slug = resolveProjectSlug(project);
+  if (!slug) {
+    const dirs = legacyPaths();
+    return { ok: false, legacy: true, message: "Nenhum projeto ativo. Crie com project_create ou passe `project`.", workspaceDir: dirs.baseDir };
+  }
+  const st = writeProjectStatus(slug);
+  return { ...st, project: readProject(slug), dirs: projectPaths(slug) };
+}
+
+export function toolProjectPaths(project) {
+  const ctx = projectContext(project);
+  return {
+    ok: true,
+    legacy: ctx.legacy,
+    slug: ctx.slug,
+    projectsDir: PROJECTS_DIR,
+    active: readActiveSlug(),
+    paths: ctx.dirs,
+  };
+}

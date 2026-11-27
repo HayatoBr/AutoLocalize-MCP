@@ -1,0 +1,54 @@
+{
+  "$comment": "Workflow API padrao: Crop+Stitch + LaMa (melhor resultado medido em UI plana). 1 LoadImage recebe o RGB; 2 LoadImageMask recebe a mascara dilatada; 5 InpaintCropImproved recorta a area mascarada com contexto (blend 4 = sem franja colorida) e devolve stitcher/cropped_image/cropped_mask; 3 LaMaInpainting limpa o recorte; 6 InpaintStitchImproved devolve so a area mascarada ao original; 4 SaveImage. Precisa do custom node comfyui-inpaint-cropandstitch. Para desligar: TEXTURE_DISABLE_CROP_STITCH=1 (usa comfy_inpaint_workflow_direct.json).",
+  "1": {
+    "class_type": "LoadImage",
+    "inputs": { "image": "__INPUT_IMAGE__", "upload": "input" }
+  },
+  "2": {
+    "class_type": "LoadImageMask",
+    "inputs": { "image": "__INPUT_MASK__", "channel": "red", "upload": "mask" }
+  },
+  "5": {
+    "class_type": "InpaintCropImproved",
+    "inputs": {
+      "image": ["1", 0],
+      "mask": ["2", 0],
+      "downscale_algorithm": "bilinear",
+      "upscale_algorithm": "bicubic",
+      "preresize": false,
+      "preresize_mode": "ensure minimum resolution",
+      "preresize_min_width": 1024,
+      "preresize_min_height": 1024,
+      "preresize_max_width": 16384,
+      "preresize_max_height": 16384,
+      "mask_fill_holes": true,
+      "mask_expand_pixels": 2,
+      "mask_invert": false,
+      "mask_blend_pixels": 4,
+      "mask_hipass_filter": 0.1,
+      "extend_for_outpainting": false,
+      "extend_up_factor": 1.0,
+      "extend_down_factor": 1.0,
+      "extend_left_factor": 1.0,
+      "extend_right_factor": 1.0,
+      "context_from_mask_extend_factor": 1.2,
+      "output_resize_to_target_size": true,
+      "output_target_width": 512,
+      "output_target_height": 512,
+      "output_padding": "32",
+      "device_mode": "cpu (compatible)"
+    }
+  },
+  "3": {
+    "class_type": "LaMaInpainting",
+    "inputs": { "image": ["5", 1], "mask": ["5", 2], "lama_model": "big-lama.pt", "dilate": 0 }
+  },
+  "6": {
+    "class_type": "InpaintStitchImproved",
+    "inputs": { "stitcher": ["5", 0], "inpainted_image": ["3", 0] }
+  },
+  "4": {
+    "class_type": "SaveImage",
+    "inputs": { "images": ["6", 0], "filename_prefix": "__OUTPUT_PREFIX__" }
+  }
+}
