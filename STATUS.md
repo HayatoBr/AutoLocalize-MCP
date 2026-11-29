@@ -110,6 +110,12 @@ auditoria do pacote = 1 `.assets`, 4.534 chaves, `cjk 0`, `missing 0`,
   `dryRun`, idempotência com detecção de “já aplicado”, `W_STALE_PATCH` quando
   `expected_hits > 0` e 0 ocorrências); roda sozinho antes de
   `review_translation` e de `build_translation_patch`.
+- **Normalizadores de literalidade** — auditoria do corpus inteiro (5.639
+  registros) e correção na camada declarativa: `GLOBAL_P005..P011`
+  (`skill(s)`, `buff(s)`, `boss`, `dungeon(s)`) e `PROJ_P001..P005` no Bloody
+  Spell (`灵虚教` → `Seita Lingxu`, `Faceless:`/`Invisível:` → `Sem Rosto:`,
+  prefixo `Nome:`); as tabelas `03_translated/tables/*.xml` foram corrigidas no
+  valor de atributo e no `<content>`.
 - **`src/promote.js`** — `promote_fix` para `glossary_alias` (mescla aliases sem
   duplicar `source`), `normalizer_patch` (calcula `expected_hits` sobre os dados
   atuais e grava na camada), `qa_rule` (regra de QA/supressão) e `engine_adapter`

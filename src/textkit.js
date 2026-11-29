@@ -245,7 +245,8 @@ export function checkStructural(records = [], opts = {}) {
     const translation = String(r.translation ?? "");
     if (!translation.trim()) continue;
     const srcHasCjk = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/.test(source);
-    if (!srcHasCjk && /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff。，、；：“”‘’！？]/.test(translation)) {
+    // aspas curvas (“ ” ‘ ’) nao sao pontuacao chinesa: PT-BR usa com naturalidade.
+    if (!srcHasCjk && /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff。，、；：！？]/.test(translation)) {
       issues.push({ kind: "cjk-residual", severity: "error", table, id, field, detail: "CJK/pontuação chinesa sobrou na string traduzida." });
     }
     const key = `${table}\u0000${id}`;
@@ -443,7 +444,7 @@ export function toolValidatePatch(workDir, opts = {}) {
     const raw = fs.readFileSync(f, "utf8");
     const { tokens } = protectPlaceholders(raw);
     // 0. CJK/pontuação chinesa sobrando num arquivo que deveria estar em PT-BR
-    if (/[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff。，、；：“”‘’！？]/.test(raw)) {
+    if (/[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff。，、；：！？]/.test(raw)) {
       issues.push({ file: path.basename(f), kind: "cjk-residual", detail: "Caractere CJK/pontuação chinesa no texto traduzido." });
     }
     // 1. placeholders órfãos (marcador sem par em tags <>)

@@ -141,8 +141,15 @@ projects/<slug>/
 15. `apply_patches(projectSlug, dryRun?)` aplica a cascata
     `core/patches.global.jsonl` → `engines/<engine>/patches.engine.jsonl` →
     `projects/<slug>/05_review/patches.jsonl` sobre `03_translated/`. É
-    **idempotente**; `expected_hits > 0` com 0 ocorrências emite `W_STALE_PATCH`
-    (regra obsoleta) e a regra deve ser corrigida ou removida. Roda
+    **idempotente**;    `expected_hits > 0` com 0 ocorrências emite `W_STALE_PATCH`
+    (regra obsoleta) e a regra deve ser corrigida ou removida.
+    Normalizadores de literalidade embutidos (v0.14.7+): `GLOBAL_P005..P011`
+    (`skill(s)`, `buff(s)`, `boss`, `dungeon(s)` → PT-BR) na camada global e
+    `PROJ_P001..P005` (`灵虚教` → `Seita Lingxu`, `Faceless:`/`Invisível:` →
+    `Sem Rosto:`, prefixo `Nome:` do pipeline antigo) na camada do projeto.
+    Atenção: `apply_patches` cobre só os `.jsonl` de `03_translated/`; as tabelas
+    `03_translated/tables/*.xml` (o que o build injeta) precisam da mesma regra
+    aplicada ao valor de atributo e ao corpo de `<content>`. Roda
     automaticamente antes de `review_translation` e do build.
 16. `review_translation(projectSlug)` — severidade `error` bloqueia o build;
     verifica CJK residual/pontuação chinesa, `description`×`detail`, descrição

@@ -275,6 +275,12 @@ Toda string extraída de Unity carrega contexto e volta para o binário:
   projeto em `05_review/`): regra com `suppress: true` silencia falso positivo de
   um `checkType`; sem `suppress`, `pattern` + `checkType` **adiciona** checagem ao
   `review_translation` — sem tocar no código do MCP.
+- **Normalizadores de literalidade** (v0.14.7+): `core/patches.global.jsonl`
+  corrige `skill(s)`, `buff(s)`, `boss` e `dungeon(s)`; o `05_review/patches.jsonl`
+  do projeto corrige `灵虚教` → `Seita Lingxu`, `Faceless:`/`Invisível:` →
+  `Sem Rosto:` e o prefixo `Nome:` do pipeline antigo. `apply_patches` cobre só
+  os `.jsonl`; as tabelas `03_translated/tables/*.xml` recebem a mesma regra no
+  valor de atributo e no corpo de `<content>`.
 - **`promote_fix`** grava na camada certa e emite `I_FIX_PROMOTED`:
   `glossary_alias` (glossário/`core/glossary.base.json`), `normalizer_patch`
   (calcula `expected_hits` sobre os dados atuais), `qa_rule` e `engine_adapter`

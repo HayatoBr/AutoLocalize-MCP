@@ -158,6 +158,11 @@ acentos.
   (checagem ou supressão por `checkType` + `pattern`/`when`) e `engine_adapter`
   (fixture em `tests/fixtures/<engine>/` + entrada no ROADMAP). Sempre emite
   `I_FIX_PROMOTED` e atualiza o STATUS.
+- **Normalizadores de literalidade** (v0.14.7+): `GLOBAL_P005..P011` no
+  `core/patches.global.jsonl` (`skill(s)`, `buff(s)`, `boss`, `dungeon(s)`) e
+  `PROJ_P001..P005` no patching do projeto (`灵虚教` → `Seita Lingxu`,
+  `Faceless:`/`Invisível:` → `Sem Rosto:`, prefixo `Nome:`); aplicados também
+  nas tabelas `03_translated/tables/*.xml`, que o patcher não cobre.
 - **QA declarativo**: `core/qa_rules.json` + `engines/<engine>/qa_rules.json`
   (+ override do projeto) consumidos pelo `review_translation`, com supressão de
   falso positivo sem alterar código.

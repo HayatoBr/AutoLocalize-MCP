@@ -958,6 +958,12 @@ function runPy(code, args = []) {
   assert(clean.ok && clean.issues.length === 0, JSON.stringify(clean.issues));
   const cjk = textkit.checkStructural([{ table: "eq", id: "1", field: "name", source: "Sword", translation: "Espada剑" }]);
   assert(!cjk.ok && cjk.issues.some((i) => i.kind === "cjk-residual" && i.severity === "error"), JSON.stringify(cjk.issues));
+  // aspas curvas em PT-BR nao podem virar "CJK residual" (falso positivo real do corpus)
+  const quotes = textkit.checkStructural([
+    { table: "level4", id: "x", field: "label", source: "Learn and use ‘BloodySpell’ to destroy large enemies.", translation: "Use ‘BloodySpell’ para destruir inimigos grandes." },
+    { table: "UI", id: "y", field: "label", source: "Press “Start”", translation: "Pressione “Iniciar”" },
+  ]);
+  assert(!quotes.issues.some((i) => i.kind === "cjk-residual"), JSON.stringify(quotes.issues));
   const num = textkit.checkStructural([
     { table: "eq", id: "2", field: "description", source: "Deals 10 damage", translation: "Causa 10 de dano" },
     { table: "eq", id: "2", field: "detail", source: "Deals 10 damage", translation: "Causa 25 de dano" },
