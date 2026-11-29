@@ -4,7 +4,7 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-- **26 tools MCP** (stdio) e **68 testes** locais que rodam **sem GPU**.
+- **26 tools MCP** (stdio) e **69 testes** locais que rodam **sem GPU**.
 - **Fontes do jogo** (v0.14.1, métricas v0.14.2): `patch_font` injeta os acentos
   PT-BR nas fontes Unity (TTF embutida, `Font` bitmap legado e TMP) gravando só
   em `06_build/`, e alinha `advance`/`vert.x` de cada acento aos da letra base.
@@ -82,7 +82,7 @@ reaproveita essas traduções e só manda ao Ollama o que ainda não existe.
 npm install
 # dependências Python do pipeline (PIL, OCR, download de modelos)
 tools\env\Scripts\python.exe -m pip install -r requirements.txt
-npm test      # 68 testes, sem GPU e sem ComfyUI ativo
+npm test      # 69 testes, sem GPU e sem ComfyUI ativo
 npm start     # sobe o servidor MCP (stdio: Claude Desktop / app MCP)
 ```
 
@@ -492,7 +492,7 @@ a região mascarada, com `mask_blend_pixels: 4`).
 
 ## Testes
 
-`npm test` roda **68 testes** sem GPU, sem ComfyUI ativo e sem rede. Cobrem:
+`npm test` roda **69 testes** sem GPU, sem ComfyUI ativo e sem rede. Cobrem:
 estrutura/metadados de projeto, `init_project`/`select_project`/`list_projects`,
 isolamento total entre dois projetos, `detect_engine` registrando `project.json`,
 `validate_patch` alimentando `05_review/`, memória de tradução (sha1 e chave

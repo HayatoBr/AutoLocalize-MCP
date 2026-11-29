@@ -1827,6 +1827,18 @@ function runPy(code, args = []) {
   assert(guide.splitSpeakerLine("无面：文本").body === "文本" && guide.splitSpeakerLine("Use: item").speaker === "Use");
   ok("blindagens (glossário base ZH, aliases, bordas de <color>, homófono, 1ª pessoa no prompt)");
 }
+// 69. md5 do pacote em streaming (o zip passa de 2 GiB e readFileSync estoura)
+{
+  const crypto = await import("node:crypto");
+  const big = path.join(root, "temp", "md5-big.bin");
+  fs.mkdirSync(path.dirname(big), { recursive: true });
+  const buf = crypto.randomBytes(9 * 1024 * 1024 + 123);
+  fs.writeFileSync(big, buf);
+  const expected = crypto.createHash("md5").update(buf).digest("hex");
+  assert.strictEqual(tools.md5File(big), expected, "md5 em streaming divergiu do md5 de buffer");
+  fs.rmSync(big, { force: true });
+  ok("md5 do pacote em streaming (arquivos maiores que o limite de buffer do Node)");
+}
 // limpeza dos projetos de teste
 {
   const pmc = await import("../src/project-manager.js");
@@ -1839,6 +1851,6 @@ function runPy(code, args = []) {
   for (const d of ["gameA", "gameB", "fake-unity-proj", "scene-game"]) fs.rmSync(path.join(root, "temp", d), { recursive: true, force: true });
   pmc.clearActive();
 }
-const TOTAL = 68;
+const TOTAL = 69;
 assert.strictEqual(pass, TOTAL, `esperava ${TOTAL} testes, rodei ${pass}`);
 console.log(`\n${pass}/${TOTAL} testes passaram.`);

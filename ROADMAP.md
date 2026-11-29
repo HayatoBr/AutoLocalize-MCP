@@ -5,9 +5,9 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.14.7 · 26 tools · 68/68 testes**.
+> Atual: **v0.14.7 · 26 tools · 69/69 testes**.
 
-## ✅ Tradução em 2 fases + 3 blindagens — feito (v0.14.7, 26 tools, 68 testes)
+## ✅ Tradução em 2 fases + 3 blindagens — feito (v0.14.7, 26 tools, 69 testes)
 
 O laboratório `temp/translation_lab` validou o pipeline sequencial na RTX 2060
 Super (8 GB) e ele passou a ser o padrão de `translate_texts`.

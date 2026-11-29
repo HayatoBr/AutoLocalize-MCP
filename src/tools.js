@@ -63,7 +63,20 @@ export function toolAnalyzeHardcodedStrings(exePath, minLen = 4, maxResults = 20
   return { ok: true, exe: exePath, size: buf.length, count: results.length, strings: results, notes };
 }
 
-const md5File = (file) => crypto.createHash("md5").update(fs.readFileSync(file)).digest("hex");
+// Streaming: o pacote passa de 2 GiB e readFileSync estoura ERR_FS_FILE_TOO_LARGE.
+export const md5File = (file) => {
+  const hash = crypto.createHash("md5");
+  const fd = fs.openSync(file, "r");
+  const buf = Buffer.allocUnsafe(8 * 1024 * 1024);
+  try {
+    for (;;) {
+      const n = fs.readSync(fd, buf, 0, buf.length, null);
+      if (n <= 0) break;
+      hash.update(buf.subarray(0, n));
+    }
+  } finally { fs.closeSync(fd); }
+  return hash.digest("hex");
+};
 const shortHash = (value) => crypto.createHash("sha1").update(String(value), "utf8").digest("hex").slice(0, 16);
 
 function projectMeta(ctx) {

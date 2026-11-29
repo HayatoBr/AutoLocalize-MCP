@@ -187,6 +187,11 @@ projects/<slug>/
     `missed`, `overflow`, tamanho preservado).
     `overflow > 0` = tradução maior que o slot: emite
     `E_INJECT_SIZE_MISMATCH`; encurte a string (ou promova um normalizer).
+    `missed > 0` em todas as cenas = os arquivos do jogo já foram patchados
+    antes (o injetor casa o texto de origem no offset); sem os originais
+    (`Steam → Verificar integridade`) não há o que reinjetar.
+    O MD5 do pacote é calculado em **streaming**: o zip passa de 2 GiB e
+    `readFileSync` estoura `ERR_FS_FILE_TOO_LARGE`.
 20. **`validate_patch(projectSlug)` depois do build** — reextrai o `.assets`
     empacotado e confirma contagem/estrutura, ausência de CJK e cobertura de
     glifos (`ç ã õ á é …`) nos arquivos de fonte do jogo
