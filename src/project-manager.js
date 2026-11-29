@@ -16,6 +16,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { CONFIG, PROJECT_ROOT } from "./config.js";
+import { eventSummaryFor } from "./logger.js";
+// Reexportado para as tools que só querem "regerar o painel" sem saber do logger.
+export function syncProjectStatus(slugOrName) {
+  return writeProjectStatus(slugOrName);
+}
 
 export const PROJECTS_DIR = CONFIG.projectsDir;
 export const ACTIVE_FILE = CONFIG.activeProjectFile;
@@ -33,6 +38,7 @@ export const PROJECT_SUBDIRS = [
   "04_textures/checkpoints",
   "05_review",
   "06_build",
+  "logs",
 ];
 
 /** Termos universais de UI gamer (PT-BR). Servem de semente, nunca sobrescrevem. */
@@ -62,7 +68,7 @@ export const SHARED_GLOSSARY_SEED = [
   ["Full", "Cheio"],
 ];
 
-const META_KEYS = ["name", "gameDir", "exePath", "engine", "sourceLang", "tone"];
+const META_KEYS = ["name", "gameDir", "exePath", "engine", "sourceLang", "tone", "textSurfaces", "uiLang"];
 
 function nowIso() {
   return new Date().toISOString();
@@ -142,7 +148,11 @@ export function projectPaths(slugOrName) {
     checkpoints: path.join(textures, "checkpoints"),
     review,
     needsReview: path.join(review, "needs_review.json"),
+    patches: path.join(review, "patches.jsonl"),
     build: path.join(baseDir, "06_build"),
+    logs: path.join(baseDir, "logs"),
+    events: path.join(baseDir, "logs", "events.jsonl"),
+    errors: path.join(baseDir, "logs", "errors.jsonl"),
   };
 }
 
@@ -169,7 +179,11 @@ export function legacyPaths() {
     checkpoints: path.join(CONFIG.workspaceDir, "textures-pt"),
     review: CONFIG.workspaceDir,
     needsReview: path.join(CONFIG.workspaceDir, "needs_review.json"),
+    patches: path.join(CONFIG.workspaceDir, "patches.jsonl"),
     build: CONFIG.workspaceDir,
+    logs: path.join(CONFIG.workspaceDir, "logs"),
+    events: path.join(CONFIG.workspaceDir, "logs", "events.jsonl"),
+    errors: path.join(CONFIG.workspaceDir, "logs", "errors.jsonl"),
   };
 }
 
@@ -448,6 +462,40 @@ export function migrateFromLegacy(slugOrName) {
   return { copied, textures };
 }
 
+/**
+ * Resolve/limpa itens aprovados na fila de revisão.
+ * selector: array de ids, ou {ids, reason, path, type, original, all:true}.
+ * Remove os aprovados e registra em 05_review/resolved.jsonl (histórico auditável).
+ */
+export function resolveNeedsReview(slugOrName, selector = {}) {
+  const p = ensureProjectDirs(slugOrName);
+  const doc = readNeedsReview(p.slug);
+  const opts = Array.isArray(selector) ? { ids: selector } : (selector || {});
+  const ids = new Set((opts.ids || []).map(String));
+  const match = (item) => {
+    if (!item) return false;
+    if (opts.all === true) return true;
+    if (ids.size && ids.has(String(item.id))) return true;
+    if (!ids.size && (opts.reason || opts.path || opts.type || opts.original)) {
+      if (opts.reason && String(item.reason) !== String(opts.reason)) return false;
+      if (opts.path && String(item.path) !== String(opts.path)) return false;
+      if (opts.type && String(item.type) !== String(opts.type)) return false;
+      if (opts.original && String(item.original) !== String(opts.original)) return false;
+      return true;
+    }
+    return false;
+  };
+  const removed = doc.items.filter(match);
+  const kept = doc.items.filter((i) => !match(i));
+  if (removed.length) {
+    const ts = nowIso();
+    fs.appendFileSync(p.needsReview.replace(/needs_review\.json$/, "resolved.jsonl"),
+      removed.map((i) => JSON.stringify({ resolvedAt: ts, ...i })).join("\n") + "\n", "utf8");
+    fs.writeFileSync(p.needsReview, JSON.stringify({ updatedAt: ts, items: kept }, null, 1), "utf8");
+  }
+  return { ok: true, slug: p.slug, removed: removed.length, remaining: kept.length, path: p.needsReview };
+}
+
 /** Fila unificada de revisão (strings reprovadas + texturas barradas no gate). */
 export function readNeedsReview(slugOrName) {
   const p = projectPaths(slugOrName);
@@ -525,6 +573,31 @@ function glossarySize(file) {
   }
 }
 
+/** Manifesto de build (06_build/build_manifest.json) resumido para o STATUS.md. */
+export function readBuildManifest(buildDir) {
+  const file = path.join(buildDir || "", "build_manifest.json");
+  let doc = null;
+  try { doc = JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; }
+  const counts = { tables: 0, records: 0, injected: 0, qaErrors: 0, qaWarnings: 0, artifact: doc?.artifact || null };
+  for (const [table, ids] of Object.entries(doc?.tables || {})) {
+    counts.tables++;
+    for (const fields of Object.values(ids || {})) {
+      for (const meta of Object.values(fields || {})) {
+        const n = meta?.occurrences || 1;
+        counts.records += n;
+        if (meta?.injected === true) counts.injected += n;
+        if (meta?.qa_status === "error") counts.qaErrors++;
+        else if (meta?.qa_status === "warning") counts.qaWarnings++;
+      }
+    }
+  }
+  return {
+    ...counts, file, builtAt: doc?.builtAt || "",
+    artifactMd5: doc?.counts?.artifactMd5 || doc?.artifact?.md5 || null,
+    artifactBytes: doc?.counts?.artifactBytes || 0,
+  };
+}
+
 /** Contadores do projeto (sem side effects). */
 export function projectSummary(slugOrName) {
   const p = projectPaths(slugOrName);
@@ -544,8 +617,14 @@ export function projectSummary(slugOrName) {
     }
   }
   const review = readNeedsReview(p.slug);
+  // Manifesto do pacote: contagem REAL do que foi empacotado (não o log inicial).
+  const manifest = readBuildManifest(p.build);
+  const reviewOpen = review.items.filter((i) => i.status !== "resolved").length;
+  const events = eventSummaryFor(p.slug);
   return {
     slug: p.slug,
+    buildManifest: manifest,
+    events,
     extractedFiles: extracted.files,
     extractedStrings: extracted.lines,
     coverage: coverage?.coverage || null,
@@ -561,7 +640,7 @@ export function projectSummary(slugOrName) {
     batchNeedsReview: batchStats.needs_review,
     batchErrors: batchStats.error,
     doneCheckpoints: countLines(path.join(p.checkpoints, ".done")),
-    reviewOpen: review.items.length,
+    reviewOpen,
     reviewByKind: review.items.reduce((acc, i) => {
       const k = i.type || i.kind || "text";
       acc[k] = (acc[k] || 0) + 1;
@@ -572,12 +651,15 @@ export function projectSummary(slugOrName) {
 }
 
 function nextStepFor(s) {
-  if (!s.extractedStrings) return "plan_extraction + extrair (dados -> levels -> sweep -> coverage)";
+  if (!s.extractedStrings) return "locate_text_surfaces + plan_extraction + extrair (dados -> levels -> tabelas -> sweep -> coverage)";
   if (!s.glossaryEntries) return "build_glossary e revisar 02_glossaries/glossary.json";
   if (!s.translatedStrings) return "translate_texts (lotes vão para 03_translated/)";
-  if (s.reviewOpen) return "resolver 05_review/needs_review.json antes do lote final";
-  if (!s.buildFiles) return "build_translation_patch (saída em 06_build/)";
-  return "rodar smoke_test_game e validar o patch";
+  if (s.reviewOpen) return "resolver 05_review/needs_review.json (resolve_review) antes do lote final";
+  if (s.events?.openErrors) return `${s.events.openErrors} erro(s) aberto(s) em logs/errors.jsonl: apply_patches -> review_translation -> promote_fix`;
+  const m = s.buildManifest;
+  if (m && m.injected < m.records) return `build_translation_patch: ${m.records - m.injected} registro(s) do manifesto ainda não injetados`;
+  if (!s.buildFiles) return "build_translation_patch (árvore do jogo + backup + manifesto em 06_build/)";
+  return "rodar validate_patch (auditoria do artefato) e smoke_test_game";
 }
 
 /** Gera STATUS.md do projeto a partir do conteúdo real das pastas. */
@@ -597,16 +679,23 @@ export function writeProjectStatus(slugOrName) {
     `- **gameDir**: ${meta.gameDir || "(não informado)"}`,
     `- **exePath**: ${meta.exePath || "(não informado)"}`,
     `- **criado**: ${meta.createdAt} · **atualizado**: ${meta.updatedAt}`,
+    `- **telemetria**: ${s.events.total} evento(s) · ${s.events.errors} erro(s) / ${s.events.warnings} aviso(s) · ${s.events.autoFixed} auto-corrigido(s) · abertos: ${s.events.openErrors}`,
     "",
     "| Fase | Pasta | Conteúdo |",
     "| --- | --- | --- |",
     `| 01 Extração | \`01_extracted/\` | ${s.extractedFiles} JSONL · ${s.extractedStrings} strings · cobertura: ${cov} |`,
     `| 02 Glossários | \`02_glossaries/\` | ${s.glossaryEntries} termos (texto) · ${s.textureGlossaryEntries} (textura) |`,
-    `| 03 Tradução | \`03_translated/\` | ${s.translatedFiles} JSONL · ${s.translatedStrings} strings traduzidas |`,
+    `| 03 Tradução | \`03_translated/\` | ${s.translatedFiles} JSONL · ${s.translatedStrings} strings traduzidas${s.buildManifest ? ` · ${s.buildManifest.records} registros estruturados` : ""} |`,
     `| 04 Texturas | \`04_textures/\` | original: ${s.texturesOriginal} · clean: ${s.texturesClean} · PT: ${s.texturesPt} · lote: ${s.batchOk} ok / ${s.batchNeedsReview} revisão / ${s.batchErrors} erro |`,
     `| 05 Revisão | \`05_review/\` | ${s.reviewOpen} item(ns) aberto(s)${s.reviewOpen ? ` (${Object.entries(s.reviewByKind).map(([k, v]) => `${k}: ${v}`).join(", ")})` : ""} |`,
-    `| 06 Build | \`06_build/\` | ${s.buildFiles} arquivo(s) de patch |`,
+    `| 06 Build | \`06_build/\` | ${s.buildManifest
+      ? `${s.buildManifest.injected}/${s.buildManifest.records} registros injetados em ${s.buildManifest.tables} tabela(s)${s.buildManifest.qaErrors ? ` · ${s.buildManifest.qaErrors} erro(s) de QA` : ""}`
+      : `${s.buildFiles} arquivo(s)`}${s.buildManifest?.artifactMd5 ? ` · MD5 \`${s.buildManifest.artifactMd5}\`` : ""} |`,
+    `| Telemetria | \`logs/events.jsonl\` | ${s.events.total} evento(s) · ${s.events.errors} erro(s) / ${s.events.warnings} aviso(s) · abertos: ${s.events.openErrors}${s.events.autoFixed ? ` · ${s.events.autoFixed} auto-corrigido(s)` : ""} |`,
     "",
+    ...(s.events.openErrors
+      ? ["## Erros abertos", "", ...s.events.open.slice(0, 8).map((e) => `- \`${e.code}\` ${[e.target?.table, e.target?.id, e.target?.field].filter(Boolean).join(":") || "(sem alvo)"} — ${e.message}`), ""]
+      : []),
     `## Próximo passo`,
     "",
     `- ${nextStepFor(s)}`,

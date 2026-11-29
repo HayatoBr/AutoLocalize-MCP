@@ -1,8 +1,17 @@
 #!/usr/bin/env python3
-"""Extrai strings localizaveis de arquivos .assets Unity (raw, por objeto).
+"""Extrai strings localizaveis de arquivos .assets Unity.
 
-Uso: tools/env/Scripts/python.exe scripts/unity-extract.py <arquivo.assets> <saida.jsonl>
+TextAsset (XML/CSV/JSON) e lido de forma ESTRUTURADA: um registro por campo,
+com table, id, node e field — sem varrer o blob inteiro e sem perder o vinculo
+entre texto e registro. MonoBehaviour com tabela chave->idioma (UITable) tambem
+sai estruturado (table, id, field=ui_<lang>, slots por idioma). Outros tipos
+seguem o raw sweep por objeto.
+
+Uso: tools/env/Scripts/python.exe scripts/unity-extract.py <arquivo.assets> <saida.jsonl> [--ui-lang en]
 Saida JSONL por linha: {file, path_id, type, data_off, strlen, lang, text}
+TextAsset: {file, path_id, type, table, format, id, node, field, kind,
+            lang, strlen, translatable, empty, text}
+MonoBehaviour tabular: idem + {slots, parallel, primaryText} (format=monobehaviour-table)
 Funciona mesmo com typetree stripped (ex: Gedonia / Unity 2019.4).
 
 Cobertura total (licoes do Gedonia):
@@ -19,78 +28,66 @@ import sys
 
 import UnityPy
 
-# Identificador tecnico, nao texto de jogo: "Assets/Prefabs/x", "GUID:abc",
-# "MyScene__x12_z34.unity", "ShaderGraph/..", "InspectorTitle", paths, exts.
-TECHNICAL_RE = re.compile(
-    r"^(?:[A-Za-z0-9_./\\:$@ -]{2,128})$"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from textasset_structured import build_records, decode_bytes  # noqa: E402
+from monobehaviour_table import locate_tabular_tables, records_from_table  # noqa: E402
+from photo_option_lists import list_records as photo_option_records  # noqa: E402
+# Filtros compartilhados (mesmo criterio em unity-extract-all/unity-scene-labels).
+from unity_text_filters import (  # noqa: E402,F401  (reexportados para quem importa este script)
+    EXT_RE, TECHNICAL_RE, is_technical, keep, lang_of, looks_like_text,
 )
-EXT_RE = re.compile(r"\.(unity|prefab|asset|controller|anim|mat|shader|png|wav|mp3|fbx|ttf|cs|dll)$", re.I)
 
+# Idioma exibido no jogo (slot cuja traducao interessa); os demais viram pivo.
+UI_LANG = "en"
 
-def is_technical(t: str) -> bool:
-    if "__" in t and re.search(r"__x-?\d+_z-?\d+", t):
-        return True  # coordenada de cena do Streamer — traduzir corrompe
-    if EXT_RE.search(t):
-        return True
-    if "/" in t or "\\" in t:
-        return True
-    if not re.fullmatch(r"[A-Za-z0-9_./\\:$@ -]{2,128}", t or ""):
-        return False  # tem pontuacao/texto livre -> nao e identificador
-    if " " in t:
-        return False  # frase com espaco nao e identificador
-    if len(t) > 40:
-        return False
-    # single token curto sem espaco: tecnico (camelCase/PascalCase/snake/CONST)
-    if re.fullmatch(r"[A-Za-z0-9_@$]+", t):
-        if "_" in t or re.search(r"[a-z][A-Z]", t) or t == t.upper() or t == t.lower():
-            # "save_game", "SaveGame", "SAVE_GAME", "savegame"? ultimo e ambiguo:
-            # minusculo puro curto pode ser label real ("quit") -> so descarta
-            # se parecer path/classe (tem maiuscula interna, _ ou e CONST).
-            if t == t.lower() and "_" not in t:
-                return len(t) <= 3  # "ok", "ui": tecnico; "quit": mantem
-            return True
-    return False
-
-
-def looks_like_text(s: bytes) -> bool:
-    if len(s) < 4:
-        return False
+def monobehaviour_records(obj, assets_path, ui_lang=None):
+    """MonoBehaviour tabular (UITable) -> registros por id/campo. None = nao e tabela."""
     try:
-        t = s.decode("utf-8")
-    except UnicodeDecodeError:
-        return False
-    if not t.strip():
-        return False
-    letters = sum(1 for c in t if c.isalpha() or c in " '\"-.,!?():;%")
-    # exige maioria de caracteres "de texto" e ao menos 3 letras
-    if letters < len(t) * 0.7:
-        return False
-    if sum(1 for c in t if c.isalpha()) < 3:
-        return False
-    if "\x00" in t:
-        return False
-    return True
+        raw = obj.get_raw_data()
+    except Exception:
+        return None
+    parsed = locate_tabular_tables(raw)
+    if parsed is None:
+        # Nao e tabela chave->idioma: pode ser lista de opcoes (Modo Foto:
+        # poses/dancas/musicas), que tambem sai estruturada por offset.
+        try:
+            list_name = str(getattr(obj.read(), "m_Name", "") or "") or "PhotoMode"
+        except Exception:
+            list_name = "PhotoMode"
+        return photo_option_records(
+            raw, list_name, source_file=assets_path, path_id=obj.path_id
+        ) or None
+    try:
+        name = str(getattr(obj.read(), "m_Name", "") or "") or "UITable"
+    except Exception:
+        name = "UITable"
+    return records_from_table(
+        name, parsed, asset_file=assets_path, path_id=obj.path_id, lang=ui_lang or UI_LANG
+    )
 
 
-def lang_of(t: str) -> str:
-    if re.search(r"[\u0400-\u04FF]", t):
-        return "ru"
-    if re.search(r"[\u3040-\u30FF]", t):
-        return "ja"  # kana decide (kanji sozinho e ambiguo com zh)
-    if re.search(r"[\u4E00-\u9FFF]", t):
-        return "zh"
-    if re.search(r"[¡¿ñÑ]", t):
-        return "es"
-    return "en"
-
-
-def keep(t: str) -> bool:
-    """Texto de jogo? Rejeita so identificador tecnico."""
-    if len(t) < 3:
-        return False
-    if is_technical(t):
-        return False
-    return True
+def structured_records(obj, assets_path, ui_lang=None):
+    """TextAsset/MonoBehaviour-tabular -> registros por campo. None = cai no sweep."""
+    if obj.type.name == "MonoBehaviour":
+        return monobehaviour_records(obj, assets_path, ui_lang)
+    if obj.type.name != "TextAsset":
+        return None
+    try:
+        data = obj.read()
+        script = getattr(data, "m_Script", None)
+        if isinstance(script, (bytes, bytearray)):
+            script = decode_bytes(bytes(script))
+        if script is None:
+            return None
+        name = str(getattr(data, "m_Name", "") or os.path.splitext(os.path.basename(assets_path))[0])
+        return build_records(
+            str(script).rstrip("\x00"),
+            table=name,
+            asset_file=assets_path,
+            path_id=obj.path_id,
+        )
+    except Exception:
+        return None
 
 
 def sweep_utf8(raw: bytes):
@@ -127,15 +124,29 @@ def sweep_utf16le(raw: bytes):
         yield m.start(), t.strip()
 
 
-def extract(assets_path: str, out_path: str) -> dict:
+def serialized_file(env):
+    """SerializedFile do env (bundles trazem mais de um arquivo, nem todos com objects)."""
+    return next((x for x in env.files.values() if hasattr(x, "objects")), None)
+
+
+def extract(assets_path: str, out_path: str, ui_lang: str = None) -> dict:
     env = UnityPy.load(assets_path)
-    sf = env.file
+    sf = serialized_file(env)
+    if sf is None:
+        raise ValueError(f"sem SerializedFile em {assets_path}")
     n_obj = 0
     n_str = 0
     seen_texts = set()
     with open(out_path, "w", encoding="utf-8") as f:
         for obj in sf.objects.values():
             n_obj += 1
+            if obj.type.name in ("TextAsset", "MonoBehaviour"):
+                recs = structured_records(obj, assets_path, ui_lang)
+                if recs is not None:
+                    for rec in recs:
+                        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                        n_str += 1
+                    continue
             try:
                 raw = obj.get_raw_data()
             except Exception:
@@ -177,6 +188,10 @@ if __name__ == "__main__":
         i = args.index("--project-slug")
         slug = args[i + 1] if i + 1 < len(args) else ""
         del args[i:i + 2]
+    if "--ui-lang" in args:
+        i = args.index("--ui-lang")
+        UI_LANG = args[i + 1] if i + 1 < len(args) else "en"
+        del args[i:i + 2]
     if not args:
         print("Uso: unity-extract.py <arquivo.assets> [saida.jsonl] [--project-slug S]", file=sys.stderr)
         sys.exit(1)
@@ -190,5 +205,5 @@ if __name__ == "__main__":
         import project_paths as pp  # noqa: E402
         dst = os.path.join(pp.project_paths(slug)["extracted"], os.path.splitext(os.path.basename(src))[0] + ".jsonl")
     os.makedirs(os.path.dirname(os.path.abspath(dst)), exist_ok=True)
-    stats = extract(src, dst)
+    stats = extract(src, dst, UI_LANG)
     print(f"OK objects={stats['objects']} strings={stats['strings']}")

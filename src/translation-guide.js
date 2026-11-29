@@ -82,44 +82,130 @@ export const PT_PT_WORDS = ["ecrã", "autocarro", "telemóvel", "fixe", "casa de
 export const EN_LEFTOVERS = ["save game", "load game", "press start", "game over", "settings", "continue", "new game", "quit"];
 
 /**
- * QA puro (sem rede): devolve issues [{kind, detail}] para um par origem->tradução.
- * kinds: calque | pt-pt | english-leftover | placeholder-mismatch | length-blowup | identical
+ * Dominios de glossario: cada campo/coluna pede um tipo de termo.
+ * Permite gerar candidatos segmentados (nome de NPC != coluna de tecla != item).
+ */
+export const GLOSSARY_DOMAINS = ["character", "item", "skill", "attribute", "effect", "series", "controls", "ui", "system", "term"];
+
+const DOMAIN_RULES = [
+  { domain: "controls", re: /(key|keys|keys2|hotkey|button|bind|input|gamepad|joystick|tecla|controle)/i },
+  { domain: "character", re: /(npc|hero|boss|unit|character|enemy|monster|dialog|personagem|chefe)/i },
+  { domain: "item", re: /(equip|item|weapon|armor|consumable|material|loot|drop|item|arma|armadura)/i },
+  { domain: "skill", re: /(skill|spell|ability|talent|rune|buff|passive|habilidade|magia)/i },
+  { domain: "series", re: /(series|set|group|family|tier|conjunto|serie)/i },
+  { domain: "attribute", re: /(attr|stat|effect|propert|modifier|bonus|resist|atributo|efeito)/i },
+  { domain: "ui", re: /(ui|menu|tip|hint|label|msg|message|interface|dica)/i },
+];
+
+/** Dominio provavel de um campo/tabela (para segmentar glossario e QA). */
+export function classifyFieldDomain(field = "", table = "") {
+  const probe = `${table} ${field}`;
+  for (const rule of DOMAIN_RULES) if (rule.re.test(probe)) return rule.domain;
+  return "term";
+}
+
+/** Colunas que NAO sao texto visivel (id, tecla, caminho): QA de tamanho/estilo nao vale. */
+export function isKeyField(field = "") {
+  return /(^|[._])(keys?|keys2|hotkey|button|bind|input|id|path|url|icon|prefab|anim|tag|guid)([._]|$)/i.test(String(field));
+}
+
+/** Campo exibido na tela (so esses sofrem limite de largura). */
+export function isVisualField(field = "", kind = "") {
+  if (isKeyField(field)) return false;
+  if (["key", "keyed-row", "id"].includes(String(kind))) return false;
+  return true;
+}
+
+/** Termo que nao se traduz: teclas, siglas curtas e nomes de sistema. */
+export const INVARIANT_TERMS = new Set([
+  "LB", "LT", "RB", "RT", "LS", "RS", "HP", "MP", "SP", "XP", "ACID", "UI", "FPS",
+  "Shift", "Ctrl", "Alt", "Tab", "Esc", "Escape", "Enter", "Space", "Mouse", "DPad", "OK",
+]);
+
+export function isInvariantTerm(term) {
+  const t = String(term ?? "").trim();
+  if (!t) return false;
+  if (INVARIANT_TERMS.has(t)) return true;
+  // Siglas/teclas curtas em caixa alta (LB, HP, ACID): não se traduz.
+  return /^[A-Z0-9]{1,5}$/.test(t) && /[A-Z]/.test(t);
+}
+
+/** Fronteira Unicode real (\b falha em acento): evita "continue" dentro de "Continue". */
+export function wordBoundaryRegex(needle, flags = "iu") {
+  const esc = String(needle ?? "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
+  return new RegExp(`(?<![\\p{L}\\p{N}])${esc}(?![\\p{L}\\p{N}])`, flags);
+}
+
+const SEVERITY = {
+  empty: "error",
+  "placeholder-mismatch": "error",
+  "cjk-residual": "error",
+  "tag-mismatch": "error",
+  calque: "warning",
+  "pt-pt": "warning",
+  "english-leftover": "warning",
+  // Glossário é prioridade absoluta: divergir dele quebra consistência de nomes.
+  "glossary-divergence": "error",
+  "length-blowup": "warning",
+  identical: "info",
+};
+
+export const issueSeverity = (kind) => SEVERITY[kind] || "warning";
+
+/**
+ * QA puro (sem rede): devolve issues [{kind, severity, detail}] para um par origem->tradução.
+ * kinds: empty | calque | pt-pt | english-leftover | placeholder-mismatch |
+ *        length-blowup | identical | cjk-residual
+ * Falsos positivos evitados: `translate:false` do glossário, fronteira Unicode no
+ * inglês residual e limite de largura só em campo visual.
  */
 export function checkLiteralness(source, translation, opts = {}) {
   const issues = [];
   const src = String(source ?? "");
   const pt = String(translation ?? "");
   const sourceLang = opts.sourceLang || "en";
-  if (!pt.trim()) return [{ kind: "empty", detail: "Tradução vazia." }];
+  const field = opts.field || "";
+  const kind = opts.kind || "";
+  const push = (k, detail) => issues.push({ kind: k, severity: issueSeverity(k), detail });
+  if (!pt.trim()) return [{ kind: "empty", severity: "error", detail: "Tradução vazia." }];
+  const untranslatable = opts.translate === false || isInvariantTerm(src.trim());
   if (src.trim() && src.trim().toLowerCase() === pt.trim().toLowerCase()) {
-    issues.push({ kind: "identical", detail: "Tradução idêntica ao original — confirme se é nome próprio/sigla." });
+    push("identical", untranslatable
+      ? "Idêntico ao original por ser nome próprio/sigla/tecla — esperado."
+      : "Tradução idêntica ao original — confirme se é nome próprio/sigla.");
   }
   for (const c of PT_CALQUES) {
     if (c.pt.test(pt) && !(c.src && c.src.test(src))) {
-      issues.push({ kind: "calque", detail: `Suspeita de literal: ${c.hint}.` });
+      push("calque", `Suspeita de literal: ${c.hint}.`);
     }
   }
   for (const w of PT_PT_WORDS) {
-    // Fronteira Unicode (\b falha em ã/ç/é): lookarounds com \p{L}.
-    const esc = String(w).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    if (new RegExp(`(?<![\\p{L}])${esc}(?![\\p{L}])`, "iu").test(pt)) {
-      issues.push({ kind: "pt-pt", detail: `'${w}' é português de Portugal — use o equivalente BR.` });
+    if (new RegExp(`(?<![\\p{L}])${String(w).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}])`, "iu").test(pt)) {
+      push("pt-pt", `'${w}' é português de Portugal — use o equivalente BR.`);
     }
   }
-  if (sourceLang === "en") {
+  // Inglês residual com fronteira de palavra: 'continue' dentro de 'Continue' em
+  // PT-BR (verbo conjugado) não é resíduo.
+  if (sourceLang === "en" && !untranslatable) {
     for (const term of EN_LEFTOVERS) {
-      if (pt.toLowerCase().includes(term) && src.toLowerCase().includes(term)) {
-        issues.push({ kind: "english-leftover", detail: `Inglês residual: '${term}' não traduzido.` });
+      if (wordBoundaryRegex(term, "i").test(pt) && wordBoundaryRegex(term, "i").test(src)) {
+        const exempt = (opts.glossary || []).some((e) => e.translate === false && String(e.source).toLowerCase() === term);
+        if (!exempt) push("english-leftover", `Inglês residual: '${term}' não traduzido.`);
       }
     }
+  }
+  // CJK sobrevivente num texto que deveria estar em PT-BR.
+  const srcHasCjk = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/.test(src);
+  if (!srcHasCjk && !["zh", "ja"].includes(sourceLang) && /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff。，、；：]/.test(pt)) {
+    push("cjk-residual", "Caractere CJK/pontuação chinesa sobrou na tradução.");
   }
   // placeholders/tags do original precisam sobreviver intactos
   const tok = (s) => [...s.matchAll(/(\{[0-9]+\}|%[sdif]|%[0-9]+\$[sdif]|<[a-z/][^<>]*>|\\n|\\t)/gi)].map((m) => m[0]);
   const a = tok(src).sort().join("\u0000");
   const b = tok(pt).sort().join("\u0000");
-  if (a !== b) issues.push({ kind: "placeholder-mismatch", detail: `Placeholders/tags divergem (origem: ${tok(src).join(" ") || "—"} | PT: ${tok(pt).join(" ") || "—"}).` });
-  if (src.length > 10 && pt.length > src.length * (opts.maxGrowth ?? 1.6)) {
-    issues.push({ kind: "length-blowup", detail: `PT com ${pt.length} chars para origem de ${src.length} (>1.6x) — UI pode estourar.` });
+  if (a !== b) push("placeholder-mismatch", `Placeholders/tags divergem (origem: ${tok(src).join(" ") || "—"} | PT: ${tok(pt).join(" ") || "—"}).`);
+  if (isVisualField(field, kind) && src.length > 10 && pt.length > src.length * (opts.maxGrowth ?? 1.6)) {
+    push("length-blowup", `PT com ${pt.length} chars para origem de ${src.length} (>1.6x) — UI pode estourar.`);
   }
   return issues;
 }
@@ -129,12 +215,20 @@ export function validateTranslations(pairs, opts = {}) {
   const glossary = opts.glossary || [];
   const out = [];
   pairs.forEach((p, i) => {
-    const issues = checkLiteralness(p.source, p.translation, opts);
+    const issues = checkLiteralness(p.source, p.translation, {
+      ...opts,
+      field: p.field ?? opts.field,
+      kind: p.kind ?? opts.kind,
+      translate: p.translate ?? opts.translate,
+    });
     for (const e of glossary) {
-      if (!e.translate || !e.source || !e.target) continue;
-      const re = new RegExp(`\\b${String(e.source).replace(/[.*+?^${}()|[\\]\\\\]/g, "\\$&")}\\b`, "i");
-      if (re.test(p.source) && !String(p.translation || "").includes(e.target)) {
-        issues.push({ kind: "glossary-divergence", detail: `Glossário manda '${e.source} => ${e.target}' e a tradução não aplica.` });
+      if (e.translate === false || !e.source || !e.target) continue;
+      if (wordBoundaryRegex(e.source, "i").test(p.source) && !String(p.translation || "").includes(e.target)) {
+        issues.push({
+          kind: "glossary-divergence",
+          severity: "error",
+          detail: `Glossário manda '${e.source} => ${e.target}' e a tradução não aplica.`,
+        });
       }
     }
     if (issues.length) out.push({ index: i, source: p.source, translation: p.translation, issues });
@@ -163,39 +257,469 @@ export function buildTranslationPrompt(texts, opts = {}) {
   );
 }
 
-/** Prompt para a fase 1 (glossário-primeiro): propor termos fixos. */
+/** Prompt para a fase 1 (glossário-primeiro): propor termos fixos por domínio. */
 export function buildGlossaryPrompt(candidates, opts = {}) {
   const sourceLang = opts.sourceLang || "en";
-  const sample = candidates.slice(0, 80).join("\n");
+  const rows = (candidates || []).slice(0, 80).map((c) => {
+    if (typeof c === "string") return c;
+    const where = [c.domain, ...(c.fields || [])].filter(Boolean).join("/");
+    return `${c.term}${where ? `  [${where}]` : ""}`;
+  });
   return (
     `You are building a game localization glossary (${sourceLang} -> ${TRANSLATE_TARGET}).\n` +
     `From the candidate terms below, return a JSON array ONLY (no markdown, no commentary) ` +
-    `with objects {"source","target","translate":true|false,"note"}.\n` +
-    `Rules: proper names/factions/system acronyms => translate:false (keep original); ` +
+    `with objects {"source","target","translate":true|false,"domain","aliases","note"}.\n` +
+    `Rules: proper names/factions/system acronyms/control keys (LB, Shift) => translate:false; ` +
     `recurring game terms/UI => translate:true with a SHORT natural PT-BR equivalent; ` +
+    `aliases must list OTHER spellings/variants of the same term found in the game ` +
+    `(they are normalized to "target" after translation), never a different character; ` +
+    `domain is one of ${GLOSSARY_DOMAINS.join(", ")}; ` +
     `apply the same PT-BR style as game translations (no Portugal words, no literal calques).\n\n` +
-    `CANDIDATES:\n${sample}`
+    `CANDIDATES:\n${rows.join("\n")}`
   );
 }
 
-/** Heurística local (sem LLM): candidatos a glossário por frequência/padrão. */
-export function buildGlossaryCandidates(texts, opts = {}) {
+/**
+ * Prompt de tradução estruturada (idioma primário + pivô inglês).
+ * O primário manda no sentido; o inglês serve só de apoio estrutural/desambiguação.
+ * Campos irmãos do mesmo id já chegam no mesmo lote (nome/descrição/detalhe).
+ */
+export function buildStructuredTranslationPrompt(records, opts = {}) {
+  const sourceLang = opts.sourceLang || "zh";
+  const pivotLang = opts.pivotLang || "en";
+  const tone = TONE_PROFILES[opts.tone] ? opts.tone : "neutro";
+  const glossary = opts.glossary || [];
+  const note = SOURCE_NOTES[sourceLang] || SOURCE_NOTES.en;
+  const glossBlock = glossary.length
+    ? `GLOSSÁRIO FIXO (prioridade absoluta):\n${glossary.map((e) => `- ${e.source} => ${e.target}${e.translate === false ? " [NÃO TRADUZIR]" : ""}${e.aliases?.length ? ` (aliases: ${e.aliases.join(", ")})` : ""}`).join("\n")}\n`
+    : "GLOSSÁRIO: (vazio — nomes próprios com cautela).\n";
+  const lines = records.map((r, i) => {
+    const meta = [r.table, r.id, r.field].filter(Boolean).join(" / ");
+    const pivot = r.pivot ? `\n   ${pivotLang.toUpperCase()} (apoio estrutural): ${r.pivot}` : "";
+    return `[${i + 1}] ${meta}\n   ${sourceLang.toUpperCase()} (sentido original): ${r.source}${pivot}`;
+  });
+  return (
+    `Translate structured video-game fields to ${TRANSLATE_TARGET}.\n` +
+    `Each item has a table/record/field header. The ${sourceLang.toUpperCase()} line is the ` +
+    `ORIGINAL and dictates meaning; the ${pivotLang.toUpperCase()} line is only a structural ` +
+    `reference (never overrides the original, never copied verbatim).\n` +
+    `${note}\nTOM DO JOGO (${tone}): ${TONE_PROFILES[tone].rules}\n\n${glossBlock}\n` +
+    `REGRAS:\n${STYLE_RULES_PTBR.map((r, i) => `${i + 1}. ${r}`).join("\n")}\n` +
+    `12. Keep sibling fields of the same record coherent: short description and long detail must not contradict each other.\n` +
+    `13. Control-key columns (keys/keys2) keep the gamepad/keyboard token; translate only the label around it.\n\n` +
+    `Reply with the SAME numbering, one per line, ONLY the translations. No quotes, no commentary, no markdown.\n\n` +
+    lines.join("\n")
+  );
+}
+
+/**
+ * Heurística local (sem LLM): candidatos a glossário por frequência/padrão.
+ * Aceita strings soltas (compatibilidade) ou registros estruturados
+ * {text|source, field, table, id, kind, translatable}. Registros segmentam por
+ * domínio e por campo: nome de NPC (minCount 1) != coluna de tecla != item.
+ */
+export function buildGlossaryCandidates(items, opts = {}) {
   const minCount = opts.minCount ?? 2;
   const freq = new Map();
-  for (const t of texts) {
-    const s = String(t ?? "").trim();
-    if (!s || s.length < 3 || s.length > 60) continue;
+  for (const raw of items || []) {
+    const record = typeof raw === "string" ? { text: raw } : (raw || {});
+    const s = String(record.text ?? record.source ?? "").trim();
+    if (!s || s.length > 60) continue;
     if (/[{}%<>\\/\n]/.test(s)) continue; // com placeholder/tag/caminho não é termo
-    freq.set(s, (freq.get(s) ?? 0) + 1);
+    const field = String(record.field ?? "");
+    const table = String(record.table ?? "");
+    const domain = record.domain || classifyFieldDomain(field, table);
+    // Teclas (LB, LT, Shift) têm 2-4 caracteres e continuam sendo candidatas.
+    if (s.length < 3 && !(domain === "controls" || isInvariantTerm(s))) continue;
+    const key = `${domain}\u0000${s}`;
+    const cur = freq.get(key) || { term: s, count: 0, domain, fields: new Set(), tables: new Set(), ids: [] };
+    cur.count++;
+    if (field) cur.fields.add(field);
+    if (table) cur.tables.add(table);
+    if (record.id && cur.ids.length < 5) cur.ids.push(String(record.id));
+    freq.set(key, cur);
   }
   const cands = [];
-  for (const [term, count] of freq) {
+  for (const c of freq.values()) {
+    const term = c.term;
     const isAllCaps = term === term.toUpperCase() && /[A-Z]{3,}/.test(term);
     const isTitle = /^(?:[A-ZÀ-Þ][a-zà-ÿ]+)(?: [A-ZÀ-Þ][a-zà-ÿ]+)+$/.test(term);
     const isSingleCap = /^[A-ZÀ-Þ][a-zà-ÿ]{3,}$/.test(term);
-    if (count >= minCount || isAllCaps || isTitle) {
-      cands.push({ term, count, kind: isAllCaps ? "ui-shout" : isTitle ? "proper-multi" : isSingleCap ? "proper-single" : "frequent" });
+    const properDomain = ["character", "item", "skill", "series"].includes(c.domain);
+    const floor = opts.minCountByDomain?.[c.domain] ?? (properDomain ? 1 : minCount);
+    if (c.count >= floor || isAllCaps || isTitle || (properDomain && isSingleCap)) {
+      cands.push({
+        term,
+        count: c.count,
+        kind: isAllCaps ? "ui-shout" : isTitle ? "proper-multi" : isSingleCap ? "proper-single" : "frequent",
+        domain: c.domain,
+        fields: [...c.fields].slice(0, 6),
+        tables: [...c.tables].slice(0, 4),
+        ids: c.ids,
+        translateHint: !(c.domain === "controls" && isInvariantTerm(term)),
+      });
     }
   }
   return cands.sort((a, b) => b.count - a.count || a.term.localeCompare(b.term)).slice(0, opts.limit ?? 200);
+}
+
+/** Normaliza uma entrada de glossário (aliases/domain/translate) sem perder dados. */
+export function normalizeGlossaryEntry(entry) {
+  const e = entry || {};
+  const aliases = Array.isArray(e.aliases) ? e.aliases.map(String).filter(Boolean) : [];
+  return {
+    source: String(e.source ?? ""),
+    target: String(e.target ?? e.source ?? ""),
+    translate: e.translate !== false,
+    aliases,
+    domain: e.domain || classifyFieldDomain(e.field || "", e.table || ""),
+    field: e.field || "",
+    note: e.note || "",
+  };
+}
+
+/**
+ * Normalização pós-tradução: variações do mesmo personagem/termo viram o alvo
+ * canônico do glossário (aliases -> target). `translate:false` fica intocado.
+ */
+export function normalizeAliases(text, entries = [], opts = {}) {
+  let out = String(text ?? "");
+  const replaced = [];
+  for (const raw of entries) {
+    const e = normalizeGlossaryEntry(raw);
+    if (!e.translate || !e.target) continue;
+    for (const alias of e.aliases) {
+      if (!alias || alias === e.target) continue;
+      const re = wordBoundaryRegex(alias, opts.ignoreCase ? "giu" : "gu");
+      if (re.test(out)) {
+        out = out.replace(re, e.target);
+        replaced.push({ alias, target: e.target });
+      }
+    }
+  }
+  return { text: out, replaced };
+}
+
+// ---------------------------------------------------------------------------
+// Pipeline em 2 fases (rascunho fiel -> polimento contextual) + blindagens
+// ---------------------------------------------------------------------------
+
+/** Modelo da Fase 1 (tradução automática fiel, roda sem contexto grande). */
+export const DRAFT_MODEL = "ali6parmak/hy-mt1.5:latest";
+/** Modelo da Fase 2 (polimento de PT-BR natural). */
+export const POLISH_MODEL = "qwen3.5:9b";
+export const POLISH_NUM_CTX = 3072;
+export const POLISH_TEMPERATURE = 0.3;
+export const DRAFT_TEMPERATURE = 0.1;
+export const POLISH_WINDOW_SIZE = 6;
+
+/** Homófonos recorrentes do jogo que o [ZH] traz errados (corrigidos ANTES da Fase 1). */
+export const ZH_HOMOPHONE_FIXES = [
+  {
+    pattern: /这一代(?![人代])/g,
+    to: "这一带",
+    reason: "这一代/这一带 (geração x área): em fala de terreno/armadilhas o original quis dizer 'esta área'",
+  },
+];
+
+/** Entidades e controles canônicos em ZH -> PT-BR (base, o glossário do projeto vence). */
+export const DEFAULT_GLOSSARY_ZH = [
+  { source: "右摇杆", target: "analógico direito", domain: "controls", aliases: ["analógico da direita", "controle direito", "stick direito"] },
+  { source: "左摇杆", target: "analógico esquerdo", domain: "controls", aliases: ["analógico da esquerda", "controle esquerdo", "stick esquerdo"] },
+  { source: "无面", target: "Sem Rosto", domain: "character", aliases: ["O Sem Rosto", "sem-rosto"] },
+  { source: "苏夜锦", target: "Yejin", domain: "character", aliases: [] },
+  { source: "苏夜鲤", target: "Xiao Li", domain: "character", aliases: [] },
+  { source: "小鲤", target: "Xiao Li", domain: "character", aliases: ["Xiaoli", "Xiao-li"] },
+  { source: "灵虚教", target: "Seita Lingxu", domain: "character", aliases: ["Culto Lingxu", "Culto de Lingxu", "Seita de Lingxu", "Seita Ling Xu", "Lingxu Cult", "Lingxu Sect"] },
+  { source: "嗜血印", target: "Selo Sanguinário", domain: "item", aliases: ["Selo de Sangue", "Selo de sangue", "Selo Sanguinario", "Sanguinary Seal", "Bloody Seal", "Blood Seal"] },
+  { source: "上河村", target: "Aldeia Shanghe", domain: "character", aliases: ["Aldeia de Shanghe", "Vila Shanghe"] },
+];
+
+const CJK_ANY = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/;
+
+/** `<falante>：corpo` — o nome sai ANTES de mascarar e de chamar os modelos. */
+export const PREFIX_RE = /^\s*([^:：\n]{1,24})\s*[:：]\s*/;
+
+/** Nomes de falante já consolidados (o glossário do projeto pode acrescentar mais). */
+export const SPEAKER_PTBR = {
+  "无面": "Sem Rosto",
+  "苏夜锦": "Yejin",
+  "苏夜鲤": "Xiao Li",
+  "小鲤": "Xiao Li",
+};
+
+/** Separa prefixo de falante do corpo; prefixo com pontuação não é nome. */
+export function splitSpeakerLine(text) {
+  const raw = String(text ?? "");
+  const m = PREFIX_RE.exec(raw);
+  if (!m) return { speaker: "", body: raw.trim() };
+  const speaker = m[1].trim();
+  const body = raw.slice(m[0].length).trim();
+  if (!body || /[。！？，、；.!?,]/.test(speaker)) return { speaker: "", body: raw.trim() };
+  return { speaker, body };
+}
+
+/** Recoloca o nome canônico em PT-BR na frente da fala traduzida. */
+export function joinSpeakerLine(speaker, body) {
+  const name = String(speaker ?? "").trim();
+  const text = String(body ?? "").trim();
+  return name ? `${name}: ${text}` : text;
+}
+
+/** Nome canônico do falante: nome local -> glossário (zh ou en) -> prefixo EN. */
+export function canonicalSpeaker(speaker, pivotSpeaker = "", entries = []) {
+  const local = String(speaker ?? "").trim();
+  if (local && SPEAKER_PTBR[local]) return SPEAKER_PTBR[local];
+  for (const name of [local, String(pivotSpeaker ?? "").trim()].filter(Boolean)) {
+    const hit = (entries || []).find((raw) => {
+      const e = normalizeGlossaryEntry(raw);
+      if (String(e.source).toLowerCase() === name.toLowerCase()) return true;
+      return e.aliases.some((a) => String(a).toLowerCase() === name.toLowerCase());
+    });
+    const target = hit ? normalizeGlossaryEntry(hit).target : "";
+    if (target && !CJK_ANY.test(target)) return target;
+  }
+  const pivot = String(pivotSpeaker ?? "").trim();
+  return pivot && !CJK_ANY.test(pivot) ? pivot : "";
+}
+
+/** Corrige homófonos conhecidos na origem antes de qualquer tradução. */
+export function normalizeSourceText(text, sourceLang = "en") {
+  let out = String(text ?? "");
+  const applied = [];
+  if (sourceLang !== "zh") return { text: out, applied, changed: false };
+  for (const fix of ZH_HOMOPHONE_FIXES) {
+    const next = out.replace(fix.pattern, fix.to);
+    if (next !== out) {
+      applied.push({ from: fix.pattern.source, to: fix.to, reason: fix.reason });
+      out = next;
+    }
+  }
+  return { text: out, applied, changed: applied.length > 0 };
+}
+
+/** Base canônica de termos ZH (controles + entidades), sem sobrescrever o projeto. */
+export function mergeGlossaryDefaults(entries = [], sourceLang = "en") {
+  if (sourceLang !== "zh") return entries || [];
+  const seen = new Set((entries || []).map((e) => String(e.source ?? "").toLowerCase()));
+  const extra = DEFAULT_GLOSSARY_ZH
+    .filter((e) => !seen.has(e.source.toLowerCase()))
+    .map((e) => normalizeGlossaryEntry(e));
+  return [...(entries || []), ...extra];
+}
+
+const MASK_RE = /<[^>]+>|\{[^}]+\}|%[sd]|\\n|\n/g;
+const PH_TOKEN_RE = /__PH_(\d+)__/g;
+
+/** Troca tags/placeholders/quebras por __PH_n__ (o modelo vê texto, não markup). */
+export function maskStructure(text) {
+  const tokens = [];
+  const masked = String(text ?? "").replace(MASK_RE, (m) => {
+    tokens.push(m);
+    return `__PH_${tokens.length - 1}__`;
+  });
+  return { masked, tokens };
+}
+
+/** Devolve o texto com o markup original e lista tokens perdidos pelo modelo. */
+export function restoreStructure(text, tokens = []) {
+  const present = new Set([...String(text ?? "").matchAll(PH_TOKEN_RE)].map((m) => Number(m[1])));
+  const missing = tokens.map((_t, i) => i).filter((i) => !present.has(i)).map((i) => `__PH_${i}__`);
+  return { text: String(text ?? "").replace(PH_TOKEN_RE, (m, i) => tokens[Number(i)] ?? m), missing };
+}
+
+/**
+ * Validação estrutural: todos os tokens, uma vez cada, na ordem original, e
+ * texto substantivo de verdade (só tokens não é tradução).
+ */
+export function structureStatus(text, tokens = []) {
+  const counts = new Map();
+  for (const m of String(text ?? "").matchAll(PH_TOKEN_RE)) {
+    const i = Number(m[1]);
+    counts.set(i, (counts.get(i) || 0) + 1);
+  }
+  const missing = tokens.map((_t, i) => i).filter((i) => !counts.has(i)).map((i) => `__PH_${i}__`);
+  const duplicated = [];
+  const stray = [];
+  for (const [i, count] of counts) {
+    if (i >= tokens.length) stray.push(`__PH_${i}__`);
+    else if (count > 1) duplicated.push(`__PH_${i}__x${count}`);
+  }
+  const substantive = String(text ?? "").replace(/__PH_\d+__/g, "").trim().length >= 3;
+  return { ok: !missing.length && !duplicated.length && !stray.length && substantive, missing, duplicated, stray, substantive };
+}
+
+/**
+ * Blindagem das tags de destaque: se o modelo esvaziar o `<color=...>` (deixando
+ * só 'e', 'de'...) e empurrar o termo do glossário para fora, o termo volta para
+ * dentro da tag. Só age quando o conteúdo interno ficou degenerado.
+ */
+export function fixHighlightTags(source, translation, entries = []) {
+  const sourceHighlights = [...String(source ?? "").matchAll(/<color=[^>]*>([\s\S]*?)<\/color>/gi)].map((m) => m[1]);
+  let out = String(translation ?? "");
+  if (!sourceHighlights.length) return { text: out, moved: [] };
+  const moved = [];
+  const tags = [...out.matchAll(/(<color=[^>]*>)([\s\S]*?)(<\/color>)/gi)];
+  for (let i = 0; i < tags.length; i++) {
+    const match = tags[i];
+    const sourceText = sourceHighlights[i];
+    if (!sourceText) continue;
+    const entry = (entries || []).map((raw) => normalizeGlossaryEntry(raw)).find((e) => {
+      if (!e.translate || !e.target) return false;
+      return [e.source, ...e.aliases].some((form) => form && sourceText.includes(form));
+    });
+    if (!entry) continue;
+    const inner = match[2];
+    if (inner.toLowerCase().includes(entry.target.toLowerCase())) continue;
+    if (inner.replace(/[^\p{L}\p{N}]/gu, "").length > 3) continue; // não é conteúdo degenerado
+    const openAt = out.indexOf(match[0]);
+    if (openAt < 0) continue;
+    const before = out.slice(0, openAt);
+    const at = before.toLowerCase().lastIndexOf(entry.target.toLowerCase());
+    if (at < 0) continue;
+    if (before.slice(at + entry.target.length).trim()) continue; // termo não está colado na tag
+    out = `${before.slice(0, at)}${match[1]}${entry.target}${match[3]}` + out.slice(openAt + match[0].length);
+    moved.push({ from: inner.trim(), to: entry.target });
+  }
+  return { text: out, moved };
+}
+
+/** Limpa espaços acidentais colados nas bordas internas de tags (mantém os de fora). */
+export function cleanTagEdges(text) {
+  return String(text ?? "")
+    .replace(/(<[a-zA-Z][^<>]*>)[ \t]+/g, "$1")
+    .replace(/[ \t]+(<\/[a-zA-Z][^<>]*>)/g, "$1");
+}
+
+function glossaryBlock(glossary = []) {
+  if (!glossary.length) return "(nenhum termo obrigatório neste lote)";
+  return glossary.map((e) => (e.translate === false
+    ? `- "${e.source}" => MANTER IGUAL (não traduzir)`
+    : `- "${e.source}" => "${e.target}"`)).join("\n");
+}
+
+/** Só os termos presentes no lote (prompt curto, janela de contexto pequena). */
+export function selectGlossaryTerms(entries = [], sourceText = "", pivotText = "", limit = 25) {
+  const matches = (form) => {
+    if (!form) return false;
+    if (CJK_ANY.test(form)) return String(sourceText).includes(form);
+    const capital = /^[A-ZÀ-Þ]/.test(form);
+    const probe = capital ? String(pivotText) : String(pivotText).toLowerCase();
+    return probe ? wordBoundaryRegex(capital ? form : form.toLowerCase(), "iu").test(probe) : false;
+  };
+  return (entries || [])
+    .filter((raw) => {
+      const e = normalizeGlossaryEntry(raw);
+      return e.source && [e.source, ...e.aliases].some(matches);
+    })
+    .sort((a, b) => String(b.source).length - String(a.source).length)
+    .slice(0, limit);
+}
+
+/** Fase 2 agrupada por (tabela, id): cena/registro distinto nunca divide janela. */
+export function planPolishWindows(items = [], windowSize = POLISH_WINDOW_SIZE) {
+  const size = Math.max(1, Number(windowSize) || 1);
+  const groups = new Map();
+  const order = [];
+  for (const item of items) {
+    const key = `${item.table ?? ""}\u0000${item.id || `#${item.index}`}`;
+    if (!groups.has(key)) { groups.set(key, []); order.push(key); }
+    groups.get(key).push(item);
+  }
+  const windows = [];
+  for (const key of order) {
+    const list = groups.get(key);
+    for (let i = 0; i < list.length; i += size) windows.push(list.slice(i, i + size));
+  }
+  return windows;
+}
+
+export const DRAFT_SYSTEM_PROMPT =
+  "Você é um motor de tradução automática chinês -> português brasileiro. " +
+  "Sua única tarefa é traduzir. Não explique, não comente, não resuma, não omita " +
+  "e não acrescente linhas. Preserve exatamente os tokens __PH_0__, __PH_1__ etc., " +
+  "na mesma posição relativa da frase. Traduza TODO o texto restante, inclusive " +
+  "palavras que estejam entre dois tokens. Preserve a pontuação final. " +
+  "Responda uma linha por fala, no formato 'N|tradução'.";
+
+export const POLISH_SYSTEM_PROMPT =
+  "Você é localizador profissional de jogos de ação sombria estilo soulslike/wuxia " +
+  "para português brasileiro. Sua tarefa é reescrever um rascunho de tradução " +
+  "automática em fala natural de brasileiro, mantendo fidelidade total ao original.\n" +
+  "Regras obrigatórias:\n" +
+  "1. Use [RASCUNHO_MT] como âncora de significado: não invente fatos, nomes ou relações que não estejam lá.\n" +
+  "2. Consulte [ZH] para recuperar emoção, ironia, desprezo, urgência e registro.\n" +
+  "3. Elimine calques literais e ordens sintáticas do chinês: nada de 'o irmão mais velho está aqui', 'pedra de sede de sangue'. Fale como um personagem brasileiro falaria em dublagem.\n" +
+  "4. Frases curtas e secas, sem floreio, sem tom de novela. Tom: sombrio, marcial, ameaçador quando for o caso.\n" +
+  "5. Preserve exatamente todos os tokens __PH_n__, na mesma ordem relativa, sem duplicar, mover nem remover. Traduza o texto que fica entre os tokens: ele será reinserido dentro da tag original.\n" +
+  "6. Não junte nem divida falas: uma linha de saída por fala de entrada, no formato 'N|texto', sem comentários, sem markdown.\n" +
+  "7. Não invente metáforas, imagens ou superlativos que não estejam no [ZH] nem no [RASCUNHO_MT]. Traduza o que está escrito.\n" +
+  "8. Revise a concordância de gênero e número do português brasileiro antes de responder.\n" +
+  "9. Não acrescente prefixo de falante: a fala já vem sem o nome de quem fala.\n" +
+  "10. Tags de destaque: quando o [ZH] destacar um termo dentro de <color=...>...</color> (mascarado como __PH_i__termo__PH_j__), mantenha DENTRO da tag exclusivamente o termo destacado — não mova palavras de fora para dentro, não acrescente texto extra e não vaze o fechamento.\n" +
+  "11. Sujeito oculto: quando o falante comenta a própria ação ou estado sem pronome explícito no [ZH] (ex.: 终于出来了), conjugue o verbo em 1ª pessoa do singular em PT-BR ('Finalmente saí'), nunca em 3ª pessoa ('saiu').";
+
+export const REPAIR_SYSTEM_PROMPT =
+  "Você é revisor de ESTRUTURA de strings de jogo. Recebe uma fala com tokens " +
+  "__PH_n__ (tags e quebras de linha). Reescreva em português brasileiro natural, " +
+  "mas a saída DEVE conter exatamente os mesmos tokens, cada um uma única vez, na " +
+  "mesma ordem relativa e NA MESMA POSIÇÃO da frase, sem alterar, traduzir, " +
+  "duplicar, remover nem mover para o início. Traduza o texto que fica entre os " +
+  "tokens. Responda apenas o texto final, sem numeração e sem prefixo.";
+
+/** Prompt da Fase 1: rascunho fiel, numerado, sobre os corpos mascarados. */
+export function buildDraftPrompt(items = [], glossary = []) {
+  const lines = [
+    "Glossário obrigatório (quando o termo aparecer, use exatamente o alvo):",
+    glossaryBlock(glossary),
+    "",
+    "Traduza do chinês para o português brasileiro, de forma literal e fiel (rascunho de máquina). Preserve os tokens __PH_n__.",
+    "",
+  ];
+  items.forEach((item, i) => lines.push(`${i + 1}|${item.maskedBody ?? item.masked ?? item.source ?? ""}`));
+  return lines.join("\n");
+}
+
+/** Prompt da Fase 2: ZH + pivô EN + rascunho, uma janela do mesmo registro. */
+export function buildPolishPrompt(items = [], glossary = []) {
+  const lines = [
+    "Glossário obrigatório:",
+    glossaryBlock(glossary),
+    "",
+    "Reescreva cada fala em português brasileiro natural (dublagem de jogo souls).",
+    "",
+  ];
+  items.forEach((item, i) => {
+    lines.push(`### ${i + 1}`);
+    lines.push(`[ZH] ${item.maskedBody ?? item.masked ?? ""}`);
+    if (item.bodyEn) lines.push(`[PIVOT_EN] ${item.bodyEn}`);
+    lines.push(`[RASCUNHO_MT] ${item.draftBody ?? item.draft ?? ""}`);
+    lines.push("");
+  });
+  lines.push("Responda apenas as linhas no formato N|texto.");
+  return lines.join("\n");
+}
+
+/** Prompt de reparo estrito (mantém tokens na posição original). */
+export function buildRepairPrompt(item, glossary = []) {
+  const tokens = (item.tokens || []).map((_t, i) => `__PH_${i}__`).join(", ");
+  const lines = [
+    "Glossário:",
+    glossaryBlock(glossary),
+    "",
+    `Tokens obrigatórios (todos, uma vez cada, nesta ordem): ${tokens}`,
+    "",
+    `[ZH] ${item.maskedBody ?? item.masked ?? ""}`,
+  ];
+  if (item.bodyEn) lines.push(`[PIVOT_EN] ${item.bodyEn}`);
+  lines.push(`[RASCUNHO_MT] ${item.draftBody ?? item.draft ?? ""}`, "", "Responda apenas o texto final, sem numeração.");
+  return lines.join("\n");
+}
+
+/** Traduz um segmento já mascarado (usado no reparo por segmentos). */
+export function buildSegmentPrompt(masked, opts = {}) {
+  return buildPolishPrompt(
+    [{ maskedBody: masked, bodyEn: opts.pivot || "", draftBody: masked }],
+    opts.glossary || [],
+  );
 }

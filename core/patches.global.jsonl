@@ -1,0 +1,4 @@
+{"id":"GLOBAL_P001","scope":"global","match":{"table":"*","id":"*","field":"*","regex":"\\becrãs(?![\\p{L}])","flags":"giu"},"replace":"telas","expected_hits":0,"reason":"pt-pt -> pt-BR (plural antes do singular)","created_at":"2026-11-28T00:00:00Z"}
+{"id":"GLOBAL_P002","scope":"global","match":{"table":"*","id":"*","field":"*","regex":"\\becrã(?![\\p{L}])","flags":"giu"},"replace":"tela","expected_hits":0,"reason":"pt-pt -> pt-BR","created_at":"2026-11-28T00:00:00Z"}
+{"id":"GLOBAL_P003","scope":"global","match":{"table":"*","id":"*","field":"*","regex":"\\bficheiros(?![\\p{L}])","flags":"giu"},"replace":"arquivos","expected_hits":0,"reason":"pt-pt -> pt-BR (plural antes do singular)","created_at":"2026-11-28T00:00:00Z"}
+{"id":"GLOBAL_P004","scope":"global","match":{"table":"*","id":"*","field":"*","regex":"\\bficheiro(?![\\p{L}])","flags":"giu"},"replace":"arquivo","expected_hits":0,"reason":"pt-pt -> pt-BR","created_at":"2026-11-28T00:00:00Z"}

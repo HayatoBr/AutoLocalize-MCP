@@ -1,9 +1,13 @@
 /** Tools de arquivo/exe: extract_archive / analyze_hardcoded_strings / build_translation_patch. Texturas vivem em textures.js (pipeline interno). */
 import fs from "node:fs";
 import path from "node:path";
+import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { CONFIG } from "./config.js";
-import { projectContext, initProject, selectProject, listProjectsDetailed, writeProjectStatus } from "./project-manager.js";
+import { CONFIG, PROJECT_ROOT } from "./config.js";
+import { projectContext, initProject, selectProject, listProjectsDetailed, resolveNeedsReview, touchProject, writeProjectStatus } from "./project-manager.js";
+import { reviewPairs } from "./textkit.js";
+import { logEvent, CODES } from "./logger.js";
+import { applyPatches } from "./patcher.js";
 
 function run(cmd, args, opts = {}) {
   const r = spawnSync(cmd, args, { encoding: "utf8", ...opts });
@@ -59,12 +63,397 @@ export function toolAnalyzeHardcodedStrings(exePath, minLen = 4, maxResults = 20
   return { ok: true, exe: exePath, size: buf.length, count: results.length, strings: results, notes };
 }
 
-export function toolBuildPatch(workDir, outputPath, format = "auto", projectSlug) {
+const md5File = (file) => crypto.createHash("md5").update(fs.readFileSync(file)).digest("hex");
+const shortHash = (value) => crypto.createHash("sha1").update(String(value), "utf8").digest("hex").slice(0, 16);
+
+function projectMeta(ctx) {
+  try { return JSON.parse(fs.readFileSync(ctx.dirs.projectJson, "utf8")); } catch { return {}; }
+}
+
+function pickPython() {
+  for (const p of [
+    path.join(PROJECT_ROOT, "tools", "env", "Scripts", "python.exe"),
+    path.join(PROJECT_ROOT, "tools", "env", "bin", "python"),
+  ]) if (fs.existsSync(p)) return p;
+  return process.platform === "win32" ? "python" : "python3";
+}
+
+/** Traduções estruturadas salvas em 03_translated/*.jsonl (table/id/field). */
+export function readStructuredTranslations(ctx) {
+  const dir = ctx.dirs.translated;
+  if (!dir || !fs.existsSync(dir)) return [];
+  const latest = new Map();
+  for (const name of fs.readdirSync(dir)) {
+    if (!name.endsWith(".jsonl") || name === "qa_history.jsonl" || name.startsWith("build_")) continue;
+    const file = path.join(dir, name);
+    let raw = "";
+    try { raw = fs.readFileSync(file, "utf8"); } catch { continue; }
+    for (const line of raw.split(/\r?\n/)) {
+      const s = line.trim();
+      if (!s) continue;
+      let r = null;
+      try { r = JSON.parse(s); } catch { continue; }
+      if (!r || !r.table || r.translation == null) continue;
+      const field = String(r.field ?? "");
+      const id = String(r.id ?? "");
+      if (!field && !id) continue;
+      latest.set(`${r.table}\u0000${id}\u0000${field}`, {
+        table: String(r.table), id, field, kind: String(r.kind ?? ""),
+        source: String(r.source ?? r.pivot ?? ""), translation: String(r.translation),
+        file: name,
+      });
+    }
+  }
+  return [...latest.values()];
+}
+
+/** .assets de origem: o que tem mais superficies no mapa de locate_text_surfaces. */
+function findSourceAssets(gameDir, textSurfaces, opts = {}) {
+  if (opts.sourceAssets && fs.existsSync(opts.sourceAssets)) return opts.sourceAssets;
+  if (!gameDir || !fs.existsSync(gameDir)) return "";
+  const files = [...(textSurfaces?.files || [])].sort((a, b) => (b.surfaces || 0) - (a.surfaces || 0));
+  for (const f of files) {
+    if (!f.relative) continue;
+    const p = path.join(gameDir, f.relative);
+    if (fs.existsSync(p)) return p;
+  }
+  const walk = (dir, depth = 3, out = []) => {
+    if (depth < 0 || out.length > 4000) return out;
+    let entries = [];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
+    for (const e of entries) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) walk(p, depth - 1, out);
+      else if (e.name === "resources.assets") out.push(p);
+    }
+    return out;
+  };
+  const candidates = walk(gameDir).sort((a, b) => fs.statSync(b).size - fs.statSync(a).size);
+  return candidates[0] || "";
+}
+
+/**
+ * build_translation_patch de projeto real: manifesto -> injecao Unity nativa ->
+ * arvore pronta para o jogo + backup + MD5 + LEIA-ME. O manifesto e a fonte da
+ * verdade do STATUS.md (contagem do que foi realmente empacotado).
+ */
+function buildStructuredPackage(ctx, values, opts = {}) {
+  const meta = projectMeta(ctx);
+  const buildDir = ctx.dirs.build;
+  fs.mkdirSync(buildDir, { recursive: true });
+  const uiLang = String(opts.uiLang || meta.uiLang || "en");
+  const tablesDir = opts.tablesDir || path.join(ctx.dirs.translated, "tables");
+  let hasTables = false;
+  try { hasTables = fs.existsSync(tablesDir) && fs.readdirSync(tablesDir).some((f) => f.endsWith(".xml")); } catch { hasTables = false; }
+  const sourceAssets = findSourceAssets(meta.gameDir, meta.textSurfaces, opts);
+
+  // 1) QA por registro (severidade) e manifesto table -> id -> field
+  const pairs = values.map((v) => ({ source: v.source, translation: v.translation, table: v.table, id: v.id, field: v.field, kind: v.kind }));
+  const review = reviewPairs(pairs, { sourceLang: meta.sourceLang || "en" });
+  const severityByKey = new Map();
+  for (const f of review.flagged) {
+    const key = `${values[f.index]?.table}\u0000${values[f.index]?.id}\u0000${values[f.index]?.field}`;
+    const worst = (f.issues || []).some((i) => i.severity === "error") ? "error" : "warning";
+    if (severityByKey.get(key) !== "error") severityByKey.set(key, worst);
+  }
+  for (const i of review.structural) {
+    const key = `${i.table || ""}\u0000${i.id || ""}\u0000${i.field || ""}`;
+    if (i.severity === "error") severityByKey.set(key, "error");
+    else if (!severityByKey.has(key)) severityByKey.set(key, "warning");
+  }
+  const manifest = {
+    schema: 1,
+    project: ctx.slug,
+    builtAt: new Date().toISOString(),
+    gameDir: meta.gameDir || "",
+    uiLang,
+    source: { assets: sourceAssets || null, tablesDir: hasTables ? tablesDir : null },
+    counts: { values: values.length, injected: 0, tables: 0 },
+    tables: {},
+  };
+  for (const v of values) {
+    manifest.tables[v.table] = manifest.tables[v.table] || {};
+    manifest.tables[v.table][v.id || ""] = manifest.tables[v.table][v.id || ""] || {};
+    manifest.tables[v.table][v.id || ""][v.field || "value"] = {
+      source: v.source,
+      translation: v.translation,
+      hash: shortHash(`${v.table}\u0000${v.id}\u0000${v.field}\u0000${v.translation}`),
+      qa_status: severityByKey.get(`${v.table}\u0000${v.id}\u0000${v.field}`) || "ok",
+      injected: false,
+      occurrences: 1,
+    };
+  }
+  manifest.counts.tables = Object.keys(manifest.tables).length;
+
+  // 2) injecao nativa (TextAsset XML + tabela MonoBehaviour), preservando tamanho
+  const injection = { ran: false, skipped: false, reason: "" };
+  let patchedFile = "";
+  if (!sourceAssets) {
+    injection.skipped = true;
+    injection.reason = "sem .assets de origem (rode locate_text_surfaces/init_project com gameDir)";
+  } else if (opts.inject === false) {
+    injection.skipped = true;
+    injection.reason = "inject=false";
+  } else if (!values.length && !hasTables) {
+    injection.skipped = true;
+    injection.reason = "sem traduções estruturadas nem tabelas em 03_translated/tables";
+  } else {
+    const rel = meta.gameDir && path.resolve(sourceAssets).startsWith(path.resolve(meta.gameDir))
+      ? path.relative(meta.gameDir, sourceAssets)
+      : path.basename(sourceAssets);
+    const patchRoot = path.join(buildDir, "patch");
+    patchedFile = path.join(patchRoot, rel);
+    fs.mkdirSync(path.dirname(patchedFile), { recursive: true });
+    const backup = path.join(buildDir, "_backup_jogo_original", rel);
+    fs.mkdirSync(path.dirname(backup), { recursive: true });
+    if (!fs.existsSync(backup)) fs.copyFileSync(sourceAssets, backup);
+    const valuesFile = path.join(buildDir, "injection_values.json");
+    fs.writeFileSync(valuesFile, JSON.stringify(values.map((v) => ({
+      table: v.table, id: v.id, field: v.field, kind: v.kind, translation: v.translation,
+    })), null, 1), "utf8");
+    const reportPath = path.join(buildDir, "injection_report.json");
+    const recordsPath = path.join(buildDir, "build_records.jsonl");
+    const args = [path.join("scripts", "unity-textasset-patch.py"),
+      "--src", sourceAssets, "--out", patchedFile,
+      "--values", valuesFile, "--ui-lang", uiLang,
+      "--report", reportPath, "--emit-records", recordsPath];
+    if (hasTables) args.push("--tables-dir", tablesDir);
+    const r = spawnSync(pickPython(), args, { encoding: "utf8", cwd: process.cwd(), timeout: 60 * 60 * 1000 });
+    let summary = null;
+    try { summary = JSON.parse(((r.stdout || "").trim().split("\n").pop() || "{}")); } catch { summary = null; }
+    injection.ran = true;
+    injection.exit = r.status;
+    injection.report = fs.existsSync(reportPath) ? reportPath : null;
+    injection.summary = summary;
+    if (r.status !== 0 && !summary) {
+      injection.skipped = true;
+      injection.reason = `injecao falhou (exit ${r.status}): ${((r.stderr || "") + (r.stdout || "")).slice(-600)}`;
+    } else {
+      let report = null;
+      try { report = JSON.parse(fs.readFileSync(reportPath, "utf8")); } catch { report = null; }
+      for (const item of report?.injected || []) {
+        const entry = manifest.tables?.[item.table]?.[String(item.id)]?.[item.field];
+        if (entry) entry.injected = true;
+      }
+      // Registros do pacote final: base do manifesto quando nao ha jsonl estruturado.
+      if (fs.existsSync(recordsPath)) {
+        const lines = fs.readFileSync(recordsPath, "utf8").split(/\r?\n/).filter(Boolean);
+        for (const line of lines) {
+          let rec = null;
+          try { rec = JSON.parse(line); } catch { continue; }
+          if (!rec?.table) continue;
+          manifest.tables[rec.table] = manifest.tables[rec.table] || {};
+          manifest.tables[rec.table][rec.id || ""] = manifest.tables[rec.table][rec.id || ""] || {};
+          const field = rec.field || "value";
+          const cjk = /[\u3400-\u4dbf\u4e00-\u9fff。，、；：]/.test(String(rec.text || ""));
+          const bucket = manifest.tables[rec.table][rec.id || ""];
+          const prev = bucket[field];
+          if (prev) {
+            // Tabela XML repete o mesmo (id,campo) por nó (skill[1], skill[2]...):
+            // a chave continua table/id/field e as ocorrências contam o pacote real.
+            prev.occurrences = (prev.occurrences || 1) + 1;
+            if (String(prev.translation ?? "") !== String(rec.text ?? "")) prev.distinct = (prev.distinct || 1) + 1;
+            prev.injected = true;
+          } else {
+            bucket[field] = {
+              translation: rec.text,
+              hash: shortHash(`${rec.table}\u0000${rec.id}\u0000${field}\u0000${rec.text}`),
+              qa_status: cjk ? "error" : "ok",
+              injected: true,
+              occurrences: 1,
+            };
+          }
+        }
+      }
+      injection.overflow = (report?.textAssets?.overflow?.length || 0) + (report?.tables?.overflow?.length || 0);
+      injection.missingTables = (report?.textAssets?.missingTable || []).map((m) => m.table);
+    }
+  }
+
+  // 2b) rotulos serializados de cena (level*): reinjecao in-place com padding
+  const scenes = [];
+  const sceneTables = [...new Set(values.map((v) => String(v.table || "")))]
+    .filter((t) => /^level\d+$/.test(t));
+  if (sceneTables.length && meta.gameDir && opts.inject !== false) {
+    const dataDir = (() => {
+      try {
+        const d = fs.readdirSync(meta.gameDir).find((n) => /_Data$/.test(n));
+        return d ? path.join(meta.gameDir, d) : meta.gameDir;
+      } catch { return meta.gameDir; }
+    })();
+    const knownScenes = new Map();
+    for (const f of meta.textSurfaces?.files || []) {
+      const base = path.basename(String(f.relative || ""));
+      if (/^level\d+$/.test(base)) knownScenes.set(base, path.join(meta.gameDir, String(f.relative)));
+    }
+    for (const table of sceneTables) {
+      const src = knownScenes.get(table) || path.join(dataDir, table);
+      if (!fs.existsSync(src)) {
+        scenes.push({ table, ok: false, error: "arquivo da cena nao encontrado" });
+        continue;
+      }
+      const rel = meta.gameDir && path.resolve(src).startsWith(path.resolve(meta.gameDir))
+        ? path.relative(meta.gameDir, src) : path.basename(src);
+      const outFile = path.join(buildDir, "patch", rel);
+      const backup = path.join(buildDir, "_backup_jogo_original", rel);
+      fs.mkdirSync(path.dirname(outFile), { recursive: true });
+      fs.mkdirSync(path.dirname(backup), { recursive: true });
+      if (!fs.existsSync(backup)) fs.copyFileSync(src, backup);
+      const valuesFile = path.join(buildDir, `scene_values_${table}.json`);
+      fs.writeFileSync(valuesFile, JSON.stringify(values
+        .filter((v) => v.table === table)
+        .map((v) => ({ id: v.id, source: v.source, translation: v.translation })), null, 1), "utf8");
+      const reportPath = path.join(buildDir, `scene_report_${table}.json`);
+      const recordsPath = path.join(buildDir, `scene_records_${table}.jsonl`);
+      const r = spawnSync(pickPython(), [path.join("scripts", "unity-scene-labels.py"),
+        "--src", src, "--out", outFile, "--table", table,
+        "--values", valuesFile, "--report", reportPath, "--emit-records", recordsPath,
+      ], { encoding: "utf8", cwd: process.cwd(), timeout: 30 * 60 * 1000 });
+      let rep = null;
+      try { rep = JSON.parse(fs.readFileSync(reportPath, "utf8")); } catch { rep = null; }
+      if (!rep) {
+        scenes.push({ table, ok: false, error: `scene-labels falhou (exit ${r.status}): ${((r.stderr || "") + (r.stdout || "")).slice(-300)}` });
+        continue;
+      }
+      const touchedIds = new Set([...(rep.appliedIds || []), ...(rep.unchangedIds || [])].map((i) => String(i)));
+      for (const id of touchedIds) {
+        const bucket = manifest.tables?.[table]?.[id];
+        if (!bucket) continue;
+        for (const entry of Object.values(bucket)) entry.injected = true;
+      }
+      if (touchedIds.size && !injection.ran) {
+        injection.ran = true;
+        injection.skipped = false;
+        injection.reason = "";
+      }
+      const overflow = (rep.overflow || []).length;
+      injection.overflow = (injection.overflow || 0) + overflow;
+      scenes.push({
+        table, ok: rep.ok !== false, file: outFile, md5: rep.md5, bytes: rep.size,
+        applied: rep.applied || 0, unchanged: rep.unchanged || 0,
+        overflow, missed: (rep.missed || []).length, sizePreserved: rep.sizePreserved,
+      });
+    }
+    injection.scenes = scenes;
+  }
+
+  // 3) contagem derivada do manifesto (nao do log)
+  let injected = 0, records = 0;
+  for (const ids of Object.values(manifest.tables)) {
+    for (const fields of Object.values(ids)) {
+      for (const metaEntry of Object.values(fields)) {
+        const n = metaEntry.occurrences || 1;
+        records += n;
+        if (metaEntry.injected) injected += n;
+      }
+    }
+  }
+  manifest.counts = { values: values.length, records, injected, tables: Object.keys(manifest.tables).length };
+  manifest.injection = { ran: injection.ran, skipped: injection.skipped, reason: injection.reason, overflow: injection.overflow || 0, missingTables: injection.missingTables || [], scenes };
+  if (injection.overflow > 0) {
+    logEvent(ctx.slug, {
+      stage: "06_build", severity: "error", code: CODES.INJECT_SIZE_MISMATCH,
+      target: { file: patchedFile || "" },
+      message: `${injection.overflow} string(s) maior(es) que o slot original — o .assets preserva o tamanho e essas ficariam truncadas.`,
+      suggested_action: "Encurtar a tradução (translate_texts) ou promover um normalizer_patch para o padrão problemático.",
+    });
+  }
+  fs.writeFileSync(path.join(buildDir, "build_manifest.json"), JSON.stringify(manifest, null, 1), "utf8");
+
+  // 4) LEIA-ME + MD5
+  const md5 = patchedFile && fs.existsSync(patchedFile) ? md5File(patchedFile) : null;
+  const relGame = meta.gameDir && patchedFile ? path.relative(meta.gameDir, sourceAssets) : path.basename(patchedFile || "");
+  const leia = [
+    `# ${meta.name || ctx.slug} — Patch PT-BR`,
+    "",
+    `Gerado em ${manifest.builtAt} por AutoLocalize-MCP.`,
+    "",
+    "## Como instalar",
+    "1. Feche o jogo.",
+    `2. Copie o conteúdo de \`patch/\` sobre a pasta do jogo (\`${meta.gameDir || "<pasta do jogo>"}\`), confirmando a substituição.`,
+    `3. Os arquivos originais estão em \`_backup_jogo_original/\` (mesma estrutura). Para voltar atrás, copie o backup de volta.`,
+    "",
+    "## O que foi empacotado",
+    `- Tabelas: ${manifest.counts.tables}`,
+    `- Registros no manifesto: ${records} (${injected} injetados)`,
+    `- Arquivo patchado: \`${relGame}\`${md5 ? ` — MD5 \`${md5}\`` : ""}`,
+    ...scenes.filter((s) => s.ok).map((s) => `- Cena com rótulos/dicas traduzidos: \`${path.relative(path.join(buildDir, "patch"), s.file)}\` (${s.applied} aplicado(s), ${s.unchanged} já igual(is), overflow ${s.overflow})`),
+    injection.skipped ? `- ATENÇÃO: injeção não rodou (${injection.reason}).` : "",
+    md5 ? "" : "- ATENÇÃO: arquivo patchado ausente; o pacote contém apenas o manifesto.",
+    "",
+    "## Observações",
+    "- Escolha o idioma English no jogo: o slot EN recebeu o PT-BR.",
+    "- Não renomeie as pastas: o jogo procura os .assets pelo caminho original.",
+    "",
+  ].filter(Boolean).join("\n");
+  fs.writeFileSync(path.join(buildDir, "LEIA-ME_PTBR.txt"), leia, "utf8");
+
+  // 5) zip da árvore pronta para o jogo
+  const fmt = opts.format === "auto" || !opts.format ? "zip" : opts.format;
+  let out = opts.out || "";
+  if (!out && fmt === "zip") out = path.join(buildDir, `${ctx.slug || "patch"}_PTBR_patch.zip`);
+  if (!out && fmt === "pak") out = path.join(buildDir, "mod_pt.pak");
+  const srcDir = path.join(buildDir, "patch");
+  const patchHasFiles = fs.existsSync(srcDir) && fs.readdirSync(srcDir).length > 0;
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  if (fmt === "zip" && patchHasFiles) {
+    const r = process.platform === "win32"
+      ? run("powershell", ["-NoProfile", "-Command", `Compress-Archive -Path '${srcDir}\\*' -DestinationPath '${out}' -Force`], { timeout: 60 * 60 * 1000 })
+      : run("bash", ["-c", `cd '${srcDir}' && zip -r '${out}' .`], { timeout: 60 * 60 * 1000 });
+    if (!r.ok) throw new Error(`Falha ao gerar zip: ${r.stderr || r.stdout}`);
+  } else if (!patchHasFiles) {
+    out = "";
+    injection.reason = injection.reason || "árvore do jogo vazia: nada foi injetado";
+  }
+  const outMd5 = out && fs.existsSync(out) ? md5File(out) : null;
+  manifest.counts.artifactBytes = out && fs.existsSync(out) ? fs.statSync(out).size : 0;
+  manifest.counts.artifactMd5 = outMd5;
+  fs.writeFileSync(path.join(buildDir, "build_manifest.json"), JSON.stringify(manifest, null, 1), "utf8");
+  if (!ctx.legacy) {
+    touchProject(ctx.slug);
+    logEvent(ctx.slug, {
+      stage: "06_build",
+      severity: injected === 0 && records > 0 ? "warning" : "info",
+      code: injected === 0 && records > 0 ? "W_BUILD_EMPTY" : "I_BUILD_PACKAGED",
+      target: { file: patchedFile || "" },
+      message: `${injected}/${records} registro(s) em ${manifest.counts.tables} tabela(s)${scenes.length ? ` · ${scenes.length} cena(s) com rótulos` : ""} · injeção ${injection.skipped ? `pulada (${injection.reason})` : "ok"} · overflow ${injection.overflow || 0}`,
+      auto_fixed: injected > 0,
+      suggested_action: injection.skipped ? "Rodar locate_text_surfaces/com build com o jogo instalado para injetar de verdade." : "validate_patch (auditoria pós-build) + smoke_test_game",
+    });
+    writeProjectStatus(ctx.slug);
+  }
+  return {
+    ok: injected > 0 || values.length === 0 ? true : false,
+    out, outMd5, project: ctx.slug,
+    manifestPath: path.join(buildDir, "build_manifest.json"),
+    patchedFile: patchedFile || null, md5, backup: path.join(buildDir, "_backup_jogo_original"), leiaMe: path.join(buildDir, "LEIA-ME_PTBR.txt"),
+    scenes,
+    counts: manifest.counts,
+    injection: manifest.injection,
+    message: injected === 0
+      ? `Manifesto gerado, mas nada foi injetado (${manifest.injection?.reason || "sem árvore do jogo"}). Rode locate_text_surfaces/inject com o jogo instalado.`
+      : out
+        ? `Pacote ${path.basename(out)} gerado: ${injected}/${records} registro(s) injetado(s) em ${manifest.counts.tables} tabela(s).`
+        : `Árvore do jogo pronta em 06_build/patch: ${injected}/${records} registro(s) injetado(s) em ${manifest.counts.tables} tabela(s).`,
+  };
+}
+
+export function toolBuildPatch(workDir, outputPath, format = "auto", projectSlug, opts = {}) {
   const ctx = projectContext(projectSlug);
   const dir = workDir || ctx.dirs.translated;
   if (!fs.existsSync(dir)) throw new Error(`Pasta de trabalho nao encontrada: ${dir}`);
   let fmt = format;
-  if (fmt === "auto") fmt = (outputPath||"").toLowerCase().endsWith(".pak") ? "pak" : "zip";
+  if (fmt === "auto") fmt = (outputPath || "").toLowerCase().endsWith(".pak") ? "pak" : "zip";
+  // Projeto real com tradução estruturada: manifesto + injecao nativa + árvore do jogo.
+  if (!ctx.legacy) {
+    // Patches declarativos (global -> engine -> projeto) antes de empacotar.
+    const patched = applyPatches(ctx.slug);
+    const structured = readStructuredTranslations(ctx);
+    const hasTables = fs.existsSync(path.join(ctx.dirs.translated, "tables"));
+    if (structured.length || hasTables || opts.inject === true || opts.manifest === true) {
+      return { ...buildStructuredPackage(ctx, structured, { ...opts, format: fmt, out: outputPath || opts.out }), patches: { applied: patched.applied, hits: patched.hits, stale: patched.stale } };
+    }
+  }
   const out = outputPath || path.join(ctx.dirs.build, fmt === "pak" ? "mod_pt.pak" : "mod_pt.zip");
   fs.mkdirSync(path.dirname(out), { recursive: true });
   if (fmt === "pak") {
@@ -79,6 +468,106 @@ export function toolBuildPatch(workDir, outputPath, format = "auto", projectSlug
   if (!r.ok) throw new Error(`Falha ao reempacotar: ${r.stderr||r.stdout}`);
   if (!ctx.legacy) writeProjectStatus(ctx.slug);
   return { ok: true, out, project: ctx.slug, message: `Patch ZIP gerado: ${out}` };
+}
+
+// ---- Fontes: injeção de glifos PT-BR (patch_font) ----
+
+/**
+ * patch_font: injeta acentos PT-BR nas fontes do jogo com scripts/unity-patch-font.py.
+ * Nunca escreve no gameDir: o .assets patchado espelha a estrutura do jogo em 06_build/.
+ */
+export function toolPatchFont(input = {}) {
+  const ctx = projectContext(input.projectSlug ?? input.project);
+  const meta = ctx.legacy ? {} : projectMeta(ctx);
+  const gameDir = input.gameDir || meta.gameDir || CONFIG.gameDir || "";
+  if (!gameDir || !fs.existsSync(gameDir)) {
+    return { ok: false, project: ctx.slug ?? null, message: `gameDir não encontrado: ${gameDir || "(vazio)"}` };
+  }
+  const dryRun = input.dryRun === true;
+  const outDir = input.outDir || ctx.dirs.build;
+  const reportPath = path.join(outDir, "font_patch.json");
+  const args = [path.join(PROJECT_ROOT, "scripts", "unity-patch-font.py"),
+    "--game-dir", gameDir, "--out-dir", outDir, "--json", reportPath, "--quiet"];
+  if (!ctx.legacy && ctx.slug) args.push("--project-slug", ctx.slug);
+  if (input.charset) args.push("--charset", String(input.charset));
+  if (input.donorFont) args.push("--donor-font", input.donorFont);
+  if (Array.isArray(input.fontNames) && input.fontNames.length) args.push("--font-names", ...input.fontNames.map(String));
+  if (input.includeTmp === true) args.push("--include-tmp");
+  if (dryRun) args.push("--dry-run"); else args.push("--apply");
+  fs.mkdirSync(outDir, { recursive: true });
+  const r = run(pickPython(), args, { timeout: 60 * 60 * 1000 });
+  let report = null;
+  try { report = JSON.parse(fs.readFileSync(reportPath, "utf8")); } catch { /* script falhou antes de gravar */ }
+  if (!report) {
+    return {
+      ok: false, project: ctx.slug ?? null, gameDir, dryRun,
+      message: `unity-patch-font.py falhou (exit ${r.code}): ${(r.stderr || r.stdout || "sem saída").slice(-800)}`,
+    };
+  }
+  const fonts = (report.assets || []).flatMap((a) => (a.fonts || []).map((f) => ({ ...f })));
+  const injected = report.injected || 0;
+  const fixedMetrics = report.fixedMetrics || 0;
+  const touched = injected + fixedMetrics;
+  const stillMissing = report.stillMissing || [];
+  if (!ctx.legacy) {
+    touchProject(ctx.slug);
+    logEvent(ctx.slug, {
+      stage: "06_build",
+      severity: touched > 0 ? "info" : "warning",
+      code: touched > 0 ? "I_FONT_PATCHED" : CODES.FONT_MISSING_GLYPH,
+      target: { file: (report.files || []).map((f) => f.path).join(",") },
+      message: `${fonts.length} fonte(s) inspecionada(s) · ${injected} glifo(s) injetado(s)`
+        + `${fixedMetrics ? ` · ${fixedMetrics} acento(s) realinhado(s) com a letra base` : ""}`
+        + `${stillMissing.length ? ` · ainda faltam: ${stillMissing.join("")}` : ""}${dryRun ? " (dry-run)" : ""}`,
+      auto_fixed: touched > 0 && !dryRun,
+      suggested_action: stillMissing.length
+        ? "Ajustar --donor-font (fonte com os glifos) ou revisar a fonte manualmente e repetir patch_font."
+        : "validate_patch para confirmar cobertura completa de glifos.",
+    });
+    writeProjectStatus(ctx.slug);
+  }
+  const missing = stillMissing.join("");
+  return {
+    ok: report.ok === true && (!missing || dryRun),
+    project: ctx.slug ?? null, gameDir, outDir, dryRun,
+    donor: report.donor || null, fontTools: report.fontTools, charsetCount: report.charsetCount,
+    inspected: fonts.length,
+    fonts: fonts.map((f) => ({
+      name: f.name, pathId: f.pathId, type: f.type, strategy: f.strategy,
+      glyphs: f.glyphs, injected: f.injected, fixedMetrics: f.fixedMetrics || 0,
+      stillMissing: (f.stillMissing || []).join(""),
+      resized: f.resized, atlas: f.atlas, error: f.error,
+    })),
+    injected, fixedMetrics, stillMissing: missing,
+    files: (report.files || []).map((f) => ({ path: f.path, bytes: f.bytes, md5: f.md5, backup: f.backup })),
+    reportPath,
+    warnings: (report.warnings || []).slice(0, 10),
+    message: missing
+      ? `${injected} glifo(s) injetado(s), mas ainda faltam: ${missing}. Passe --donor-font com uma fonte que os tenha.`
+      : dryRun
+        ? `Dry-run: ${fonts.length} fonte(s), ${fonts.reduce((s, f) => s + (f.missing || []).length, 0)} glifo(s) a injetar`
+          + `${fixedMetrics ? `, ${fixedMetrics} acento(s) com métrica a corrigir` : ""}. Rode sem dryRun para aplicar.`
+        : `${injected} glifo(s) injetado(s) e ${fixedMetrics} acento(s) realinhado(s) em ${fonts.length} fonte(s). Rode validate_patch para confirmar.`,
+  };
+}
+
+// ---- Fila de revisão: limpa o que já foi aprovado ----
+
+/** resolve_review: remove da fila os itens aprovados (ids ou filtros). */
+export function toolResolveReview(input = {}) {
+  const ctx = projectContext(input.projectSlug ?? input.project);
+  if (ctx.legacy) throw new Error("resolve_review precisa de um projeto (projectSlug).");
+  const r = resolveNeedsReview(ctx.slug, {
+    ids: input.ids, all: input.all === true, reason: input.reason, path: input.path, type: input.type, original: input.original,
+  });
+  logEvent(ctx.slug, {
+    stage: "05_review", severity: "info", code: "I_REVIEW_RESOLVED",
+    target: { file: ctx.dirs.needsReview },
+    message: `${r.removed ?? 0} item(ns) aprovado(s) removido(s) da fila · ${r.remaining ?? 0} restante(s)`,
+    auto_fixed: (r.removed || 0) > 0,
+  });
+  writeProjectStatus(ctx.slug);
+  return r;
 }
 
 // ---- Tools de projeto (contam no total de 21) ----

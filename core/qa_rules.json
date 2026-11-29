@@ -1,0 +1,40 @@
+{
+ "meta": {
+  "kind": "qa-rules",
+  "version": 1,
+  "notes": "Cascata core -> engines/<engine> -> projects/<slug>/05_review. suppress:true silencia falso positivo de checkType; sem suppress, pattern+checkType adiciona checagem.",
+  "updatedAt": "2026-11-28T01:56:10.509Z"
+ },
+ "rules": [
+  {
+   "id": "QA001",
+   "checkType": "length-blowup",
+   "pattern": ".*",
+   "severity": "warning",
+   "suppress": true,
+   "when": {
+    "fieldIsKey": true
+   },
+   "reason": "Colunas de teclas nao tem limite visual; largura so importa em campo de UI."
+  },
+  {
+   "id": "QA002",
+   "checkType": "english-leftover",
+   "pattern": ".*",
+   "severity": "warning",
+   "suppress": true,
+   "when": {
+    "translateFalse": true
+   },
+   "reason": "Termo invariante (translate:false) repete o original de proposito."
+  },
+  {
+   "id": "QA003",
+   "checkType": "pt-pt-term",
+   "pattern": "\b(ecrã|ecra|ficheiro|rato|telemóvel|autocarro)\b",
+   "severity": "warning",
+   "suppress": false,
+   "reason": "PT-PT: usar tela/arquivo/mouse/celular/onibus."
+  }
+ ]
+}

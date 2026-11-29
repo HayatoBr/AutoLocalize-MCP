@@ -1,0 +1,20 @@
+{
+ "meta": {
+  "kind": "qa-rules",
+  "engine": "unity",
+  "updatedAt": "2026-11-28T01:57:16.012Z"
+ },
+ "rules": [
+  {
+   "id": "UNITY_QA001",
+   "checkType": "keys-uppercase",
+   "pattern": "^[a-z]",
+   "severity": "warning",
+   "suppress": false,
+   "when": {
+    "fieldIsKey": true
+   },
+   "reason": "Controles da UI Unity usam rotulos uppercase (LB, LT): minuscula indica texto traduzido na coluna errada."
+  }
+ ]
+}

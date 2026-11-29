@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** AutoLocalize-MCP v0.12.0 — 21 tools (multi-projeto isolado + texturas internas com gate anti-sobreposição). */
+/** AutoLocalize-MCP v0.14.4 — 26 tools (pipeline estruturado + telemetria events.jsonl, patches declarativos, promote_fix e patch_font). */
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -12,13 +12,17 @@ import {
   toolInitProject,
   toolSelectProject,
   toolListProjects,
+  toolResolveReview,
+  toolPatchFont,
 } from "./tools.js";
 import { toolTranslateTexture, toolTranslateTexturesBatch, toolImportCanvaTexture, toolTextureGlossaryBuild } from "./textures.js";
 import { toolDetectEngine } from "./engines.js";
 import { toolValidatePatch, applyGlossary, cleanMap, coverageCheck } from "./textkit.js";
 import { toolBuildGlossary, toolTranslateTexts, toolReviewTranslation, TRANSLATE_MODEL } from "./translate.js";
-import { toolPlanExtraction, toolExtractionCoverage } from "./extract-plan.js";
+import { toolPlanExtraction, toolExtractionCoverage, toolLocateTextSurfaces } from "./extract-plan.js";
 import { toolAnalyzeUnknownFormat } from "./rea.js";
+import { toolApplyPatches } from "./patcher.js";
+import { toolPromoteFix } from "./promote.js";
 import { toolSmokeTestGame, parsePlayerLog } from "./smoke.js";
 import { ensureProjectsRoot } from "./project-manager.js";
 
@@ -31,7 +35,7 @@ ensureProjectsRoot();
 fs.mkdirSync(CONFIG.workspaceDir, { recursive: true });
 fs.mkdirSync(CONFIG.translatedDir, { recursive: true });
 
-const server = new McpServer({ name: "AutoLocalize-MCP", version: "0.12.0" });
+const server = new McpServer({ name: "AutoLocalize-MCP", version: "0.14.4" });
 const asText = (r) => ({ content: [{ type: "text", text: JSON.stringify(r, null, 2) }] });
 
 // ---- Projetos isolados (3 tools) ----
@@ -69,17 +73,101 @@ server.tool("texture_glossary_build", { manifestPath: z.string(), limit: z.numbe
 server.tool("import_canva_texture", { exportPath: z.string(), originalTexturePath: z.string(), fit: z.string().optional(), projectSlug: z.string().optional() }, async ({ exportPath, originalTexturePath, fit, projectSlug }) => asText(toolImportCanvaTexture(exportPath, originalTexturePath, fit || "liquid", projectSlug)));
 
 server.tool("analyze_hardcoded_strings", { exePath: z.string(), minLen: z.number().optional(), maxResults: z.number().optional() }, async ({ exePath, minLen, maxResults }) => asText(toolAnalyzeHardcodedStrings(exePath, minLen ?? 4, maxResults ?? 200)));
-server.tool("build_translation_patch", { workDir: z.string().optional(), outputPath: z.string().optional(), format: z.string().optional(), projectSlug: z.string().optional() }, async ({ workDir, outputPath, format, projectSlug }) => asText(toolBuildPatch(workDir, outputPath, format || "auto", projectSlug)));
+server.tool("build_translation_patch", {
+  workDir: z.string().optional(), outputPath: z.string().optional(), format: z.string().optional(), projectSlug: z.string().optional(),
+  inject: z.boolean().optional(), tablesDir: z.string().optional(), uiLang: z.string().optional(),
+  sourceAssets: z.string().optional(), manifest: z.boolean().optional(),
+}, async (a) => asText(toolBuildPatch(a.workDir, a.outputPath, a.format || "auto", a.projectSlug, {
+  inject: a.inject, tablesDir: a.tablesDir, uiLang: a.uiLang, sourceAssets: a.sourceAssets, manifest: a.manifest,
+})));
 server.tool("plan_extraction", { gameDir: z.string(), projectSlug: z.string().optional() }, async ({ gameDir, projectSlug }) => asText(toolPlanExtraction(gameDir, projectSlug)));
+server.tool("locate_text_surfaces", {
+  gameDir: z.string(), projectSlug: z.string().optional(), uiLang: z.string().optional(),
+  includeLevels: z.boolean().optional(), fast: z.boolean().optional(), only: z.array(z.string()).optional(),
+}, async (a) => asText(toolLocateTextSurfaces(a.gameDir, a.projectSlug, a)));
+server.tool("resolve_review", {
+  projectSlug: z.string().optional(), ids: z.array(z.string()).optional(), all: z.boolean().optional(),
+  reason: z.string().optional(), path: z.string().optional(), type: z.string().optional(), original: z.string().optional(),
+}, async (a) => asText(toolResolveReview(a)));
 server.tool("extraction_coverage", { gameDir: z.string(), jsonlPaths: z.array(z.string()).optional(), projectSlug: z.string().optional() }, async ({ gameDir, jsonlPaths, projectSlug }) => asText(toolExtractionCoverage(gameDir, jsonlPaths || [], projectSlug)));
+
+// ---- Patches declarativos + promoção de correções (v0.14.0) ----
+server.tool("apply_patches", { projectSlug: z.string().optional(), dryRun: z.boolean().optional() }, async (a) => asText(toolApplyPatches(a)));
+server.tool("patch_font", {
+  projectSlug: z.string().optional(),
+  gameDir: z.string().optional(),
+  donorFont: z.string().optional(),
+  fontNames: z.array(z.string()).optional(),
+  charset: z.string().optional(),
+  includeTmp: z.boolean().optional(),
+  dryRun: z.boolean().optional(),
+}, async (a) => asText(toolPatchFont(a)));
+server.tool("promote_fix", {
+  projectSlug: z.string().optional(),
+  fixType: z.enum(["glossary_alias", "normalizer_patch", "qa_rule", "engine_adapter"]),
+  targetScope: z.enum(["global", "engine", "project"]).optional(),
+  engine: z.string().optional(),
+  rule: z.record(z.any()).optional(),
+  reason: z.string().optional(),
+  fixtureSample: z.any().optional(),
+}, async (a) => asText(toolPromoteFix(a)));
 
 // ---- P0 ----
 server.tool("detect_engine", { gameDir: z.string(), projectSlug: z.string().optional() }, async ({ gameDir, projectSlug }) => asText(toolDetectEngine(gameDir, projectSlug)));
-server.tool("validate_patch", { workDir: z.string().optional(), strictAccents: z.boolean().optional(), projectSlug: z.string().optional() }, async ({ workDir, strictAccents, projectSlug }) => asText(toolValidatePatch(workDir, { strictAccents, projectSlug })));
-server.tool("apply_glossary", { text: z.string() }, async ({ text }) => asText(applyGlossary(text)));
-server.tool("build_glossary", { texts: z.array(z.string()), sourceLang: z.string().optional(), projectSlug: z.string().optional() }, async ({ texts, sourceLang, projectSlug }) => asText(await toolBuildGlossary(texts, { sourceLang: sourceLang || "en", projectSlug })));
-server.tool("translate_texts", { texts: z.array(z.string()), sourceLang: z.string().optional(), tone: z.string().optional(), model: z.string().optional(), projectSlug: z.string().optional() }, async ({ texts, sourceLang, tone, model, projectSlug }) => asText(await toolTranslateTexts(texts, { sourceLang: sourceLang || "en", tone: tone || "neutro", model: model || TRANSLATE_MODEL, projectSlug })));
-server.tool("review_translation", { pairs: z.array(z.object({ source: z.string(), translation: z.string() })), sourceLang: z.string().optional(), backTranslate: z.boolean().optional(), projectSlug: z.string().optional() }, async ({ pairs, sourceLang, backTranslate, projectSlug }) => asText(await toolReviewTranslation(pairs, { sourceLang: sourceLang || "en", backTranslate: backTranslate === true, backTranslateSample: backTranslate ? 3 : 0, projectSlug })));
+server.tool("validate_patch", {
+  workDir: z.string().optional(), strictAccents: z.boolean().optional(), projectSlug: z.string().optional(),
+  auditBuild: z.boolean().optional(), fontDir: z.string().optional(), uiLang: z.string().optional(),
+}, async (a) => asText(toolValidatePatch(a.workDir, {
+  strictAccents: a.strictAccents, projectSlug: a.projectSlug, auditBuild: a.auditBuild, fontDir: a.fontDir, uiLang: a.uiLang,
+})));
+server.tool("apply_glossary", { text: z.string(), field: z.string().optional(), table: z.string().optional() }, async ({ text, field, table }) => asText(applyGlossary(text, undefined, { field, table })));
+const glossaryRecord = z.object({
+  text: z.string().optional(), source: z.string().optional(), table: z.string().optional(),
+  id: z.string().optional(), field: z.string().optional(), kind: z.string().optional(),
+});
+server.tool("build_glossary", {
+  texts: z.array(z.string()).optional(), records: z.array(glossaryRecord).optional(),
+  sourceLang: z.string().optional(), projectSlug: z.string().optional(),
+  minCount: z.number().optional(), limit: z.number().optional(), apply: z.boolean().optional(),
+}, async (a) => asText(await toolBuildGlossary(a.records || a.texts || [], {
+  sourceLang: a.sourceLang || "en", projectSlug: a.projectSlug, minCount: a.minCount, limit: a.limit, apply: a.apply,
+})));
+const translationRecord = z.object({
+  table: z.string().optional(), id: z.string().optional(), field: z.string().optional(),
+  node: z.string().optional(), kind: z.string().optional(),
+  source: z.string().optional(), text: z.string().optional(), pivot: z.string().optional(),
+  translation: z.string().optional(), translate: z.boolean().optional(),
+});
+server.tool("translate_texts", {
+  texts: z.array(z.string()).optional(), records: z.array(translationRecord).optional(),
+  sourceLang: z.string().optional(), pivotLang: z.string().optional(), tone: z.string().optional(),
+  model: z.string().optional(), projectSlug: z.string().optional(),
+  batchSize: z.number().optional(), resume: z.boolean().optional(),
+  pipelineMode: z.enum(["2phase", "single"]).optional(),
+  draftModel: z.string().optional(), polishModel: z.string().optional(),
+  windowSize: z.number().optional(), polishNumCtx: z.number().optional(),
+  polishTemperature: z.number().optional(),
+}, async (a) => asText(await toolTranslateTexts(a.records || a.texts || [], {
+  sourceLang: a.sourceLang || "en", pivotLang: a.pivotLang, tone: a.tone || "neutro",
+  model: a.model, projectSlug: a.projectSlug,
+  batchSize: a.batchSize, resume: a.resume, records: a.records,
+  pipelineMode: a.pipelineMode, draftModel: a.draftModel, polishModel: a.polishModel,
+  windowSize: a.windowSize, polishNumCtx: a.polishNumCtx,
+  polishTemperature: a.polishTemperature,
+})));
+server.tool("review_translation", {
+  pairs: z.array(z.object({
+    source: z.string(), translation: z.string(), table: z.string().optional(),
+    id: z.string().optional(), field: z.string().optional(), kind: z.string().optional(),
+  })).optional(),
+  records: z.array(translationRecord).optional(),
+  sourceLang: z.string().optional(), backTranslate: z.boolean().optional(),
+  projectSlug: z.string().optional(), resolve: z.boolean().optional(), maxGrowth: z.number().optional(),
+}, async (a) => asText(await toolReviewTranslation(a.pairs || [], {
+  sourceLang: a.sourceLang || "en", backTranslate: a.backTranslate === true,
+  backTranslateSample: a.backTranslate ? 3 : 0, projectSlug: a.projectSlug,
+  records: a.records, resolve: a.resolve, maxGrowth: a.maxGrowth,
+})));
 server.tool("analyze_unknown_format", { filePath: z.string() }, async ({ filePath }) => asText(await toolAnalyzeUnknownFormat(filePath)));
 // ---- Guards do Gedonia (v0.3.0) ----
 server.tool("clean_map", { map: z.record(z.string()) }, async ({ map }) => asText(cleanMap(map)));
@@ -87,4 +175,4 @@ server.tool("smoke_test_game", { exePath: z.string(), company: z.string().option
 
 const transport = new StdioServerTransport();
 await server.connect(transport);
-console.error("AutoLocalize-MCP online (stdio). 21 tools registradas (multi-projeto + texturas internas + extração sem perda).");
+console.error("AutoLocalize-MCP online (stdio). 26 tools registradas (pipeline estruturado + telemetria events.jsonl + patches declarativos + promote_fix + patch_font).");

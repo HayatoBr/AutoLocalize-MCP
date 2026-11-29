@@ -1,0 +1,994 @@
+#!/usr/bin/env python3
+"""unity-patch-font.py — inspeciona e injeta glifos PT-BR nas fontes Unity.
+
+Formatos suportados:
+
+  * ``ttf-embedded``  Font com ``m_FontData`` (TTF/OTF embutido). Usa a tabela
+    ``cmap`` para achar o que falta e, com ``fontTools``, mescla os glifos do
+    doador; sem ``fontTools`` (ou se a mesclagem falhar) substitui o
+    ``m_FontData`` pelo doador, preservando ``m_Name`` e as métricas do objeto.
+  * ``bitmap-font``   Font legado (``m_FontData`` vazio, ``m_CharacterRects`` +
+    ``Texture2D``). Desenha os glifos no atlas com Pillow e adiciona entradas
+    ``index/uv/vert/advance``; expande a altura do atlas para a próxima potência
+    de 2 quando não há faixa livre e reescala os UVs existentes. **Métrica dos
+    acentos**: todo acentuado já presente tem ``advance``/``vert.x`` alinhados
+    aos da letra base (fonte asiática costuma guardar célula CJK, o que abre
+    buracos no texto) e os glifos novos nascem com a métrica da letra base, não
+    com a do doador. O mesmo vale para TTF (``hmtx``) e TMP (``m_Metrics``).
+  * ``tmp-font``      ``MonoBehaviour`` ``TMP_FontAsset`` + atlas ``Texture2D``.
+    Atualiza ``m_GlyphTable``/``m_CharacterTable`` e o atlas (experimental:
+    SDF multi-channel customizado pode exigir ajuste manual). Só roda com
+    ``--include-tmp``.
+
+Segurança: **nunca** grava dentro de ``gameDir``. A saída espelha a estrutura do
+jogo dentro de ``--out-dir`` (normalmente ``projects/<slug>/06_build``), com
+backup do arquivo anterior e cópia do ``.resS`` correspondente.
+
+Uso:
+  python scripts/unity-patch-font.py --game-dir "<jogo>" --project-slug bloodyspell --apply
+  python scripts/unity-patch-font.py --assets a.assets --out-dir temp/out --dry-run
+"""
+from __future__ import annotations
+
+import argparse
+import copy
+import hashlib
+import json
+import os
+import shutil
+import sys
+from datetime import datetime, timezone
+
+try:
+    from PIL import Image, ImageDraw, ImageFont
+except Exception as exc:  # pragma: no cover - dependência do tools/env
+    Image = None
+    _PIL_ERROR = str(exc)
+
+try:
+    import UnityPy
+except Exception:  # pragma: no cover - funções puras rodam sem UnityPy
+    UnityPy = None
+
+try:  # fontTools é opcional: sem ele, o caso TTF só substitui fontes pequenas
+    from fontTools.ttLib import TTFont
+    HAS_FONTTOOLS = True
+except Exception:  # pragma: no cover
+    HAS_FONTTOOLS = False
+
+PT_BR_CHARS = "áàâãéêíóôõúüçÁÀÂÃÉÊÍÓÔÕÚÜÇºª«»—–…"
+ACCENT_CHECK = "áàâãéêíóôõúüçÁÀÂÃÉÊÍÓÔÕÚÜÇ"
+
+# Acento -> letra base. Fontes asiáticas costumam guardar o acentuado com a
+# métrica da célula CJK (avanço ~2x o da letra base e bearing deslocado), o que
+# abre buracos no texto ("Cen ? rio"). Todo glifo acentuado nasce e permanece com
+# a métrica da letra base; o bitmap original não é tocado.
+ACCENT_BASE: dict = {}
+for _acc, _base in zip("áàâãä", "aaaaa"):
+    ACCENT_BASE[_acc] = _base
+for _acc, _base in zip("éèêë", "eeee"):
+    ACCENT_BASE[_acc] = _base
+for _acc, _base in zip("íìîï", "iiii"):
+    ACCENT_BASE[_acc] = _base
+for _acc, _base in zip("óòôõö", "ooooo"):
+    ACCENT_BASE[_acc] = _base
+for _acc, _base in zip("úùûü", "uuuu"):
+    ACCENT_BASE[_acc] = _base
+ACCENT_BASE["ç"] = "c"
+ACCENT_BASE["ñ"] = "n"
+for _acc in list(ACCENT_BASE):
+    if _acc.islower():
+        ACCENT_BASE[_acc.upper()] = ACCENT_BASE[_acc].upper()
+
+
+def base_letter(ch: str) -> str:
+    """Letra base de um acentuado ('ã' -> 'a'); '' quando não é acentuado."""
+    return ACCENT_BASE.get(ch, "")
+DONOR_FALLBACKS = [
+    "C:/Windows/Fonts/arial.ttf",
+    "C:/Windows/Fonts/segoeui.ttf",
+    "C:/Windows/Fonts/calibri.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/System/Library/Fonts/Supplemental/Arial.ttf",
+]
+
+
+# ---------------------------------------------------------------------------
+# Charset
+# ---------------------------------------------------------------------------
+
+def charset_from_translations(directory: str) -> set:
+    """Caracteres não-ASCII realmente usados nos JSONL traduzidos."""
+    found = set()
+    if not directory or not os.path.isdir(directory):
+        return found
+    for name in sorted(os.listdir(directory)):
+        if not name.endswith(".jsonl"):
+            continue
+        try:
+            with open(os.path.join(directory, name), "r", encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        rec = json.loads(line)
+                    except Exception:
+                        continue
+                    for ch in str(rec.get("translation") or rec.get("text") or ""):
+                        if ord(ch) > 127:
+                            found.add(ch)
+        except OSError:
+            continue
+    return found
+
+
+def build_charset(extra: str = "", translated_dir: str = "") -> list:
+    chars = set(PT_BR_CHARS)
+    if extra:
+        chars |= set(extra)
+    chars |= charset_from_translations(translated_dir)
+    chars = {c for c in chars if c and c.isprintable()}
+    return sorted(chars)
+
+
+def next_pow2(value: int) -> int:
+    n = 1
+    while n < value:
+        n <<= 1
+    return n
+
+
+# ---------------------------------------------------------------------------
+# TTF (cmap) — mesmo leitor de unity-validate-build.py
+# ---------------------------------------------------------------------------
+
+def ttf_codepoints(data: bytes) -> set:
+    """Codepoints de um TTF/OTF (cmap formatos 4 e 12)."""
+    if not data or len(data) < 12:
+        return set()
+    try:
+        num_tables = int.from_bytes(data[4:6], "big")
+        cmap_off = None
+        for i in range(num_tables):
+            rec = 12 + i * 16
+            if rec + 16 > len(data):
+                break
+            if data[rec:rec + 4] == b"cmap":
+                cmap_off = int.from_bytes(data[rec + 8:rec + 12], "big")
+                break
+        if cmap_off is None:
+            return set()
+        n_sub = int.from_bytes(data[cmap_off + 2:cmap_off + 4], "big")
+        best = None
+        for i in range(n_sub):
+            rec = cmap_off + 4 + i * 8
+            platform = int.from_bytes(data[rec:rec + 2], "big")
+            encoding = int.from_bytes(data[rec + 2:rec + 4], "big")
+            offset = int.from_bytes(data[rec + 4:rec + 8], "big")
+            fmt = int.from_bytes(data[cmap_off + offset:cmap_off + offset + 2], "big")
+            if fmt == 12 and (platform, encoding) in ((3, 10), (0, 4), (0, 6)):
+                best = cmap_off + offset
+                break
+            if fmt == 4 and best is None and platform in (0, 3):
+                best = cmap_off + offset
+        if best is None:
+            return set()
+        fmt = int.from_bytes(data[best:best + 2], "big")
+        points = set()
+        if fmt == 4:
+            seg_x2 = int.from_bytes(data[best + 6:best + 8], "big")
+            seg = seg_x2 // 2
+            ends = best + 14
+            starts = ends + seg_x2 + 2
+            for i in range(seg):
+                end = int.from_bytes(data[ends + i * 2:ends + i * 2 + 2], "big")
+                start = int.from_bytes(data[starts + i * 2:starts + i * 2 + 2], "big")
+                if start > end or end == 0xFFFF:
+                    continue
+                points.update(range(start, end + 1))
+        elif fmt == 12:
+            groups = int.from_bytes(data[best + 12:best + 16], "big")
+            for i in range(min(groups, 20000)):
+                rec = best + 16 + i * 12
+                start = int.from_bytes(data[rec:rec + 4], "big")
+                end = int.from_bytes(data[rec + 4:rec + 8], "big")
+                if end < start or end - start > 65535:
+                    continue
+                points.update(range(start, end + 1))
+        return points
+    except Exception:
+        return set()
+
+
+def merge_glyphs_into_ttf(original: bytes, donor: bytes, codes: list):
+    """Copia contornos + métricas + cmap do doador para a fonte original.
+
+    O ``Merger`` do fontTools recusa fontes com tabelas/UPEM diferentes (caso
+    típico de TTF CJK subsetado). Aqui os glifos são copiados um a um — inclusive
+    componentes compostos — preservando ordem, ``hmtx`` e o cmap existente.
+    Retorna ``None`` quando não é seguro mesclar (CFF, erro de compilação).
+    """
+    if not HAS_FONTTOOLS or not original or not donor or not codes:
+        return None
+    try:
+        import io
+
+        from fontTools.ttLib.scaleUpem import scale_upem
+
+        base = TTFont(io.BytesIO(original))
+        donor_font = TTFont(io.BytesIO(donor))
+        if "glyf" not in base or "glyf" not in donor_font:
+            return None
+        upem = base["head"].unitsPerEm
+        if donor_font["head"].unitsPerEm != upem:
+            scale_upem(donor_font, upem)
+        dmap = donor_font.getBestCmap()
+        bmap = base.getBestCmap()
+        order = list(base.getGlyphOrder())
+        glyphs = base["glyf"].glyphs
+        metrics = base["hmtx"].metrics
+        added = 0
+
+        def copy_glyph(src_name: str, new_name: str, depth: int = 0) -> None:
+            nonlocal added
+            if new_name in glyphs or depth > 4:
+                return
+            glyph = copy.deepcopy(donor_font["glyf"][src_name])
+            if glyph.isComposite():
+                for component in glyph.components:
+                    child = f"{new_name}_{component.glyphName}"
+                    copy_glyph(component.glyphName, child, depth + 1)
+                    component.glyphName = child
+            glyphs[new_name] = glyph
+            metrics[new_name] = donor_font["hmtx"].metrics.get(src_name, (0, 0))
+            order.append(new_name)
+            added += 1
+
+        for code in codes:
+            src_name = dmap.get(code)
+            if not src_name:
+                continue
+            new_name = f"uni{code:04X}"
+            if new_name not in glyphs:
+                copy_glyph(src_name, new_name)
+            # acentuado herda o avanço da letra base (o doador pode trazer um
+            # avanço próprio, que desalinha o acento em relação à palavra)
+            base_name = bmap.get(ord(base_letter(chr(code)))) if base_letter(chr(code)) else None
+            if base_name and new_name in metrics and base_name in metrics:
+                metrics[new_name] = (metrics[base_name][0], metrics[new_name][1])
+            for table in base["cmap"].tables:
+                if table.isUnicode():
+                    table.cmap[code] = new_name
+        if not added:
+            return None
+        base.setGlyphOrder(order)
+        base["maxp"].numGlyphs = len(order)
+        try:
+            base["post"].formatType = 3.0
+        except Exception:
+            pass
+        buf = io.BytesIO()
+        base.save(buf)
+        data = buf.getvalue()
+        before = ttf_codepoints(original)
+        after = ttf_codepoints(data)
+        if not before.issubset(after):
+            return None
+        if not {int(c) for c in codes}.issubset(after):
+            return None
+        return data
+    except Exception:
+        return None
+
+
+def patch_ttf_bytes(original: bytes, missing: list, donor_path: str):
+    """Mescla os glifos do doador no TTF embutido. Retorna (bytes, strategy, stillMissing).
+
+    Nunca troca uma fonte grande/CJK inteira pelo doador (isso apagaria o idioma
+    original): a substituição só acontece em fontes pequenas cujo conjunto de
+    codepoints já está contido no doador.
+    """
+    donor = b""
+    if donor_path and os.path.exists(donor_path):
+        with open(donor_path, "rb") as fh:
+            donor = fh.read()
+    if not donor:
+        return original, "none", list(missing)
+    donor_points = ttf_codepoints(donor)
+    still = [c for c in missing if ord(c) not in donor_points]
+    have = ttf_codepoints(original)
+    codes = [ord(c) for c in missing if ord(c) not in have and ord(c) in donor_points]
+    merged = merge_glyphs_into_ttf(original, donor, codes)
+    if merged:
+        return merged, "merge-glyphs", still
+    if len(have) <= 512 and have.issubset(donor_points):
+        return donor, "replace-with-donor", still
+    return original, "merge-failed", list(missing)
+
+
+# ---------------------------------------------------------------------------
+# Glifos (Pillow)
+# ---------------------------------------------------------------------------
+
+def pick_donor(path: str = "") -> str:
+    if path and os.path.exists(path):
+        return path
+    for candidate in DONOR_FALLBACKS:
+        if os.path.exists(candidate):
+            return candidate
+    return ""
+
+
+def fit_font(donor_path: str, ascent: float):
+    size = max(8, int(round(ascent)) + 1)
+    font = ImageFont.truetype(donor_path, size)
+    for _ in range(3):
+        asc = font.getmetrics()[0]
+        if asc == int(round(ascent)):
+            break
+        size = max(6, size + (int(round(ascent)) - asc))
+        font = ImageFont.truetype(donor_path, size)
+    return font
+
+
+def render_glyph(ch: str, font) -> dict:
+    ascent = font.getmetrics()[0]
+    x0, y0, x1, y1 = font.getbbox(ch)
+    w = max(1, x1 - x0)
+    h = max(1, y1 - y0)
+    glyph = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(glyph).text((-x0, -y0), ch, fill=255, font=font)
+    return {
+        "char": ch, "image": glyph,
+        "bearing_x": float(x0), "top": float(ascent - y0),
+        "width": float(w), "height": float(h),
+        "advance": float(round(font.getlength(ch), 2)),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Atlas: faixa livre, empacotamento e expansão
+# ---------------------------------------------------------------------------
+
+INK_THRESHOLD = 8
+
+
+def _alpha_bytes(img) -> bytes:
+    return img.convert("RGBA").getchannel("A").tobytes()
+
+
+def find_free_band(alpha_bytes: bytes, W: int, H: int, need_h: int, need_w: int, margin: int = 2):
+    """Primeira faixa de linhas livres com largura suficiente (top-down)."""
+    row_ink = [max(alpha_bytes[y * W:(y + 1) * W]) > INK_THRESHOLD for y in range(H)]
+    y = 0
+    while y < H:
+        if row_ink[y]:
+            y += 1
+            continue
+        start = y
+        while y < H and not row_ink[y]:
+            y += 1
+        band_h = y - start
+        if band_h < need_h + margin * 2:
+            continue
+        top = start + margin
+        rows = range(top, min(top + need_h, H))
+        run = 0
+        for x in range(W):
+            ink = False
+            for yy in rows:
+                if alpha_bytes[yy * W + x] > INK_THRESHOLD:
+                    ink = True
+                    break
+            run = 0 if ink else run + 1
+            if run >= need_w + margin * 2:
+                return (x - run + 1 + margin, top)
+    return None
+
+
+def pack_glyphs(img, glyphs: list, margin: int = 2, max_side: int = 8192) -> dict:
+    """Desenha todos os glifos numa faixa livre (ou expande o atlas uma vez)."""
+    if not glyphs:
+        return {"image": img, "placements": [], "resized": False, "scale": 1.0}
+    W, H = img.size
+    need_w = sum(int(g["width"]) + margin for g in glyphs) + margin
+    need_h = max(int(g["height"]) for g in glyphs)
+    max_side = max(max_side, need_w + 2 * margin, W)
+    alpha = _alpha_bytes(img)
+    spot = find_free_band(alpha, W, H, need_h, need_w, margin)
+    old_h = H
+    resized = False
+    if spot is None:
+        new_h = min(max_side, next_pow2(H + need_h + margin * 4))
+        if new_h <= H:
+            raise ValueError(f"atlas {W}x{H} sem espaço e no limite de {max_side}px")
+        bigger = Image.new(img.mode, (W, new_h), (0, 0, 0, 0) if img.mode == "RGBA" else 0)
+        bigger.paste(img, (0, 0))
+        img = bigger
+        H = new_h
+        resized = True
+        spot = (margin, old_h + margin)
+        alpha = _alpha_bytes(img)
+    x, y = spot
+    placements = []
+    for g in glyphs:
+        w, h = int(g["width"]), int(g["height"])
+        layer = Image.new("RGBA", (w, h), (255, 255, 255, 0))
+        layer.putalpha(g["image"])
+        img.paste(layer, (x, y), layer)
+        placements.append({**{k: v for k, v in g.items() if k != "image"}, "x": x, "y": y, "w": w, "h": h})
+        x += w + margin
+    return {"image": img, "placements": placements, "resized": resized, "scale": old_h / H}
+
+
+# ---------------------------------------------------------------------------
+# Fontes
+# ---------------------------------------------------------------------------
+
+def font_line_metrics(rects) -> dict:
+    usable = [r for r in rects if abs(float(r.vert.height)) > 2]
+    if not usable:
+        return {"ascent": 14.0, "descent": 4.0, "line": 18.0}
+    ascent = max(float(r.vert.y) for r in usable)
+    bottom = min(float(r.vert.y + r.vert.height) for r in usable)
+    return {"ascent": ascent, "descent": abs(bottom), "line": ascent + abs(bottom)}
+
+
+def accent_metric_drift(rects) -> list:
+    """Acentos cujo advance/vert.x difere da letra base (só diagnóstico)."""
+    idx = {int(r.index): r for r in rects}
+    drift = []
+    for acc, base in ACCENT_BASE.items():
+        r = idx.get(ord(acc))
+        b = idx.get(ord(base))
+        if r is None or b is None:
+            continue
+        old_adv, old_x = float(r.advance), float(r.vert.x)
+        new_adv, new_x = float(b.advance), float(b.vert.x)
+        if abs(old_adv - new_adv) < 0.5 and abs(old_x - new_x) < 0.5:
+            continue
+        drift.append({"char": acc, "advance": new_adv, "bearingX": new_x,
+                      "oldAdvance": old_adv, "oldBearingX": old_x})
+    return drift
+
+
+def normalize_bitmap_metrics(rects) -> list:
+    """Alinha advance/vert.x dos acentuados aos da letra base (bitmap intacto).
+
+    Roda sempre antes de injetar: o build seguinte não desfaz o alinhamento já
+    aplicado no jogo, e o resultado é idempotente (0 ajustes quando já correto).
+    """
+    drift = accent_metric_drift(rects)
+    if not drift:
+        return []
+    idx = {int(r.index): r for r in rects}
+    for item in drift:
+        base = idx[ord(ACCENT_BASE[item["char"]])]
+        idx[ord(item["char"])].advance = base.advance
+        idx[ord(item["char"])].vert.x = base.vert.x
+    return drift
+
+
+def patch_bitmap_font(font, tex, chars: list, donor_path: str = "", apply: bool = True,
+                      margin: int = 2, max_side: int = 8192) -> dict:
+    """Injeta glifos no atlas de um Font legado (m_CharacterRects + Texture2D).
+
+    Antes de injetar, alinha advance/vert.x de todo acentuado já presente ao da
+    letra base (o build não regride o ajuste) e os glifos novos nascem com essa
+    mesma métrica em vez da métrica do doador.
+    """
+    rects = list(getattr(font, "m_CharacterRects", None) or [])
+    present = {int(r.index) for r in rects}
+    missing = [c for c in chars if ord(c) not in present]
+    result = {"type": "bitmap-font", "glyphs": len(rects), "present": len(present),
+              "missing": missing, "injected": 0, "fixedMetrics": 0, "metricDrift": [],
+              "stillMissing": missing, "resized": False,
+              "atlas": None, "strategy": "atlas-glyphs"}
+    drift = accent_metric_drift(rects)
+    result["metricDrift"] = [d["char"] for d in drift]
+    if apply and drift:
+        result["fixedMetrics"] = len(normalize_bitmap_metrics(rects))
+    if not missing or not apply:
+        return result
+    if tex is None:
+        result["error"] = "font sem Texture2D vinculada"
+        return result
+    if Image is None:  # pragma: no cover
+        result["error"] = f"Pillow indisponível: {_PIL_ERROR}"
+        return result
+    donor = pick_donor(donor_path)
+    if not donor:
+        result["error"] = "nenhuma fonte doadora encontrada (passe --donor-font)"
+        return result
+    metrics = font_line_metrics(rects)
+    font_pil = fit_font(donor, metrics["ascent"])
+    glyphs = [render_glyph(c, font_pil) for c in missing]
+    img = tex.image
+    if img is None:  # pragma: no cover
+        result["error"] = "não foi possível ler o atlas"
+        return result
+    if img.mode != "RGBA":
+        img = img.convert("RGBA")
+    old_w, old_h = img.size
+    packed = pack_glyphs(img, glyphs, margin=margin, max_side=max_side)
+    new_img = packed["image"]
+    W, H = new_img.size
+    resized = packed["resized"]
+    if resized:
+        sx, sy = old_w / W, old_h / H
+        for r in rects:
+            r.uv.x *= sx
+            r.uv.width *= sx
+            r.uv.y *= sy
+            r.uv.height *= sy
+    template = rects[0] if rects else None
+    base_idx = {int(r.index): r for r in rects}
+    added = []
+    for p in packed["placements"]:
+        entry = copy.deepcopy(template)
+        entry.index = ord(p["char"])
+        entry.uv.x = p["x"] / W
+        entry.uv.y = (H - (p["y"] + p["h"])) / H
+        entry.uv.width = p["w"] / W
+        entry.uv.height = -p["h"] / H
+        base = base_idx.get(ord(base_letter(p["char"]))) if base_letter(p["char"]) else None
+        # acentuado nasce com o bearing/avanço da letra base, nunca com o do doador
+        entry.vert.x = base.vert.x if base is not None else p["bearing_x"]
+        entry.vert.y = p["top"]
+        entry.vert.width = p["w"]
+        entry.vert.height = -p["h"]
+        entry.advance = base.advance if base is not None else p["advance"]
+        entry.flipped = False
+        rects.append(entry)
+        present.add(entry.index)
+        added.append({"index": entry.index, "char": p["char"],
+                      "pixels": [p["x"], p["y"], p["w"], p["h"]],
+                      "advance": float(entry.advance), "bearingX": float(entry.vert.x),
+                      "uv": [round(entry.uv.x, 6), round(entry.uv.y, 6)]})
+    rects.sort(key=lambda r: int(r.index))
+    font.m_CharacterRects = rects
+    tex.image = new_img
+    if hasattr(tex, "m_Width"):
+        tex.m_Width = W
+    if hasattr(tex, "m_Height"):
+        tex.m_Height = H
+    result.update({
+        "injected": len(added), "stillMissing": [c for c in chars if ord(c) not in present],
+        "resized": resized, "added": added[:60], "metricDrift": [],
+        "atlas": {"width": W, "height": H, "oldWidth": old_w, "oldHeight": old_h},
+    })
+    return result
+
+
+def patch_ttf_font(font, chars: list, donor_path: str = "", apply: bool = True) -> dict:
+    original = bytes(getattr(font, "m_FontData", []) or b"")
+    present = ttf_codepoints(original)
+    missing = [c for c in chars if ord(c) not in present]
+    result = {"type": "ttf-embedded", "glyphs": len(present), "present": len(present),
+              "missing": missing, "injected": 0, "stillMissing": missing,
+              "strategy": "fonttools-merge" if HAS_FONTTOOLS else "donor-replace"}
+    if not missing or not apply:
+        return result
+    donor = pick_donor(donor_path)
+    if not donor:
+        result["error"] = "nenhuma fonte doadora encontrada (passe --donor-font)"
+        return result
+    data, strategy, _ = patch_ttf_bytes(original, missing, donor)
+    result["strategy"] = strategy
+    if data == original:
+        result["error"] = ("não foi possível mesclar os glifos do doador sem perder os glifos "
+                           "originais (fonte grande/CJK?); a fonte foi preservada")
+        return result
+    setattr(font, "m_FontData", list(data))
+    after = ttf_codepoints(bytes(data))
+    result.update({
+        "injected": len([c for c in missing if ord(c) in after]),
+        "stillMissing": [c for c in chars if ord(c) not in after],
+        "strategy": strategy, "bytes": len(data), "donor": os.path.basename(donor),
+    })
+    return result
+
+
+def tmp_codepoints(mb) -> set:
+    points = set()
+    for entry in getattr(mb, "m_CharacterTable", None) or []:
+        try:
+            points.add(int(entry.m_Unicode))
+        except Exception:
+            continue
+    return points
+
+
+def patch_tmp_font(mb, tex, chars: list, donor_path: str = "", apply: bool = True,
+                   margin: int = 2, max_side: int = 8192) -> dict:
+    """Injeta glifos num TMP_FontAsset estático (experimental)."""
+    present = tmp_codepoints(mb)
+    missing = [c for c in chars if ord(c) not in present]
+    face = getattr(mb, "m_FaceInfo", None)
+    result = {"type": "tmp-font", "glyphs": len(present), "present": len(present),
+              "missing": missing, "injected": 0, "stillMissing": missing, "strategy": "tmp-atlas"}
+    if not missing or not apply:
+        return result
+    if tex is None:
+        result["error"] = "TMP_FontAsset sem atlas em m_AtlasTextures"
+        return result
+    donor = pick_donor(donor_path)
+    if not donor:
+        result["error"] = "nenhuma fonte doadora encontrada (passe --donor-font)"
+        return result
+    glyphs_table = getattr(mb, "m_GlyphTable", None)
+    char_table = getattr(mb, "m_CharacterTable", None)
+    if not glyphs_table or not char_table:
+        result["error"] = "m_GlyphTable/m_CharacterTable ausentes"
+        return result
+    ascent = float(getattr(face, "m_AscentLine", 0) or 0) or float(getattr(face, "m_PointSize", 16) or 16)
+    font_pil = fit_font(donor, ascent)
+    glyphs = [render_glyph(c, font_pil) for c in missing]
+    img = tex.image
+    if img.mode != "RGBA":
+        img = img.convert("RGBA")
+    old_w, old_h = img.size
+    packed = pack_glyphs(img, glyphs, margin=margin, max_side=max_side)
+    new_img = packed["image"]
+    W, H = new_img.size
+    resized = packed["resized"]
+    if resized:
+        sx, sy = old_w / W, old_h / H
+        for g in glyphs_table:
+            try:
+                r = g.m_GlyphRect
+                r.x = int(r.x * sx)
+                r.y = int(r.y * sy)
+                r.width = max(1, int(r.width * sx))
+                r.height = max(1, int(r.height * sy))
+            except Exception:
+                continue
+    next_index = 1 + max([int(g.m_Index) for g in glyphs_table] + [0])
+    g_template = glyphs_table[0] if glyphs_table else None
+    c_template = char_table[0] if char_table else None
+    # mapa unicode -> glifo, para o acentuado herdar a métrica da letra base
+    glyph_by_index = {}
+    for g in glyphs_table:
+        try:
+            glyph_by_index[int(g.m_Index)] = g
+        except Exception:
+            continue
+    base_glyph = {}
+    for c in char_table:
+        try:
+            ch = chr(int(c.m_Unicode))
+            g = glyph_by_index.get(int(c.m_GlyphIndex))
+        except Exception:
+            continue
+        if g is not None:
+            base_glyph[ch] = g
+    added = 0
+    for p in packed["placements"]:
+        if g_template is None or c_template is None:
+            break
+        g = copy.deepcopy(g_template)
+        g.m_Index = next_index
+        g.m_GlyphRect.x = p["x"]
+        g.m_GlyphRect.y = H - (p["y"] + p["h"])
+        g.m_GlyphRect.width = p["w"]
+        g.m_GlyphRect.height = p["h"]
+        base = base_glyph.get(base_letter(p["char"])) if base_letter(p["char"]) else None
+        try:
+            g.m_Metrics.m_Width = p["width"]
+            g.m_Metrics.m_Height = p["height"]
+            g.m_Metrics.m_HorizontalAdvance = (base.m_Metrics.m_HorizontalAdvance
+                                               if base is not None else p["advance"])
+            g.m_Metrics.m_HorizontalBearingX = (base.m_Metrics.m_HorizontalBearingX
+                                                if base is not None else p["bearing_x"])
+            g.m_Metrics.m_HorizontalBearingY = p["top"]
+        except Exception:
+            pass
+        try:
+            g.m_Scale = 0
+        except Exception:
+            pass
+        glyphs_table.append(g)
+        c = copy.deepcopy(c_template)
+        c.m_Unicode = ord(p["char"])
+        c.m_GlyphIndex = next_index
+        char_table.append(c)
+        next_index += 1
+        added += 1
+        present.add(ord(p["char"]))
+    tex.image = new_img
+    if hasattr(tex, "m_Width"):
+        tex.m_Width = W
+    if hasattr(tex, "m_Height"):
+        tex.m_Height = H
+    if face is not None and resized:
+        try:
+            face.m_AtlasWidth = W
+            face.m_AtlasHeight = H
+        except Exception:
+            pass
+    try:
+        used = getattr(mb, "m_UsedGlyphRects", None)
+        if used:
+            for p in packed["placements"]:
+                entry = copy.deepcopy(used[0])
+                entry.m_X = p["x"]
+                entry.m_Y = H - (p["y"] + p["h"])
+                entry.m_Width = p["w"]
+                entry.m_Height = p["h"]
+                used.append(entry)
+    except Exception:
+        pass
+    result.update({"injected": added, "stillMissing": [c for c in chars if ord(c) not in present],
+                   "resized": resized, "atlas": {"width": W, "height": H, "oldWidth": old_w, "oldHeight": old_h}})
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Descoberta / I/O
+# ---------------------------------------------------------------------------
+
+def project_dir_root() -> str:
+    return os.environ.get("AUTOLOCALIZE_PROJECTS") or os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "projects")
+
+
+def find_assets(game_dir: str, project_slug: str, explicit: list, limit: int = 0) -> list:
+    if explicit:
+        return [os.path.abspath(p) for p in explicit if os.path.exists(p)]
+    candidates = []
+    if project_slug:
+        meta_path = os.path.join(project_dir_root(), project_slug, "project.json")
+        try:
+            with open(meta_path, "r", encoding="utf-8") as fh:
+                meta = json.load(fh)
+            for f in (meta.get("textSurfaces") or {}).get("files") or []:
+                rel = f.get("relative")
+                if rel:
+                    p = os.path.join(game_dir, rel)
+                    if os.path.exists(p) and p.endswith(".assets"):
+                        candidates.append(p)
+        except Exception:
+            pass
+    if not candidates and game_dir and os.path.isdir(game_dir):
+        for base, _dirs, files in os.walk(game_dir):
+            for name in files:
+                if name.endswith(".assets"):
+                    candidates.append(os.path.join(base, name))
+    seen, out = set(), []
+    for p in candidates:
+        if p not in seen:
+            seen.add(p)
+            out.append(p)
+    return out[:limit] if limit else out
+
+
+def load_assets(path: str):
+    res = path + ".resS"
+    return UnityPy.load(path, res) if os.path.exists(res) else UnityPy.load(path)
+
+
+def save_assets(sf, out_path: str) -> dict:
+    data = sf.save()
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    backup = ""
+    if os.path.exists(out_path):
+        backup = out_path + ".bak"
+        shutil.copy2(out_path, backup)
+    with open(out_path, "wb") as fh:
+        fh.write(data)
+    return {"path": out_path, "bytes": len(data), "md5": hashlib.md5(data).hexdigest(), "backup": backup}
+
+
+def copy_companions(assets_path: str, out_assets: str) -> list:
+    copied = []
+    for suffix in (".resS", ".resource"):
+        src = assets_path + suffix
+        if not os.path.exists(src):
+            continue
+        dst = out_assets + suffix
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        if os.path.exists(dst):
+            shutil.copy2(dst, dst + ".bak")
+        shutil.copy2(src, dst)
+        copied.append(dst)
+    return copied
+
+
+def process_assets(path: str, charset: list, args) -> dict:
+    """Abre o .assets, injeta o que falta e devolve o ambiente já modificado (sem gravar)."""
+    env = load_assets(path)
+    files = [f for f in env.files.values() if hasattr(f, "objects")]
+    if not files:
+        return {"env": None, "sf": None, "fonts": [], "warnings": ["sem SerializedFile"]}
+    sf = files[0]
+    fonts, warnings = [], []
+    changed = False
+    for obj in list(sf.objects.values()):
+        if obj.type.name != "Font":
+            continue
+        try:
+            data = obj.read()
+        except Exception as exc:
+            warnings.append(f"Font {obj.path_id}: {exc}")
+            continue
+        name = str(getattr(data, "m_Name", ""))
+        if args.font_names and not any(f.lower() in name.lower() for f in args.font_names):
+            continue
+        fd = bytes(getattr(data, "m_FontData", []) or b"")
+        tex = None
+        try:
+            pp = getattr(getattr(data, "m_Texture", None), "m_PathID", 0)
+            tex = sf.objects[pp].read() if pp else None
+        except Exception as exc:
+            warnings.append(f"atlas {name}: {exc}")
+        try:
+            if len(fd) > 100:
+                info = patch_ttf_font(data, charset, args.donor, apply=args.apply)
+            else:
+                info = patch_bitmap_font(data, tex, charset, args.donor, apply=args.apply,
+                                         margin=args.margin, max_side=args.max_side)
+        except Exception as exc:
+            info = {"type": "bitmap-font" if len(fd) <= 100 else "ttf-embedded",
+                    "name": name, "pathId": obj.path_id, "error": str(exc),
+                    "missing": [], "injected": 0, "stillMissing": [], "present": 0, "glyphs": 0}
+        info.update({"pathId": obj.path_id, "name": name})
+        if info.get("injected") or info.get("fixedMetrics"):
+            try:
+                data.save()
+                if tex is not None:
+                    tex.save()
+                changed = True
+            except Exception as exc:
+                warnings.append(f"save {name}: {exc}")
+                info["error"] = f"falha ao salvar: {exc}"
+        fonts.append(info)
+    if args.include_tmp:
+        mb_objs = [o for o in list(sf.objects.values()) if o.type.name == "MonoBehaviour"]
+        for obj in mb_objs[: args.tmp_limit]:
+            try:
+                data = obj.read()
+            except Exception:
+                continue
+            if not hasattr(data, "m_CharacterTable") or not hasattr(data, "m_GlyphTable"):
+                continue
+            name = str(getattr(data, "m_Name", f"tmp-{obj.path_id}"))
+            if args.font_names and not any(f.lower() in name.lower() for f in args.font_names):
+                continue
+            tex = None
+            try:
+                atlases = getattr(data, "m_AtlasTextures", None) or []
+                if atlases:
+                    tex = sf.objects[atlases[0].m_PathID].read()
+            except Exception:
+                tex = None
+            try:
+                info = patch_tmp_font(data, tex, charset, args.donor, apply=args.apply,
+                                      margin=args.margin, max_side=args.max_side)
+            except Exception as exc:
+                info = {"type": "tmp-font", "error": str(exc), "missing": [], "injected": 0,
+                        "stillMissing": [], "present": 0, "glyphs": 0}
+            info.update({"pathId": obj.path_id, "name": name})
+            if info.get("injected"):
+                try:
+                    data.save()
+                    if tex is not None:
+                        tex.save()
+                    changed = True
+                except Exception as exc:
+                    warnings.append(f"save tmp {name}: {exc}")
+            fonts.append(info)
+    return {"env": env, "sf": sf, "fonts": fonts, "warnings": warnings, "changed": changed}
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="Injeta glifos PT-BR em fontes Unity (Font bitmap/TTF e TMP).")
+    parser.add_argument("--game-dir", default="")
+    parser.add_argument("--out-dir", default="")
+    parser.add_argument("--project-slug", default="")
+    parser.add_argument("--assets", action="append", default=[])
+    parser.add_argument("--donor-font", default="")
+    parser.add_argument("--charset", default="")
+    parser.add_argument("--font-names", nargs="*", default=[])
+    parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--include-tmp", action="store_true")
+    parser.add_argument("--tmp-limit", type=int, default=2000)
+    parser.add_argument("--margin", type=int, default=2)
+    parser.add_argument("--max-side", type=int, default=8192)
+    parser.add_argument("--limit", type=int, default=0)
+    parser.add_argument("--json", default="")
+    parser.add_argument("--quiet", action="store_true")
+    args = parser.parse_args(argv)
+
+    if UnityPy is None:
+        print(json.dumps({"ok": False, "error": "UnityPy indisponível no ambiente"}))
+        return 2
+
+    translated_dir = ""
+    game_dir = args.game_dir
+    if args.project_slug:
+        root = os.path.join(project_dir_root(), args.project_slug)
+        translated_dir = os.path.join(root, "03_translated")
+        if not game_dir:
+            try:
+                with open(os.path.join(root, "project.json"), "r", encoding="utf-8") as fh:
+                    game_dir = json.load(fh).get("gameDir") or ""
+            except Exception:
+                game_dir = ""
+        if not args.out_dir:
+            args.out_dir = os.path.join(root, "06_build")
+    charset = build_charset(args.charset, translated_dir)
+    apply = bool(args.apply) and not args.dry_run
+    args.apply = apply
+    args.donor = pick_donor(args.donor_font)
+
+    assets = find_assets(game_dir, args.project_slug, args.assets, args.limit)
+    result = {
+        "ok": True, "tool": "patch_font",
+        "generatedAt": datetime.now(timezone.utc).isoformat(),
+        "gameDir": game_dir, "project": args.project_slug or None,
+        "donor": args.donor, "fontTools": HAS_FONTTOOLS,
+        "charset": "".join(charset), "charsetCount": len(charset),
+        "apply": apply, "dryRun": not apply,
+        "assets": [], "files": [], "injected": 0, "fixedMetrics": 0,
+        "stillMissing": [], "warnings": [],
+    }
+    if not assets:
+        result["ok"] = False
+        result["warnings"].append("nenhum .assets encontrado (use --assets ou --game-dir)")
+    for path in assets:
+        try:
+            info = process_assets(path, charset, args)
+        except Exception as exc:
+            result["warnings"].append(f"{os.path.basename(path)}: {exc}")
+            continue
+        fonts = info.get("fonts", [])
+        result["warnings"].extend(info.get("warnings", []))
+        if not fonts and not args.assets:
+            continue
+        result["injected"] += sum(int(f.get("injected") or 0) for f in fonts)
+        result["fixedMetrics"] += sum(int(f.get("fixedMetrics") or 0) for f in fonts)
+        for f in fonts:
+            for ch in f.get("stillMissing") or []:
+                if ch not in result["stillMissing"]:
+                    result["stillMissing"].append(ch)
+        result["assets"].append({"file": path, "fonts": fonts, "warnings": info.get("warnings", [])})
+        if apply and info.get("changed") and info.get("sf") is not None:
+            rel = (os.path.relpath(path, game_dir)
+                   if game_dir and os.path.abspath(path).startswith(os.path.abspath(game_dir))
+                   else os.path.basename(path))
+            if not args.out_dir:
+                result["warnings"].append(f"{os.path.basename(path)}: --out-dir ausente, patch descartado")
+                continue
+            out_path = os.path.join(args.out_dir, rel)
+            saved = save_assets(info["sf"], out_path)
+            saved["companions"] = copy_companions(path, out_path)
+            saved["source"] = path
+            result["files"].append(saved)
+
+    if not result["assets"] and result["ok"]:
+        result["ok"] = False
+        result["warnings"].append("nenhuma fonte encontrada nos assets")
+    if apply and not result["files"]:
+        result["warnings"].append("nada foi gravado (nenhuma fonte precisava de glifos ou faltou atlas)")
+    if args.json:
+        target = os.path.abspath(args.json)
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        with open(target, "w", encoding="utf-8") as fh:
+            json.dump(result, fh, indent=1, ensure_ascii=False)
+    if not args.quiet:
+        print(json.dumps({
+            "ok": result["ok"], "apply": apply,
+            "fonts": sum(len(a["fonts"]) for a in result["assets"]),
+            "injected": result["injected"],
+            "fixedMetrics": result["fixedMetrics"],
+            "stillMissing": "".join(result["stillMissing"]),
+            "files": [f["path"] for f in result["files"]],
+            "warnings": result["warnings"][:5],
+        }, ensure_ascii=False))
+    return 0 if result["ok"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

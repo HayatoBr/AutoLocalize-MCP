@@ -13,6 +13,23 @@ const textkit = await import("../src/textkit.js");
 const rea = await import("../src/rea.js");
 let pass = 0;
 const ok = (name) => { pass++; console.log(`PASS ${name}`); };
+// Estado limpo: uma execucao abortada no meio deixa projetos de teste para tras
+// (o que faria "created" virar false na proxima rodada).
+for (const e of fs.readdirSync(path.join(root, "projects"), { withFileTypes: true })) {
+  if (e.isDirectory() && /^(test-.*|jogo-[ab]|detect|review)-\d+$/.test(e.name)) {
+    fs.rmSync(path.join(root, "projects", e.name), { recursive: true, force: true });
+  }
+}
+// Mesma limpeza para camadas de teste (engines/qa_rules e fixtures promovidas).
+for (const base of ["engines", path.join("tests", "fixtures")]) {
+  const dir = path.join(root, base);
+  if (!fs.existsSync(dir)) continue;
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (e.isDirectory() && /^(qa-test|adapter-test|engine-test)-\d+$/.test(e.name)) {
+      fs.rmSync(path.join(dir, e.name), { recursive: true, force: true });
+    }
+  }
+}
 // 1. pipeline interno: resolve scripts/textures sem executar modelo pesado
 {
   const info = tex.textureToolInfo();
@@ -558,7 +575,9 @@ const ok = (name) => { pass++; console.log(`PASS ${name}`); };
   assert(q.some((i) => i.type === "text" && i.reason === "calque" && i.path.endsWith("bad.txt") && i.original), JSON.stringify(q).slice(0, 400));
   const tr = await import("../src/translate.js");
   const rv = await tr.toolReviewTranslation([{ source: "Save", translation: "Guarde no ecrã" }], { projectSlug: slug });
-  assert(rv.ok === false && fs.existsSync(path.join(p.paths.translated, "qa_report.json")), JSON.stringify(rv).slice(0, 300));
+  // v0.13: severidade — pt-pt é aviso (não bloqueia), mas continua indo para a fila.
+  assert(rv.summary.warnings >= 1 && rv.flagged.some((f) => f.issues.some((i) => i.kind === "pt-pt" && i.severity === "warning")), JSON.stringify(rv).slice(0, 400));
+  assert(fs.existsSync(path.join(p.paths.translated, "qa_report.json")), "qa_report ausente");
   const q2 = pm.readNeedsReview(slug).items;
   assert(q2.some((i) => i.type === "text" && i.reason.includes("pt-pt")), JSON.stringify(q2).slice(0, 400));
   ok("validate_patch + review_translation alimentam a fila e o qa_report");
@@ -749,6 +768,1008 @@ function runPy(code, args = []) {
     ok("gate anti-sobreposicao (art bloqueado sem clean + degenerate-clean seguro)");
   }
 }
+// 39. TextAsset estruturado: XML/CSV/JSON com id + campo (sem UnityPy)
+{
+  const o = runPy([
+    "import sys, json",
+    "sys.path.insert(0, 'scripts')",
+    "from textasset_structured import build_records, sniff_format",
+    "def rec(t, v): return build_records(v, table=t, asset_file='x', path_id=1)",
+    "x = rec('x', '<root><item id=\"7\" name=\"Sword\"><desc>Hi</desc></item></root>')",
+    "c = rec('c', 'id,title,description\\n3,Potion,Heals 10 HP\\n')",
+    "j = rec('j', '{\"items\":[{\"id\":\"9\",\"title\":\"Shield\",\"stats\":{\"def\":5}}]}')",
+    "print(json.dumps({'xf': sniff_format('<a/>'), 'cf': sniff_format('id,name\\n1,x\\n'), 'jf': sniff_format('{\"a\":1}'),",
+    "  'xid': x[0]['id'], 'xfields': [r['field'] for r in x], 'xnode': x[0]['node'],",
+    "  'cid': c[0]['id'], 'cfields': [r['field'] for r in c],",
+    "  'jid': j[0]['id'], 'jnum': [r['translatable'] for r in j if r['field'] == 'def'][0],",
+    "  'keys': [sorted([r['table'], r['id'], r['node'], r['field']]) for r in x]}))",
+  ].join("\n"));
+  if (!o) ok("TextAsset estruturado (SKIP: sem python)");
+  else {
+    assert(o.xf === "xml" && o.cf === "csv" && o.jf === "json", JSON.stringify(o));
+    assert(o.xid === "7" && o.xfields.includes("name") && o.xfields.includes("desc"), JSON.stringify(o));
+    assert(o.xnode === "root/item[7]" && o.keys.length === 2, JSON.stringify(o));
+    assert(o.cid === "3" && o.cfields.includes("description"), JSON.stringify(o));
+    assert(o.jid === "9" && o.jnum === false, JSON.stringify(o));
+    ok("TextAsset estruturado (XML/CSV/JSON com id + campo + node)");
+  }
+}
+// ---- v0.13.0: pipeline estruturado end-to-end (superfícies -> pivô -> QA -> build) ----
+// 40. tabela MonoBehaviour (UITable): parser chave->idioma + patch preservando tamanho
+{
+  const o = runPy([
+    "import sys, struct, json",
+    "sys.path.insert(0, 'scripts')",
+    "from monobehaviour_table import locate_tabular_tables, records_from_table, patch_table_values",
+    "def s(t):",
+    "    b = t.encode(); return struct.pack('<I', len(b)) + b + b'\\x00' * ((-len(b)) % 4)",
+    "rows = b''",
+    "for ident, vals in [('ui/ok', ['确定', 'OK']), ('ui/quit', ['退出', 'Quit'])]:",
+    "    rows += s(ident) + struct.pack('<II', 0, 0) + struct.pack('<I', len(vals)) + b''.join(s(v) for v in vals) + b'\\x00' * 24",
+    "langs = struct.pack('<I', 2) + (s('Chinese (Simplified)') + s('zh-CN') + b'\\x00' * 4) + (s('English') + s('en') + b'\\x00' * 4)",
+    "raw = b'\\x00' * 0x38 + struct.pack('<I', 2) + rows + langs + b'\\x00' * 8",
+    "p = locate_tabular_tables(raw)",
+    "recs = records_from_table('UITable', p, lang='en')",
+    "new, rep = patch_table_values(raw, {'ui/ok': 'Ir'})",
+    "recs2 = records_from_table('UITable', locate_tabular_tables(new), lang='en')",
+    "print(json.dumps({'slots': [x['code'] for x in p['slots']], 'rows': p['count'],",
+    "  'fields': sorted({r['field'] for r in recs}), 'texts': [r['text'] for r in recs],",
+    "  'parallel': recs[0]['parallel'], 'applied': len(rep['applied']),",
+    "  'sameSize': rep['unchangedSize'], 'after': [r['text'] for r in recs2],",
+    "  'zhAfter': recs2[0]['parallel']['zh-CN']}))",
+  ].join("\n"));
+  if (!o) ok("tabela MonoBehaviour (SKIP: sem python)");
+  else {
+    assert(o.slots.join(",") === "zh-CN,en", JSON.stringify(o));
+    assert(o.rows === 2 && o.fields.join(",") === "ui_en", JSON.stringify(o));
+    assert(o.texts.join("|") === "OK|Quit", JSON.stringify(o));
+    assert(o.parallel["zh-CN"] === "确定" && o.parallel.en === "OK", JSON.stringify(o));
+    assert(o.applied === 1 && o.sameSize === true, JSON.stringify(o));
+    assert(o.after[0] === "Ir" && o.zhAfter === "确定", JSON.stringify(o));
+    ok("tabela MonoBehaviour (chave->idioma, field ui_en, patch do mesmo tamanho)");
+  }
+}
+// 41. extração: MonoBehaviour tabular entra como registro estruturado (sem UnityPy real)
+{
+  const o = runPy([
+    "import sys, struct, json, importlib.util",
+    "sys.path.insert(0, 'scripts')",
+    "spec = importlib.util.spec_from_file_location('ux', 'scripts/unity-extract.py')",
+    "ux = importlib.util.module_from_spec(spec); spec.loader.exec_module(ux)",
+    "def s(t):",
+    "    b = t.encode(); return struct.pack('<I', len(b)) + b + b'\\x00' * ((-len(b)) % 4)",
+    "row = s('menu/start') + struct.pack('<II', 0, 0) + struct.pack('<I', 2) + s('开始') + s('Start') + b'\\x00' * 24",
+    "row += s('menu/quit') + struct.pack('<II', 0, 0) + struct.pack('<I', 2) + s('退出') + s('Quit') + b'\\x00' * 24",
+    "langs = struct.pack('<I', 2) + (s('Chinese') + s('zh-CN') + b'\\x00' * 4) + (s('English') + s('en') + b'\\x00' * 4)",
+    "raw = b'\\x00' * 0x38 + struct.pack('<I', 2) + row + langs",
+    "class T: name = 'MonoBehaviour'",
+    "class Stub:",
+    "    type = T(); path_id = 77",
+    "    def get_raw_data(self): return raw",
+    "    def read(self): return type('D', (), {'m_Name': 'UITable'})()",
+    "recs = ux.structured_records(Stub(), 'x.assets', 'en')",
+    "print(json.dumps({'n': len(recs), 'table': recs[0]['table'], 'id': recs[0]['id'],",
+    "  'field': recs[0]['field'], 'text': recs[0]['text'], 'format': recs[0]['format'],",
+    "  'translatable': recs[0]['translatable']}))",
+  ].join("\n"));
+  if (!o) ok("extração MonoBehaviour (SKIP: sem python)");
+  else {
+    assert(o.n === 2 && o.table === "UITable" && o.id === "menu/start", JSON.stringify(o));
+    assert(o.field === "ui_en" && o.text === "Start" && o.format === "monobehaviour-table", JSON.stringify(o));
+    assert(o.translatable === true);
+    ok("extração MonoBehaviour tabular (table/id/field ao lado do TextAsset)");
+  }
+}
+// 42. glossário por campo/domínio + aliases + translate:false
+{
+  const guide = await import("../src/translation-guide.js");
+  const records = [
+    { text: "Faceless", table: "HeroProperty_en", field: "name", id: "1" },
+    { text: "Faceless", table: "Dialog_en", field: "speaker", id: "2" },
+    { text: "LB", table: "UITable", field: "keys", id: "ui/lb" },
+    { text: "LB", table: "UITable", field: "keys", id: "ui/lb2" },
+    { text: "Sword of Dawn", table: "equipment_en", field: "name", id: "9" },
+  ];
+  const cands = guide.buildGlossaryCandidates(records, { minCount: 2 });
+  const faceless = cands.find((c) => c.term === "Faceless");
+  const sword = cands.find((c) => c.term === "Sword of Dawn");
+  const lb = cands.find((c) => c.term === "LB");
+  assert(faceless && faceless.domain === "character", JSON.stringify(cands));
+  assert(sword && sword.domain === "item", JSON.stringify(cands));
+  assert(lb && lb.domain === "controls" && lb.translateHint === false, JSON.stringify(cands));
+  const gpath = path.join(root, "temp", "glossary-alias.json");
+  fs.writeFileSync(gpath, JSON.stringify({ entries: [
+    { source: "Faceless", target: "Sem Rosto", aliases: ["O Invisível", "Invisivel"], translate: true },
+    { source: "Shift", target: "Shift", translate: false },
+    { source: "Potion", target: "Poção", translate: true },
+  ] }));
+  const applied = textkit.applyGlossary("O Invisível usa Potion com Shift", gpath);
+  assert(applied.text === "Sem Rosto usa Poção com Shift", applied.text);
+  assert(applied.normalized.some((n) => n.alias === "O Invisível"), JSON.stringify(applied));
+  const np = guide.buildGlossaryPrompt([{ term: "Faceless", domain: "character", fields: ["name"] }]);
+  assert(np.includes("aliases") && np.includes("character") && np.includes("Faceless  [character/name]"), np.slice(0, 300));
+  ok("build_glossary segmentado (character/item/controls + aliases + translate:false)");
+}
+// 43. memória contextual + lotes com irmãos + prompt primário/pivô
+{
+  const tr = await import("../src/translate.js");
+  const guide = await import("../src/translation-guide.js");
+  assert(tr.translationMemoryKey("Sombra") !== tr.translationMemoryKey("Sombra", { table: "item_en", field: "name" }));
+  assert(tr.translationMemoryKey("Sombra", { table: "a", field: "b" }) === tr.translationMemoryKey("Sombra", { table: "a", field: "b" }));
+  const records = [
+    { index: 0, table: "eq", id: "1", field: "name", source: "Sword" },
+    { index: 1, table: "eq", id: "1", field: "description", source: "A sword." },
+    { index: 2, table: "eq", id: "2", field: "name", source: "Shield" },
+    { index: 3, table: "eq", id: "3", field: "name", source: "Ring" },
+  ];
+  const batches = tr.planTranslationBatches(records, { batchSize: 2 });
+  assert(batches[0].length === 2 && batches[0].every((r) => r.id === "1"), JSON.stringify(batches.map((b) => b.map((r) => r.field))));
+  assert(batches.flat().length === 4);
+  const prompt = guide.buildStructuredTranslationPrompt(
+    [{ table: "equipment_en", id: "7", field: "name", source: "桃木剑", pivot: "Peach Sword" }],
+    { sourceLang: "zh", pivotLang: "en" },
+  );
+  assert(prompt.includes("桃木剑") && prompt.includes("Peach Sword"), prompt.slice(0, 300));
+  assert(/sentido original/i.test(prompt) && /apoio estrutural/i.test(prompt), "prompt sem papéis primário/pivô");
+  ok("memória contextual (table+field) + lote com irmãos + prompt primário/pivô");
+}
+// 44. translate_texts estruturado offline: lotes, retomada e JSONL por campo
+{
+  const tr = await import("../src/translate.js");
+  const pm = await import("../src/project-manager.js");
+  const slug = `test-tr-${process.pid}`;
+  fs.rmSync(path.join(root, "projects", slug), { recursive: true, force: true });
+  const p = pm.createProject({ name: "Translate Structured", slug, activate: false });
+  const records = [
+    { table: "equipment_en", id: "10113", field: "name", source: "Sword of Dawn" },
+    { table: "equipment_en", id: "10113", field: "description", source: "A blade that shines." },
+  ];
+  let prompts = [];
+  const r = await tr.toolTranslateTexts([], {
+    records, projectSlug: slug, batchSize: 10,
+    generate: async (prompt) => {
+      prompts.push(prompt);
+      return "[1] Lâmina da Aurora\n[2] Uma lâmina que brilha.";
+    },
+  });
+  assert(r.translated === 2 && r.batches === 1, JSON.stringify(r).slice(0, 400));
+  assert(prompts.length === 1 && prompts[0].includes("Sword of Dawn") && prompts[0].includes("10113 / description"), prompts[0]?.slice(0, 300));
+  assert(r.records[0].translation === "Lâmina da Aurora" && r.records[1].field === "description", JSON.stringify(r.records));
+  const lines = fs.readFileSync(path.join(p.paths.translated, "translations.jsonl"), "utf8").split("\n").filter(Boolean);
+  const last = JSON.parse(lines[lines.length - 1]);
+  assert(last.table === "equipment_en" && last.id === "10113" && last.field === "description", JSON.stringify(last));
+  assert(fs.existsSync(path.join(p.paths.translated, "translate_resume.json")), "resume ausente");
+  let calls = 0;
+  const r2 = await tr.toolTranslateTexts([], {
+    records, projectSlug: slug,
+    generate: async () => { calls++; return ""; },
+  });
+  assert(calls === 0 && r2.translated === 0 && r2.reused === 2, JSON.stringify(r2).slice(0, 300));
+  assert(r2.records[0].translation === "Lâmina da Aurora");
+  ok("translate_texts estruturado (lote por id, JSONL com table/id/field, retomada sem tokens)");
+}
+// 45. QA estrutural: CJK, divergência desc/detail, duplicata, colunas de teclas (sem falso positivo)
+{
+  const clean = textkit.checkStructural([
+    { table: "eq", id: "1", field: "name", source: "Sword", translation: "Espada" },
+    { table: "eq", id: "1", field: "description", source: "A sword.", translation: "Uma espada." },
+    { table: "eq", id: "1", field: "detail", source: "A sword.", translation: "Uma espada." },
+  ]);
+  assert(clean.ok && clean.issues.length === 0, JSON.stringify(clean.issues));
+  const cjk = textkit.checkStructural([{ table: "eq", id: "1", field: "name", source: "Sword", translation: "Espada剑" }]);
+  assert(!cjk.ok && cjk.issues.some((i) => i.kind === "cjk-residual" && i.severity === "error"), JSON.stringify(cjk.issues));
+  const num = textkit.checkStructural([
+    { table: "eq", id: "2", field: "description", source: "Deals 10 damage", translation: "Causa 10 de dano" },
+    { table: "eq", id: "2", field: "detail", source: "Deals 10 damage", translation: "Causa 25 de dano" },
+  ]);
+  assert(num.issues.some((i) => i.kind === "numeric-divergence"), JSON.stringify(num.issues));
+  const dup = textkit.checkStructural([
+    { table: "eq", id: "3", field: "description", source: "Fire blade.", translation: "Uma lâmina de fogo." },
+    { table: "eq", id: "4", field: "description", source: "Ice shield.", translation: "Uma lâmina de fogo." },
+  ]);
+  assert(dup.issues.some((i) => i.kind === "duplicate-description" && i.severity === "error"), JSON.stringify(dup.issues));
+  const keys = textkit.checkStructural([
+    { table: "UI", id: "a", field: "keys", source: "LB", translation: "Botão esquerdo" },
+    { table: "UI", id: "b", field: "keys", source: "LT", translation: "LT" },
+  ]);
+  assert(keys.issues.some((i) => i.kind === "keys-format"), JSON.stringify(keys.issues));
+  const guide = await import("../src/translation-guide.js");
+  assert(guide.checkLiteralness("Press to continue", "Pressione para continuar").length === 0, "falso positivo em 'continuar'");
+  const longKey = guide.checkLiteralness("LB", "Botão esquerdo do mouse", { field: "keys", kind: "keyed-row" });
+  assert(!longKey.some((i) => i.kind === "length-blowup"), JSON.stringify(longKey));
+  ok("QA estrutural (CJK, desc/detail, duplicata, teclas) sem falsos positivos");
+}
+// 46. review_translation com severidade + limpeza de item aprovado na fila
+{
+  const tr = await import("../src/translate.js");
+  const pm = await import("../src/project-manager.js");
+  const slug = `test-review-sev-${process.pid}`;
+  fs.rmSync(path.join(root, "projects", slug), { recursive: true, force: true });
+  pm.createProject({ name: "Review Severity", slug, activate: false });
+  const bad = await tr.toolReviewTranslation(
+    [{ source: "Use {0} now", translation: "Use agora", table: "UITable", id: "x", field: "ui_en" }],
+    { projectSlug: slug },
+  );
+  assert(bad.ok === false && bad.summary.errors >= 1, JSON.stringify(bad).slice(0, 400));
+  assert(bad.flagged.some((f) => f.issues.some((i) => i.kind === "placeholder-mismatch" && i.severity === "error")));
+  const queued = pm.readNeedsReview(slug).items.filter((i) => i.type === "text");
+  assert(queued.length >= 1, JSON.stringify(queued).slice(0, 300));
+  const good = await tr.toolReviewTranslation(
+    [{ source: "Use {0} now", translation: "Use {0} agora", table: "UITable", id: "x", field: "ui_en" }],
+    { projectSlug: slug, resolve: true },
+  );
+  assert(good.ok === true, JSON.stringify(good).slice(0, 400));
+  assert(good.resolved && good.resolved.removed >= 1, JSON.stringify(good.resolved));
+  assert(pm.readNeedsReview(slug).items.filter((i) => i.reason === "placeholder-mismatch").length === 0, "item aprovado ficou na fila");
+  ok("review_translation (severidade: erro bloqueia, aviso informa) + resolve de aprovados");
+}
+// 47. build_translation_patch: manifesto table->id->field + LEIA-ME + STATUS derivado
+{
+  const pm = await import("../src/project-manager.js");
+  const slug = `test-build-${process.pid}`;
+  fs.rmSync(path.join(root, "projects", slug), { recursive: true, force: true });
+  const p = pm.createProject({ name: "Build Manifest", slug, activate: false });
+  const rows = [
+    { table: "equipment_en", id: "10113", field: "name", source: "Sword of Dawn", translation: "Lâmina da Aurora" },
+    { table: "equipment_en", id: "10113", field: "description", source: "A blade that shines.", translation: "Uma lâmina que brilha." },
+    { table: "UITable", id: "Adv/close", field: "ui_en", source: "Close", translation: "Fechar" },
+  ];
+  fs.writeFileSync(path.join(p.paths.translated, "translations.jsonl"), rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+  const build = tools.toolBuildPatch(null, null, "zip", slug);
+  assert(build.manifestPath && fs.existsSync(build.manifestPath), JSON.stringify(build).slice(0, 400));
+  const manifest = JSON.parse(fs.readFileSync(build.manifestPath, "utf8"));
+  const entry = manifest.tables.equipment_en["10113"].name;
+  assert(entry && entry.hash.length === 16 && entry.qa_status === "ok" && entry.injected === false, JSON.stringify(entry));
+  assert(manifest.tables.UITable["Adv/close"].ui_en.translation === "Fechar");
+  assert(manifest.counts.records === 3 && manifest.counts.injected === 0, JSON.stringify(manifest.counts));
+  assert(manifest.injection.skipped === true && /sem \.assets/.test(manifest.injection.reason), JSON.stringify(manifest.injection));
+  assert(fs.existsSync(path.join(p.paths.build, "LEIA-ME_PTBR.txt")), "LEIA-ME ausente");
+  const st = pm.writeProjectStatus(slug);
+  assert(st.summary.buildManifest.records === 3 && st.summary.buildManifest.tables === 2, JSON.stringify(st.summary.buildManifest));
+  assert(fs.readFileSync(st.statusPath, "utf8").includes("0/3 registros injetados"), "STATUS.md não veio do manifesto");
+  ok("build_translation_patch (manifesto table/id/field + LEIA-ME + STATUS do manifesto)");
+}
+// 48. validate_patch: auditoria do artefato é pulada sem .assets e reportada no resultado
+{
+  const pm = await import("../src/project-manager.js");
+  const slug = `test-audit-skip-${process.pid}`;
+  fs.rmSync(path.join(root, "projects", slug), { recursive: true, force: true });
+  const p = pm.createProject({ name: "Audit Skip", slug, activate: false });
+  fs.writeFileSync(path.join(p.paths.translated, "ok.txt"), "Linha 1\nLinha 2\n");
+  const r = textkit.toolValidatePatch(null, { projectSlug: slug });
+  assert(r.ok === true && r.artifact && r.artifact.skipped === true, JSON.stringify(r).slice(0, 500));
+  assert(r.summary && r.summary.errors === 0, JSON.stringify(r.summary));
+  ok("validate_patch (artefato: auditoria pulada sem .assets, severidade no resumo)");
+}
+// 49. cobertura de glifos: leitor de cmap TTF acha acentos do PT-BR
+{
+  const o = runPy([
+    "import sys, json, os, importlib.util",
+    "sys.path.insert(0, 'scripts')",
+    "spec = importlib.util.spec_from_file_location('uvb', 'scripts/unity-validate-build.py')",
+    "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)",
+    "paths = [p for p in ['C:/Windows/Fonts/arial.ttf', 'C:/Windows/Fonts/segoeui.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'] if os.path.exists(p)]",
+    "cov = [m.font_coverage([(p, open(p, 'rb').read())]) for p in paths]",
+    "print(json.dumps({'fonts': len(paths), 'coverage': [c.get('coverage') for c in cov],",
+    "  'status': [c.get('status') for c in cov], 'a': m.ttf_codepoints(open(paths[0], 'rb').read()).issuperset({ord('ç'), ord('ã')}) if paths else None}))",
+  ].join("\n"));
+  if (!o) ok("cmap de fonte (SKIP: sem python)");
+  else if (o.fonts === 0) ok("cmap de fonte (SKIP: nenhuma fonte do sistema)");
+  else {
+    assert(o.coverage.every((c) => c >= 0.9), JSON.stringify(o));
+    assert(o.status.every((s) => s === "ok"), JSON.stringify(o));
+    assert(o.a === true, JSON.stringify(o));
+    ok("cobertura de glifos (cmap TTF: ç/ã presentes, status ok)");
+  }
+}
+// 50. reinjeção TextAsset: compacta, valida e preserva o tamanho exato do campo
+{
+  const o = runPy([
+    "import sys, struct, json, importlib.util",
+    "spec = importlib.util.spec_from_file_location('utp', 'scripts/unity-textasset-patch.py')",
+    "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)",
+    "payload = b'<root><a/></root>'",
+    "raw = struct.pack('<I', 4) + b'test' + struct.pack('<I', 40) + payload + b' ' * (40 - len(payload)) + b'\\x00' * 2",
+    "new, rep = m.patch_textasset_bytes(raw, payload)",
+    "name, sp, slen = m.textasset_layout(new)",
+    "broken = m.compact_xml('<a><b></a>')",
+    "big = m.patch_textasset_bytes(raw, b'x' * 41)",
+    "print(json.dumps({'ok': rep['ok'], 'sameSize': len(new) == len(raw), 'name': name,",
+    "  'slen': slen, 'head': new[sp + 4:sp + 4 + 18].decode(), 'broken': broken,",
+    "  'overflow': big[1]['reason'], 'compact': m.compact_xml('<a>\\n  <b/>\\n</a>').decode()}))",
+  ].join("\n"));
+  if (!o) ok("reinjeção TextAsset (SKIP: sem python)");
+  else {
+    assert(o.ok && o.sameSize && o.name === "test" && o.slen === 40, JSON.stringify(o));
+    assert(o.head.startsWith("<root><a/></root>"), JSON.stringify(o));
+    assert(o.broken === null && o.overflow === "nao-cabe", JSON.stringify(o));
+    assert(o.compact === "<a><b/></a>", JSON.stringify(o));
+    ok("reinjeção TextAsset (XML compacto + tamanho preservado + overflow reportado)");
+  }
+}
+// 51. regressão Bloody Spell: 1 tabela MonoBehaviour (330 rótulos) + TextAssets
+{
+  const assets = "C:/Program Files (x86)/Steam/steamapps/common/BloodySpell/BloodySpell_Data/resources.assets";
+  if (!fs.existsSync(assets)) ok("Bloody Spell: tabela UITable 330 rótulos (SKIP: jogo ausente)");
+  else {
+    const o = runPy([
+      "import sys, json",
+      "sys.path.insert(0, 'scripts')",
+      "import UnityPy",
+      "from monobehaviour_table import locate_tabular_tables, records_from_table",
+      "assets = sys.argv[1]",
+      "env = UnityPy.load(assets)",
+      "sf = next(x for x in env.files.values() if hasattr(x, 'objects'))",
+      "tables = ui = tas = 0",
+      "for obj in sf.objects.values():",
+      "    if obj.type.name == 'TextAsset':",
+      "        tas += 1",
+      "        continue",
+      "    if obj.type.name != 'MonoBehaviour':",
+      "        continue",
+      "    p = locate_tabular_tables(obj.get_raw_data())",
+      "    if not p:",
+      "        continue",
+      "    tables += 1",
+      "    try: name = str(obj.read().m_Name or '') or 'UITable'",
+      "    except Exception: name = 'UITable'",
+      "    ui += len(records_from_table(name, p, lang='en'))",
+      "print(json.dumps({'tables': tables, 'ui': ui, 'textAssets': tas}))",
+    ].join("\n"), [assets]);
+    if (!o) ok("Bloody Spell (SKIP: sem python)");
+    else {
+      assert(o.tables === 1 && o.ui === 330, JSON.stringify(o));
+      assert(o.textAssets >= 60, JSON.stringify(o));
+      ok(`Bloody Spell: 1 tabela MonoBehaviour (${o.ui} rótulos) + ${o.textAssets} TextAssets`);
+    }
+  }
+}
+// 52. telemetria: events.jsonl + espelho errors.jsonl + STATUS derivado
+{
+  const logger = await import("../src/logger.js");
+  const pm = await import("../src/project-manager.js");
+  const slug = `test-log-${process.pid}`;
+  fs.rmSync(path.join(root, "projects", slug), { recursive: true, force: true });
+  pm.createProject({ name: "Telemetry", slug, activate: false });
+  logger.logEvent(slug, { stage: "01_extract", severity: "info", code: "I_SURFACES_LOCATED", message: "ok" });
+  logger.logEvent(slug, {
+    stage: "05_review", severity: "error", code: "E_CJK_RESIDUAL",
+    target: { table: "UITable", id: "x", field: "ui_en" }, message: "CJK residual",
+    suggested_action: "corrigir",
+  });
+  const paths = logger.projectLogPaths(slug);
+  const events = fs.readFileSync(paths.events, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  assert(events.length === 2, JSON.stringify(events).slice(0, 300));
+  for (const k of ["ts", "project", "engine", "stage", "severity", "code", "target", "message", "auto_fixed", "suggested_action"]) {
+    assert(k in events[1], `evento sem campo ${k}`);
+  }
+  assert(events[1].project === slug && events[1].severity === "error" && events[1].auto_fixed === false);
+  const errors = fs.readFileSync(paths.errors, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  assert(errors.length === 1 && errors[0].code === "E_CJK_RESIDUAL", JSON.stringify(errors));
+  assert(logger.summarizeEvents(events).openErrors === 1);
+  logger.logEvent(slug, {
+    stage: "05_review", severity: "info", code: "E_CJK_RESIDUAL", auto_fixed: true,
+    target: { table: "UITable", id: "x", field: "ui_en" }, message: "corrigido",
+  });
+  assert(logger.summarizeEvents(logger.readEvents(slug)).openErrors === 0, "erro corrigido continuou aberto");
+  const st = await logger.syncProjectStatus(slug);
+  const body = fs.readFileSync(st.statusPath, "utf8");
+  assert(body.includes("telemetria") && body.includes("logs/events.jsonl"), body.slice(0, 500));
+  ok("telemetria (events/errors JSONL + STATUS com métricas de eventos)");
+}
+// 53. applyPatches: cascata global -> engine -> projeto, dry-run, idempotência e W_STALE_PATCH
+{
+  const pm = await import("../src/project-manager.js");
+  const patcher = await import("../src/patcher.js");
+  const logger = await import("../src/logger.js");
+  const slug = `test-patch-${process.pid}`;
+  fs.rmSync(path.join(root, "projects", slug), { recursive: true, force: true });
+  const p = pm.createProject({ name: "Patch Cascade", slug, engine: "unity", activate: false });
+  const rows = [
+    { table: "Dialog_en", id: "1", field: "text", translation: "O Faceless abriu o ficheiro." },
+    { table: "Dialog_en", id: "2", field: "text", translation: "O Faceless olhou o ecrã." },
+  ];
+  const file = path.join(p.paths.translated, "dialog.jsonl");
+  fs.writeFileSync(file, rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+  fs.writeFileSync(p.paths.patches, JSON.stringify({
+    id: "P001", scope: "project", match: { table: "Dialog_en", id: "*", field: "text", regex: "\\bFaceless\\b", flags: "g" },
+    replace: "Sem Rosto", expected_hits: 2, reason: "unificação de personagem", created_at: new Date().toISOString(),
+  }) + "\n");
+  const before = fs.readFileSync(file, "utf8");
+  const dry = patcher.applyPatches(slug, { dryRun: true });
+  assert(dry.hits === 4 && dry.applied === 4, JSON.stringify({ hits: dry.hits, applied: dry.applied }));
+  assert(fs.readFileSync(file, "utf8") === before, "dry-run gravou arquivo");
+  const scopes = new Set(dry.results.filter((r) => r.actual_hits > 0).map((r) => r.scope));
+  assert(scopes.has("global") && scopes.has("project"), JSON.stringify([...scopes]));
+  const real = patcher.applyPatches(slug);
+  assert(real.applied === 4 && real.hits === 4, JSON.stringify({ applied: real.applied, hits: real.hits }));
+  const text = fs.readFileSync(file, "utf8");
+  assert(!/Faceless|ficheiro|ecrã/.test(text) && text.includes("Sem Rosto") && text.includes("arquivo") && text.includes("tela"), text);
+  const again = patcher.applyPatches(slug);
+  assert(again.applied === 0 && again.hits === 0 && again.stale.length === 0, JSON.stringify(again).slice(0, 300));
+  fs.appendFileSync(p.paths.patches, JSON.stringify({
+    id: "P002", scope: "project", match: { regex: "\\bInexistente\\b", flags: "g" },
+    replace: "nada", expected_hits: 9, reason: "regra obsoleta",
+  }) + "\n");
+  const stale = patcher.applyPatches(slug);
+  assert(stale.stale.includes("P002"), JSON.stringify(stale.stale));
+  assert(logger.readEvents(slug).some((e) => e.code === "W_STALE_PATCH" && e.severity === "warning"), "W_STALE_PATCH ausente");
+  ok("applyPatches (cascata global->engine->projeto, dry-run, idempotência, W_STALE_PATCH)");
+}
+// 54. promote_fix: glossary_alias + normalizer_patch + qa_rule consumido pelo review
+{
+  const pm = await import("../src/project-manager.js");
+  const promote = await import("../src/promote.js");
+  const patcher = await import("../src/patcher.js");
+  const logger = await import("../src/logger.js");
+  const tr = await import("../src/translate.js");
+  const engine = `qa-test-${process.pid}`;
+  const slug = `test-promote-${process.pid}`;
+  fs.rmSync(path.join(root, "projects", slug), { recursive: true, force: true });
+  fs.rmSync(path.join(root, "engines", engine), { recursive: true, force: true });
+  const p = pm.createProject({ name: "Promote", slug, engine, activate: false });
+  const g1 = promote.toolPromoteFix({
+    projectSlug: slug, fixType: "glossary_alias", targetScope: "project",
+    rule: { source: "Faceless", aliases: ["Invisível"], target: "Sem Rosto", domain: "character" }, reason: "alias",
+  });
+  assert(g1.ok && g1.rule.updated === false && g1.rule.entry.aliases.includes("Invisível"), JSON.stringify(g1).slice(0, 300));
+  const g2 = promote.toolPromoteFix({
+    projectSlug: slug, fixType: "glossary_alias", targetScope: "project",
+    rule: { source: "Faceless", aliases: ["Oculto"], target: "Sem Rosto", domain: "character" }, reason: "alias 2",
+  });
+  assert(g2.rule.updated === true && g2.rule.entries === 1, JSON.stringify(g2.rule));
+  assert(g2.rule.entry.aliases.sort().join("|") === "Invisível|Oculto", JSON.stringify(g2.rule.entry));
+  const glossary = textkit.loadGlossary(p.paths.glossary);
+  assert(glossary.entries.length === 1 && glossary.entries[0].target === "Sem Rosto", JSON.stringify(glossary.entries));
+  // A camada de engine criada aqui é temporária (removida no fim do teste).
+
+  fs.writeFileSync(path.join(p.paths.translated, "dialog.jsonl"), [
+    { table: "Dialog_en", id: "1", field: "text", translation: "Fale com Faceless." },
+    { table: "Dialog_en", id: "2", field: "text", translation: "Faceless espera." },
+  ].map((r) => JSON.stringify(r)).join("\n") + "\n");
+  const n = promote.toolPromoteFix({
+    projectSlug: slug, fixType: "normalizer_patch", targetScope: "project",
+    rule: { match: { table: "Dialog_en", regex: "\\bFaceless\\b", flags: "g" }, replace: "Sem Rosto" },
+    reason: "nome canônico",
+  });
+  assert(n.rule.expected_hits === 2 && n.rule.id === "P001", JSON.stringify(n.rule));
+  const applied = patcher.applyPatches(slug);
+  assert(applied.applied === 2, JSON.stringify({ applied: applied.applied }));
+
+  const qa = promote.toolPromoteFix({
+    projectSlug: slug, fixType: "qa_rule", targetScope: "engine",
+    rule: { id: "QA_KEYS", checkType: "keys-format", pattern: ".*", suppress: true, when: { fieldIsKey: true } },
+    reason: "falso positivo em coluna de teclas",
+  });
+  assert(qa.rule.id === "QA_KEYS" && fs.existsSync(path.join(root, "engines", engine, "qa_rules.json")), JSON.stringify(qa).slice(0, 300));
+  const rev = await tr.toolReviewTranslation(
+    [{ source: "LB", translation: "Botão esquerdo", table: "UITable", id: "k", field: "keys" }],
+    { projectSlug: slug },
+  );
+  assert(rev.summary.warnings === 0, JSON.stringify(rev.summary));
+  assert(rev.suppressed.length >= 1 && rev.suppressed[0].suppressed_by === "QA_KEYS", JSON.stringify(rev.suppressed));
+  assert(logger.readEvents(slug).filter((e) => e.code === "I_FIX_PROMOTED").length === 4, "I_FIX_PROMOTED por chamada");
+  fs.rmSync(path.join(root, "engines", engine), { recursive: true, force: true });
+  ok("promote_fix (glossary_alias mescla aliases, normalizer com expected_hits, qa_rule suprime no review)");
+}
+// 55. promote_fix(engine_adapter): fixture em tests/fixtures + entrada no ROADMAP
+{
+  const pm = await import("../src/project-manager.js");
+  const promote = await import("../src/promote.js");
+  const logger = await import("../src/logger.js");
+  const engine = `adapter-test-${process.pid}`;
+  const slug = `test-adapter-${process.pid}`;
+  fs.rmSync(path.join(root, "projects", slug), { recursive: true, force: true });
+  const roadmapFile = path.join(root, "ROADMAP.md");
+  const roadmapBefore = fs.readFileSync(roadmapFile, "utf8");
+  try {
+    pm.createProject({ name: "Adapter", slug, engine, activate: false });
+    const r = promote.toolPromoteFix({
+      projectSlug: slug, fixType: "engine_adapter", targetScope: "engine", engine,
+      rule: { id: "FIXTURE1" }, reason: "layout tabular desconhecido", fixtureSample: { bytes: "00 01 02", table: "XTable" },
+    });
+    const fixture = path.join(root, "tests", "fixtures", engine, "FIXTURE1.json");
+    assert(fs.existsSync(fixture), JSON.stringify(r.files));
+    const doc = JSON.parse(fs.readFileSync(fixture, "utf8"));
+    assert(doc.engine === engine && doc.sample.table === "XTable", JSON.stringify(doc).slice(0, 300));
+    const roadmap = fs.readFileSync(roadmapFile, "utf8");
+    assert(roadmap.includes("engine-adapters:start") && roadmap.includes(engine), roadmap.slice(-400));
+    assert(logger.readEvents(slug).some((e) => e.code === "I_FIX_PROMOTED"), "evento de promoção ausente");
+    ok("promote_fix engine_adapter (fixture em tests/fixtures + entrada no ROADMAP)");
+  } finally {
+    fs.writeFileSync(roadmapFile, roadmapBefore, "utf8");
+    fs.rmSync(path.join(root, "tests", "fixtures", engine), { recursive: true, force: true });
+    fs.rmSync(path.join(root, "engines", engine), { recursive: true, force: true });
+  }
+}
+// 56. unity-patch-font.py: parse de argumentos, charset automático e dry-run sem escrita
+{
+  const o = runPy([
+    "import contextlib, importlib.util, io, json, os",
+    "spec = importlib.util.spec_from_file_location('pf', 'scripts/unity-patch-font.py')",
+    "pf = importlib.util.module_from_spec(spec); spec.loader.exec_module(pf)",
+    "game = os.path.join('temp', 'fake-unity-proj', 'Game_Data')",
+    "assets = os.path.join(game, 'resources.assets')",
+    "os.makedirs(game, exist_ok=True)",
+    "open(assets, 'wb').write(b'nao-e-um-assets')",
+    "tr = os.path.join('temp', 'fake-unity-proj', '03_translated')",
+    "os.makedirs(tr, exist_ok=True)",
+    "open(os.path.join(tr, 'x.jsonl'), 'w', encoding='utf-8').write(json.dumps({'translation': 'coracao \u017c'}) + '\\n')",
+    "charset = pf.build_charset('\u00ab', tr)",
+    "out = os.path.join('temp', 'fake-unity-proj', '06_build')",
+    "buf = io.StringIO()",
+    "with contextlib.redirect_stdout(buf):",
+    "    rc = pf.main(['--game-dir', game, '--out-dir', out, '--charset', '\u00ab', '--font-names', 'a', 'b', '--dry-run', '--json', os.path.join(out, 'report.json'), '--quiet'])",
+    "report = json.load(open(os.path.join(out, 'report.json'), encoding='utf-8'))",
+    "files = sorted(os.listdir(out))",
+    "print(json.dumps({'rc': rc, 'ok': report['ok'], 'apply': report['apply'], 'dry': report['dryRun'],",
+    "  'charset': report['charset'], 'hasCharset': all(c in charset for c in ['ç', 'ã', '«', '\u017c']),",
+    "  'untouched': open(assets, 'rb').read() == b'nao-e-um-assets', 'files': files,",
+    "  'noAssets': not any(f.endswith('.assets') for f in files), 'warn': ' '.join(report['warnings'])}))",
+  ].join("\n"));
+  if (!o) ok("patch_font CLI/dry-run (SKIP: sem python)");
+  else {
+    assert(o.rc === 1 && o.ok === false && o.apply === false && o.dry === true, JSON.stringify(o));
+    assert(o.hasCharset && o.charset.includes("ç") && o.charset.includes("«"), JSON.stringify(o.charset));
+    assert(o.untouched === true, "dry-run alterou o gameDir");
+    assert(o.noAssets === true && o.files.includes("report.json"), JSON.stringify(o.files));
+    assert(/nenhuma fonte/.test(o.warn), o.warn);
+    ok("patch_font CLI/dry-run (charset PT-BR + traduções, JSON estruturado, jogo intocado)");
+  }
+}
+// 57. patch_font: injeção em Font bitmap sintético (missing -> ok) + expansão de atlas
+{
+  const o = runPy([
+    "import importlib.util, json",
+    "from types import SimpleNamespace as NS",
+    "from PIL import Image",
+    "spec = importlib.util.spec_from_file_location('pf', 'scripts/unity-patch-font.py')",
+    "pf = importlib.util.module_from_spec(spec); spec.loader.exec_module(pf)",
+    "spec2 = importlib.util.spec_from_file_location('uvb', 'scripts/unity-validate-build.py')",
+    "uvb = importlib.util.module_from_spec(spec2); spec2.loader.exec_module(uvb)",
+    "donor = pf.pick_donor('')",
+    "rect = NS(index=ord('a'), uv=NS(x=0.0, y=0.0, width=0.1, height=-0.1), vert=NS(x=0, y=14.0, width=8.0, height=-8.0), advance=8.0, flipped=False)",
+    "font = NS(m_CharacterRects=[rect], m_Name='fake')",
+    "tex = NS(image=Image.new('RGBA', (64, 64), (0, 0, 0, 0)), m_Width=64, m_Height=64)",
+    "before = uvb.font_coverage([{'name': 'fake', 'data': b'', 'codepoints': {ord('a')}}], 'çãõáé')",
+    "res = pf.patch_bitmap_font(font, tex, list('çãõáé'), donor, apply=True)",
+    "codes = {int(r.index) for r in font.m_CharacterRects}",
+    "after = uvb.font_coverage([{'name': 'fake', 'data': b'', 'codepoints': codes}], 'çãõáé')",
+    "alpha = tex.image.convert('RGBA').getchannel('A')",
+    "W, H = tex.image.size",
+    "inks = []",
+    "for r in font.m_CharacterRects:",
+    "    if int(r.index) == ord('a'):",
+    "        continue",
+    "    x = int(round(r.uv.x * W)); w = max(1, int(round(r.uv.width * W)))",
+    "    y = int(round((1 - r.uv.y) * H)); h = max(1, int(round(abs(r.uv.height) * H)))",
+    "    inks.append(sum(1 for p in alpha.crop((x, y - h, x + w, y)).getdata() if p > 8))",
+    "full = NS(image=Image.new('RGBA', (32, 32), (255, 255, 255, 255)), m_Width=32, m_Height=32)",
+    "f2 = NS(m_CharacterRects=[NS(index=97, uv=NS(x=0.0, y=0.0, width=0.5, height=-0.5), vert=NS(x=0.0, y=14.0, width=8.0, height=-8.0), advance=8.0, flipped=False)], m_Name='full')",
+    "r2 = pf.patch_bitmap_font(f2, full, list('ç'), donor, apply=True)",
+    "print(json.dumps({'donor': bool(donor), 'before': before['status'], 'after': after['status'],",
+    "  'missingAfter': after['missing'], 'codes': sorted(chr(c) for c in codes), 'inks': inks,",
+    "  'minInk': min(inks) if inks else 0, 'grew': full.image.size[1] > 32,",
+    "  'uvOk': all(0 < r.uv.width <= 1 and -1 <= r.uv.height < 0 for r in f2.m_CharacterRects), 'injected2': r2['injected'],",
+    "  'resized': res.get('resized')}))",
+  ].join("\n"));
+  if (!o) ok("patch_font bitmap (SKIP: sem python)");
+  else {
+    assert(o.donor === true, "sem fonte doadora no sistema para o teste");
+    assert(o.before !== "ok", JSON.stringify(o));
+    assert(o.after === "ok" && o.missingAfter === "", JSON.stringify(o));
+    for (const ch of ["ç", "ã", "õ", "á", "é"]) assert(o.codes.includes(ch), `${ch} ausente: ${JSON.stringify(o.codes)}`);
+    assert(o.minInk > 10, JSON.stringify(o.inks));
+    assert(o.grew === true && o.uvOk === true && o.injected2 === 1, JSON.stringify(o));
+    ok("patch_font bitmap (glifos ç/ã/õ/á/é desenhados, validate_patch missing -> ok, atlas expandido)");
+  }
+}
+// 58. patch_font: guardas de gameDir, dry-run sem escrita no jogo + evento/recomendação
+{
+  const pm = await import("../src/project-manager.js");
+  const logger = await import("../src/logger.js");
+  const slug = `test-font-${process.pid}`;
+  fs.rmSync(path.join(root, "projects", slug), { recursive: true, force: true });
+  const p = pm.createProject({ name: "FontPatch", slug, engine: "unity", activate: false });
+  const missing = tools.toolPatchFont({ gameDir: path.join(root, "temp", "nao-existe-font") });
+  assert(missing.ok === false && /não encontrado/.test(missing.message), JSON.stringify(missing));
+  const gameDir = path.join(root, "temp", "fake-unity-proj", "Game_Data");
+  const asset = path.join(gameDir, "resources.assets");
+  const before = fs.readFileSync(asset);
+  const r = tools.toolPatchFont({ projectSlug: slug, gameDir, dryRun: true });
+  assert(r.ok === false && r.files.length === 0, JSON.stringify(r).slice(0, 400));
+  assert(fs.readFileSync(asset).equals(before), "gameDir foi alterado");
+  assert(!fs.readdirSync(p.paths.build).some((f) => f.endsWith(".assets")), "assets gravado em 06_build sem fonte válida");
+  assert(fs.existsSync(r.reportPath), "relatório font_patch.json ausente");
+  const events = logger.readEvents(slug);
+  assert(events.some((e) => e.code === "W_FONT_MISSING_GLYPH" || e.code === "I_FONT_PATCHED"), JSON.stringify(events.slice(-1)));
+  const hint = textkit.fontPatchHint({ status: "partial", missing: "çãõ", font: "font_small" }, slug);
+  assert(hint.includes(`patch_font("${slug}")`) && hint.includes("çãõ"), hint);
+  ok("patch_font (gameDir intocado, só 06_build, evento de telemetria, recomendação do validate_patch)");
+}
+// 59. patch_font: acentos herdam advance/bearing da letra base (corrige e injeta)
+{
+  const o = runPy([
+    "import importlib.util, json",
+    "from types import SimpleNamespace as NS",
+    "from PIL import Image",
+    "spec = importlib.util.spec_from_file_location('pf', 'scripts/unity-patch-font.py')",
+    "pf = importlib.util.module_from_spec(spec); spec.loader.exec_module(pf)",
+    "donor = pf.pick_donor('')",
+    "def rect(ch, adv, x):",
+    "    return NS(index=ord(ch), uv=NS(x=0.0, y=0.0, width=0.1, height=-0.1),",
+    "              vert=NS(x=x, y=14.0, width=6.0, height=-8.0), advance=adv, flipped=False)",
+    "# 'a' saudável (12/1) e 'á' com métrica de célula CJK (21/3), como no jogo",
+    "font = NS(m_CharacterRects=[rect('a', 12.0, 1.0), rect('á', 21.0, 3.0)], m_Name='met')",
+    "tex = NS(image=Image.new('RGBA', (96, 96), (0, 0, 0, 0)), m_Width=96, m_Height=96)",
+    "dry = pf.patch_bitmap_font(font, tex, ['á'], donor, apply=False)",
+    "dryAdv = float({int(r.index): r for r in font.m_CharacterRects}[ord('á')].advance)",
+    "res = pf.patch_bitmap_font(font, tex, ['á'], donor, apply=True)",
+    "idx = {int(r.index): r for r in font.m_CharacterRects}",
+    "res2 = pf.patch_bitmap_font(font, tex, ['á', 'ã'], donor, apply=True)",
+    "idx2 = {int(r.index): r for r in font.m_CharacterRects}",
+    "res3 = pf.patch_bitmap_font(font, tex, ['á', 'ã'], donor, apply=True)",
+    "print(json.dumps({'donor': bool(donor),",
+    "  'dryDrift': dry['metricDrift'], 'dryFixed': dry['fixedMetrics'], 'dryAdv': dryAdv,",
+    "  'fixed': res['fixedMetrics'], 'injected': res['injected'],",
+    "  'adv': float(idx[ord('á')].advance), 'bearingX': float(idx[ord('á')].vert.x),",
+    "  'baseAdv': float(idx[ord('a')].advance), 'baseX': float(idx[ord('a')].vert.x),",
+    "  'newInjected': res2['injected'], 'newAdv': float(idx2[ord('ã')].advance),",
+    "  'newX': float(idx2[ord('ã')].vert.x), 'idempotentFixed': res3['fixedMetrics'],",
+    "  'idempotentInjected': res3['injected']}))",
+  ].join("\n"));
+  if (!o) ok("patch_font métricas de acento (SKIP: sem python)");
+  else {
+    assert(o.donor === true, "sem fonte doadora no sistema para o teste");
+    assert(o.dryDrift.join("") === "á" && o.dryFixed === 0 && Math.abs(o.dryAdv - 21) < 0.01, JSON.stringify(o));
+    assert(o.fixed === 1 && o.injected === 0, JSON.stringify(o));
+    assert(Math.abs(o.adv - 12) < 0.01 && Math.abs(o.bearingX - 1) < 0.01, JSON.stringify(o));
+    assert(Math.abs(o.newAdv - o.baseAdv) < 0.01 && Math.abs(o.newX - o.baseX) < 0.01, JSON.stringify(o));
+    assert(o.newInjected === 1 && o.idempotentFixed === 0 && o.idempotentInjected === 0, JSON.stringify(o));
+    ok("patch_font métricas de acento (advance/vert.x da letra base, glifo novo já nasce alinhado, idempotente)");
+  }
+}
+// 60. rotulos de cena: extracao (unity-scene-labels) + reinjecao in-place no build
+{
+  const pm = await import("../src/project-manager.js");
+  const plan = await import("../src/extract-plan.js");
+  const slug = `test-scene-${process.pid}`;
+  fs.rmSync(path.join(root, "projects", slug), { recursive: true, force: true });
+  const gameDir = path.join(root, "temp", "scene-game");
+  const dataDir = path.join(gameDir, "Game_Data");
+  fs.rmSync(gameDir, { recursive: true, force: true });
+  fs.mkdirSync(dataDir, { recursive: true });
+  const u32 = (n) => { const b = Buffer.alloc(4); b.writeUInt32LE(n); return b; };
+  const anchor = Buffer.from("UnityEngine.UI.Text");
+  const en1 = Buffer.from("Pick up the weapon");
+  const en2 = Buffer.from("Jump: space");
+  const decoy = Buffer.from("Shangyi");
+  const head = Buffer.concat([Buffer.alloc(16, 0), anchor, Buffer.alloc(8, 0)]);
+  const off1 = head.length + 4;
+  const off2 = off1 + en1.length + 4 + 4 + decoy.length + 4 + 4;
+  const scenePath = path.join(dataDir, "level7");
+  fs.writeFileSync(scenePath, Buffer.concat([head,
+    u32(en1.length), en1, Buffer.alloc(4, 0),
+    u32(decoy.length), decoy, Buffer.alloc(4, 0),
+    u32(en2.length), en2, Buffer.alloc(4, 0)]));
+  const sceneBytes = fs.readFileSync(scenePath);
+  const id1 = "0x" + off1.toString(16).padStart(8, "0");
+  const id2 = "0x" + off2.toString(16).padStart(8, "0");
+  const outJsonl = path.join(root, "temp", "scene-labels-extract.jsonl");
+  const srcPy = scenePath.replace(/\\/g, "/");
+  const o = runPy([
+    "import json, subprocess, sys",
+    `r = subprocess.run([sys.executable, 'scripts/unity-scene-labels.py', '--src', r'${srcPy}', '--out', r'${outJsonl.replace(/\\/g, "/")}', '--table', 'level7'], capture_output=True, text=True)`,
+    `recs = [json.loads(l) for l in open(r'${outJsonl.replace(/\\/g, "/")}', encoding='utf-8') if l.strip()]`,
+    "print(json.dumps({'rc': r.returncode, 'n': len(recs), 'texts': sorted(x['text'] for x in recs),",
+    "  'ids': sorted(x['id'] for x in recs), 'kind': sorted({x['kind'] for x in recs}),",
+    "  'table': sorted({x['table'] for x in recs}), 'field': sorted({x['field'] for x in recs})}))",
+  ].join("\n"));
+  if (!o) ok("cenas: rotulos (SKIP: sem python)");
+  else {
+    assert(o.rc === 0 && o.n === 2, JSON.stringify(o));
+    assert(o.texts.join("|") === "Jump: space|Pick up the weapon", JSON.stringify(o.texts));
+    assert(o.ids.join(",") === [id1, id2].sort().join(","), JSON.stringify(o.ids));
+    assert(o.kind.join() === "scene-label" && o.table.join() === "level7" && o.field.join() === "label", JSON.stringify(o));
+    const p = pm.createProject({ name: "Scene Build", slug, engine: "unity", gameDir, sourceLang: "en", activate: false });
+    fs.mkdirSync(p.paths.translated, { recursive: true });
+    const recs = [
+      { table: "level7", id: id1, field: "label", kind: "scene-label", source: "Pick up the weapon", translation: "Pegue a arma" },
+      { table: "level7", id: id2, field: "label", kind: "scene-label", source: "Jump: space", translation: "Salto com barra" },
+    ];
+    fs.writeFileSync(path.join(p.paths.translated, "scene.jsonl"), recs.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
+    const planOut = plan.toolPlanExtraction(gameDir, slug);
+    assert(planOut.steps.some((s) => String(s.cmd || "").includes("--scene-labels")), JSON.stringify(planOut.steps.map((s) => s.cmd)));
+    const res = tools.toolBuildPatch(null, null, "auto", slug, { inject: true });
+    const patched = path.join(p.paths.build, "patch", "Game_Data", "level7");
+    assert(fs.existsSync(patched), JSON.stringify(res).slice(0, 400));
+    const out = fs.readFileSync(patched);
+    const expected = "Pegue a arma" + " ".repeat(en1.length - Buffer.byteLength("Pegue a arma"));
+    assert(out.length === sceneBytes.length, `${out.length} != ${sceneBytes.length}`);
+    assert(out.slice(off1, off1 + en1.length).toString("utf8") === expected, out.slice(off1, off1 + en1.length).toString("utf8"));
+    assert(out.slice(off2, off2 + en2.length).toString("utf8") === "Jump: space", "overflow deveria manter o original");
+    assert(Array.isArray(res.scenes) && res.scenes.length === 1, JSON.stringify(res.scenes));
+    assert(res.scenes[0].applied === 1 && res.scenes[0].overflow === 1 && res.scenes[0].sizePreserved === true, JSON.stringify(res.scenes[0]));
+    const manifest = JSON.parse(fs.readFileSync(path.join(p.paths.build, "build_manifest.json"), "utf8"));
+    assert(manifest.tables.level7[id1].label.injected === true, JSON.stringify(manifest.tables.level7));
+    assert(manifest.tables.level7[id2].label.injected !== true, "overflow nao pode marcar como injetado");
+    assert(manifest.counts.injected >= 1 && manifest.injection.scenes.length === 1, JSON.stringify(manifest.counts));
+    ok("rotulos de cena (extracao scene-label, build reinjeta com padding, overflow reportado, manifesto/plano)");
+  }
+}
+// 61. dicas de carregamento: extracao no mesmo slot dos rotulos + reinjecao no build
+{
+  const pm = await import("../src/project-manager.js");
+  const slug = `test-tips-${process.pid}`;
+  const gameDir = path.join(root, "temp", "tips-game");
+  const dataDir = path.join(gameDir, "Game_Data");
+  fs.rmSync(gameDir, { recursive: true, force: true });
+  fs.mkdirSync(dataDir, { recursive: true });
+  const u32 = (n) => { const b = Buffer.alloc(4); b.writeUInt32LE(n); return b; };
+  const anchor = Buffer.from("UnityEngine.UI.Text");
+  const label = Buffer.from("Open the gate");
+  const tip = Buffer.from("提示：仔细调查场景中每一个小线索，会有意想不到的发现或惊喜。", "utf8");
+  const head = Buffer.concat([Buffer.alloc(16, 0), anchor, Buffer.alloc(8, 0)]);
+  const scenePath = path.join(dataDir, "level8");
+  fs.writeFileSync(scenePath, Buffer.concat([head,
+    u32(label.length), label, Buffer.alloc(4, 0),
+    u32(tip.length), tip, Buffer.alloc(4, 0)]));
+  const sceneBytes = fs.readFileSync(scenePath);
+  const outJsonl = path.join(root, "temp", "tips-extract.jsonl").replace(/\\/g, "/");
+  const outNoTips = path.join(root, "temp", "tips-extract-notips.jsonl").replace(/\\/g, "/");
+  const srcPy = scenePath.replace(/\\/g, "/");
+  const o = runPy([
+    "import json, subprocess, sys",
+    "def run(out, extra):",
+    "    r = subprocess.run([sys.executable, 'scripts/unity-scene-labels.py', '--src', r'" + srcPy + "', '--out', out, '--table', 'level8'] + extra, capture_output=True, text=True)",
+    "    return r.returncode, [json.loads(l) for l in open(out, encoding='utf-8') if l.strip()]",
+    `rc1, recs = run(r'${outJsonl}', [])`,
+    `rc2, plain = run(r'${outNoTips}', ['--no-tips'])`,
+    "tips = [x for x in recs if x['kind'] == 'loading-tip']",
+    "labels = [x for x in recs if x['kind'] == 'scene-label']",
+    "print(json.dumps({'rc1': rc1, 'rc2': rc2, 'n': len(recs), 'tips': len(tips), 'labels': len(labels),",
+    "  'tipId': tips[0]['id'] if tips else '', 'tipText': tips[0]['text'] if tips else '',",
+    "  'tipOff': tips[0]['data_off'] if tips else -1, 'nodes': sorted({x['node'] for x in tips}),",
+    "  'fields': sorted({x['field'] for x in recs}), 'notips': len(plain), 'plainKinds': sorted({x['kind'] for x in plain})}))",
+  ].join("\n"));
+  if (!o) ok("dicas de carregamento (SKIP: sem python)");
+  else {
+    assert(o.rc1 === 0 && o.rc2 === 0, JSON.stringify(o).slice(0, 300));
+    assert(o.n === 2 && o.tips === 1 && o.labels === 1, JSON.stringify(o));
+    assert(o.tipText.startsWith("提示："), JSON.stringify(o.tipText));
+    assert(o.nodes.join() === "tip" && o.fields.join() === "label", JSON.stringify(o));
+    assert(o.tipOff === parseInt(o.tipId, 16), `${o.tipOff} != ${o.tipId}`);
+    assert(o.notips === 1 && o.plainKinds.join() === "scene-label", "--no-tips deveria devolver so o rotulo");
+    const p = pm.createProject({ name: "Tips Build", slug, engine: "unity", gameDir, sourceLang: "zh", activate: false });
+    fs.mkdirSync(p.paths.translated, { recursive: true });
+    const pt = "Dica: Investigue cada pista do cenário; há descobertas e surpresas.";
+    fs.writeFileSync(path.join(p.paths.translated, "loading_tips.jsonl"), JSON.stringify({
+      table: "level8", id: o.tipId, node: "tip", field: "label", kind: "loading-tip",
+      lang: "zh", source: o.tipText, translation: pt, strlen: tip.length,
+    }) + "\n", "utf8");
+    assert(Buffer.byteLength(pt) <= tip.length, "fixture: traducao maior que o slot");
+    const res = tools.toolBuildPatch(null, null, "auto", slug, { inject: true });
+    const patched = path.join(p.paths.build, "patch", "Game_Data", "level8");
+    assert(fs.existsSync(patched), JSON.stringify(res).slice(0, 400));
+    const out = fs.readFileSync(patched);
+    const off = parseInt(o.tipId, 16);
+    const expected = pt + " ".repeat(tip.length - Buffer.byteLength(pt));
+    assert(out.length === sceneBytes.length, `${out.length} != ${sceneBytes.length}`);
+    assert(out.slice(off, off + tip.length).toString("utf8") === expected, JSON.stringify(out.slice(off, off + tip.length).toString("utf8")));
+    assert(!out.slice(off, off + tip.length).toString("utf8").includes("提示"), "dica ainda em chines");
+    assert(out.slice(0, head.length).equals(sceneBytes.slice(0, head.length)), "cabecalho da cena mudou");
+    assert(Array.isArray(res.scenes) && res.scenes.length === 1 && res.scenes[0].applied === 1, JSON.stringify(res.scenes));
+    assert(res.scenes[0].sizePreserved === true && res.scenes[0].overflow === 0, JSON.stringify(res.scenes[0]));
+    const manifest = JSON.parse(fs.readFileSync(path.join(p.paths.build, "build_manifest.json"), "utf8"));
+    assert(manifest.tables.level8[o.tipId].label.injected === true, JSON.stringify(manifest.tables.level8));
+    ok("dicas de carregamento (extrai kind=loading-tip, --no-tips isola rotulo, build reinjeta com padding)");
+  }
+}
+// 62. listas de opcoes (Modo Foto) + rotulos UITable encurtados: extracao e build
+{
+  const o = runPy([
+    "import sys, struct, json, importlib.util",
+    "sys.path.insert(0, 'scripts')",
+    "import photo_option_lists as pol",
+    "def s(t):",
+    "    b = t.encode(); return struct.pack('<I', len(b)) + b + b'\\x00' * ((-len(b)) % 4)",
+    "def item(t):",
+    "    b = t.encode(); return struct.pack('<I', len(b)) + b + b'\\x00' * ((-len(b)) % 4) + b'\\x00' * 12",
+    "raw = b'\\x00' * 0x38 + b''.join(item(t) for t in ('默认', '打招呼', '街舞', '民族舞')) + b'\\x00' * 24",
+    "lists = pol.find_lists(raw)",
+    "recs = pol.list_records(raw, 'PhotoMode', 'x.assets', path_id=77)",
+    "first = recs[0]",
+    "new, rep = pol.patch_lists(raw, {recs[1]['id']: 'Aceno', recs[2]['id']: 'Danca'}, path_id=77)",
+    "again = pol.list_records(new, 'PhotoMode', 'x.assets', path_id=77)",
+    "_, over = pol.patch_lists(raw, {recs[0]['id']: 'Texto muito maior do que cabe'}, path_id=77)",
+    "_, miss = pol.patch_lists(raw, {'77:0x0000ffff': 'x'}, path_id=77)",
+    "row = s('menu/start') + struct.pack('<II', 0, 0) + struct.pack('<I', 2) + s('开始') + s('Start') + b'\\x00' * 24",
+    "row += s('menu/quit') + struct.pack('<II', 0, 0) + struct.pack('<I', 2) + s('退出') + s('Quit') + b'\\x00' * 24",
+    "langs = struct.pack('<I', 2) + (s('Chinese') + s('zh-CN') + b'\\x00' * 4) + (s('English') + s('en') + b'\\x00' * 4)",
+    "table_raw = b'\\x00' * 0x38 + struct.pack('<I', 2) + row + langs",
+    "spec = importlib.util.spec_from_file_location('utp', 'scripts/unity-textasset-patch.py')",
+    "utp = importlib.util.module_from_spec(spec); spec.loader.exec_module(utp)",
+    "vals = [",
+    "  {'table': 'PhotoMode', 'id': recs[0]['id'], 'field': 'option', 'kind': 'photo-option', 'translation': 'Padrão'},",
+    "  {'table': 'UITable', 'id': 'paizhaomoshi/nvxing', 'field': 'ui_en', 'kind': 'photo-mode-label', 'translation': 'Pose fem.'},",
+    "  {'table': 'UITable', 'id': 'menu/start', 'field': 'ui_en', 'kind': 'keyed-row', 'translation': 'Iniciar'},",
+    "  {'table': 'item_en', 'id': '7', 'field': 'name', 'translation': 'Espada'},",
+    "]",
+    "flat, tabular, options = utp.group_values(vals, 'en')",
+    "spec2 = importlib.util.spec_from_file_location('ux', 'scripts/unity-extract.py')",
+    "ux = importlib.util.module_from_spec(spec2); spec2.loader.exec_module(ux)",
+    "class T: name = 'MonoBehaviour'",
+    "class Stub:",
+    "    type = T(); path_id = 77",
+    "    def get_raw_data(self): return raw",
+    "    def read(self): return type('D', (), {'m_Name': ''})()",
+    "class StubTable:",
+    "    type = T(); path_id = 78",
+    "    def get_raw_data(self): return table_raw",
+    "    def read(self): return type('D', (), {'m_Name': 'UITable'})()",
+    "ext = ux.structured_records(Stub(), 'x.assets', 'en')",
+    "tbl = ux.structured_records(StubTable(), 'x.assets', 'en')",
+    "print(json.dumps({",
+    "  'lists': len(lists), 'items': len(lists[0][1]) if lists else 0,",
+    "  'n': len(recs), 'id': first['id'], 'table': first['table'], 'field': first['field'],",
+    "  'kind': first['kind'], 'slot': first['slot'], 'sizeOk': len(new) == len(raw),",
+    "  'after': [r['text'] for r in again], 'applied': len(rep['applied']),",
+    "  'over': len(over['overflow']), 'miss': len(miss['missed']),",
+    "  'flat': sorted((k, v[0]) for t in flat.values() for k, v in t.items()),",
+    "  'tabular': sorted((t, sorted(v)) for t, v in tabular.items()),",
+    "  'options': sorted((t, len(v)) for t, v in options.items()),",
+    "  'extKind': ext[0]['kind'] if ext else '', 'extTable': ext[0]['table'] if ext else '',",
+    "  'extN': len(ext or []), 'tblSkip': len(tbl or []),",
+    "  'tblField': tbl[0]['field'] if tbl else ''}))",
+  ].join("\n"));
+  if (!o) ok("listas de opcoes do Modo Foto (SKIP: sem python)");
+  else {
+    assert(o.lists === 1 && o.items === 4, JSON.stringify(o));
+    assert(o.n === 4 && /^77:0x[0-9a-f]{8}$/.test(o.id), JSON.stringify(o));
+    assert(o.table === "PhotoMode" && o.field === "option" && o.kind === "photo-option", JSON.stringify(o));
+    // capacidade = bytes declarados do texto (o padding de alinhamento fica intacto)
+    assert(o.slot === 6, `capacidade do slot (bytes de texto): ${o.slot}`);
+    assert(o.sizeOk === true && o.applied === 2, JSON.stringify(o));
+    assert(o.after[1] === "Aceno" && o.after[2] === "Danca", JSON.stringify(o.after));
+    assert(o.over === 1 && o.miss === 1, "overflow e id ausente precisam ser reportados");
+    assert(o.extKind === "photo-option" && o.extTable === "PhotoMode" && o.extN === 4, JSON.stringify(o));
+    assert(o.tblSkip === 2 && o.tblField === "ui_en", "objeto que e UITable nao vira lista de opcoes");
+    assert(o.tabular.length === 1 && o.tabular[0][0] === "UITable" && o.tabular[0][1].length === 2, JSON.stringify(o.tabular));
+    assert(o.options.length === 1 && o.options[0][1] === 1, JSON.stringify(o.options));
+    assert(o.flat.length === 1 && o.flat[0][0].join() === "7,name" && o.flat[0][1] === "Espada", JSON.stringify(o.flat));
+    ok("listas de opcoes (extrai kind=photo-option por offset, build reinjeta com padding, UITable encurtado vai para a tabela)");
+  }
+}
+// 63. pipeline 2 fases: rascunho -> unload(keep_alive 0) -> polimento por id
+{
+  const tr = await import("../src/translate.js");
+  const guide = await import("../src/translation-guide.js");
+  const pm = await import("../src/project-manager.js");
+  const slug = `test-2phase-${process.pid}`;
+  fs.rmSync(path.join(root, "projects", slug), { recursive: true, force: true });
+  pm.createProject({ name: "Two Phase", slug, activate: false });
+  const records = [
+    { table: "Dialog", id: "20006", field: "content", source: "无面：这一代到处是陷阱", pivot: "Faceless: This generation is full of traps." },
+    { table: "Dialog", id: "20006", field: "content", source: "苏夜锦：<color=#42CE00FF>终于出来了</color>", pivot: "Yejin: <color=#42CE00FF>Finally out</color>" },
+    { table: "Dialog", id: "20007", field: "content", source: "小鲤：右摇杆轻轻一推", pivot: "Xiao Li: Push the right stick gently" },
+  ];
+  const order = [];
+  const options = [];
+  const generate = async (prompt, model, host, opts = {}) => {
+    options.push({ model, opts, prompt });
+    if (opts.system === guide.DRAFT_SYSTEM_PROMPT) {
+      order.push("draft");
+      return "1|rascunho um\n2|rascunho dois\n3|rascunho tres";
+    }
+    order.push("polish");
+    const blocks = prompt.split(/^### \d+$/m).slice(1);
+    const lines = blocks.map((block) => {
+      if (block.includes("这一带")) return "Finalmente saí desta área cheia de armadilhas.";
+      if (block.includes("终于出来了")) return "__PH_0__ Finalmente saí __PH_1__ ";
+      if (block.includes("右摇杆")) return "Empurre o analógico direito devagar.";
+      return "linha neutra";
+    });
+    return lines.map((t, i) => `${i + 1}|${t}`).join("\n");
+  };
+  const r = await tr.toolTranslateTexts([], {
+    records, projectSlug: slug, sourceLang: "zh", pivotLang: "en",
+    pipelineMode: "2phase", generate,
+    unload: async (model) => { order.push(`unload:${model}`); return { ok: true, status: 200 }; },
+  });
+  assert(r.pipelineMode === "2phase" && r.translated === 3, JSON.stringify(r).slice(0, 400));
+  assert(r.pipeline.draftCalls === 1 && r.pipeline.polishCalls === 2 && r.pipeline.windows === 2, JSON.stringify(r.pipeline));
+  assert(r.pipeline.unload.ok === true && r.pipeline.unload.model === guide.DRAFT_MODEL, JSON.stringify(r.pipeline.unload));
+  assert(order[0] === "draft" && order[1] === `unload:${guide.DRAFT_MODEL}` && order[2] === "polish", JSON.stringify(order));
+  const draftCall = options.find((o) => o.opts.system === guide.DRAFT_SYSTEM_PROMPT);
+  assert(draftCall.model === guide.DRAFT_MODEL && draftCall.opts.temperature === 0.1, JSON.stringify(draftCall.opts));
+  assert(!draftCall.prompt.includes("无面") && !draftCall.prompt.includes("苏夜锦"), "nome do falante vazou para o modelo");
+  assert(draftCall.prompt.includes("这一带") && !draftCall.prompt.includes("这一代"), "homófono 这一代 não normalizado");
+  assert(draftCall.prompt.includes("__PH_0__终于出来了__PH_1__"), draftCall.prompt.slice(-200));
+  const polishCalls = options.filter((o) => o.opts.system === guide.POLISH_SYSTEM_PROMPT);
+  assert(polishCalls.every((c) => c.model === "qwen3.5:9b" && c.opts.temperature === 0.3 && c.opts.num_ctx === 3072), JSON.stringify(polishCalls.map((c) => c.opts)));
+  const byId = r.records.map((x) => x.translation);
+  assert(byId[0] === "Sem Rosto: Finalmente saí desta área cheia de armadilhas.", byId[0]);
+  assert(byId[1] === "Yejin: <color=#42CE00FF>Finalmente saí</color>", byId[1]);
+  assert(byId[2] === "Xiao Li: Empurre o analógico direito devagar.", byId[2]);
+  assert(!byId.some((t) => /__PH_\d+__/.test(t)), JSON.stringify(byId));
+  assert(r.pipeline.speakers.extracted === 3 && r.pipeline.cjkResidual === 0, JSON.stringify(r.pipeline));
+  ok("translate_texts 2 fases (rascunho -> unload keep_alive 0 -> polimento por id, falante e tags restaurados)");
+}
+// 64. estrutura: janelas por id, guarda de token único e reparo segment_split do \\n
+{
+  const tr = await import("../src/translate.js");
+  const guide = await import("../src/translation-guide.js");
+  const pm = await import("../src/project-manager.js");
+  const items = [
+    { index: 0, table: "Dialog", id: "1" }, { index: 1, table: "Dialog", id: "1" },
+    { index: 2, table: "Dialog", id: "2" }, { index: 3, table: "Dialog", id: "2" },
+    { index: 4, table: "Dialog", id: "2" },
+  ];
+  const windows = guide.planPolishWindows(items, 2);
+  assert(windows.length === 3, JSON.stringify(windows.map((w) => w.length)));
+  assert(windows.every((w) => new Set(w.map((i) => i.id)).size === 1), "janela misturou ids distintos");
+  assert(windows.map((w) => w.length).join() === "2,2,1", JSON.stringify(windows.map((w) => w.length)));
+  const only = guide.maskStructure("\\n");
+  assert(guide.structureStatus("__PH_0__", only.tokens).ok === false, "só token não pode passar como tradução");
+  assert(guide.structureStatus("texto __PH_0__", only.tokens).ok === true);
+  assert(guide.restoreStructure("texto", only.tokens).missing[0] === "__PH_0__");
+  const slug = `test-structure-${process.pid}`;
+  fs.rmSync(path.join(root, "projects", slug), { recursive: true, force: true });
+  pm.createProject({ name: "Structure", slug, activate: false });
+  const zhLine = (text, fragment) => new RegExp(`\\[ZH\\] ${fragment}(\\r?\\n|$)`).test(text);
+  const generate = async (prompt, model, host, opts = {}) => {
+    if (opts.system === guide.DRAFT_SYSTEM_PROMPT) return "1|Use o item e continue";
+    if (zhLine(prompt, "使用道具")) return "1|Use o item";
+    if (zhLine(prompt, "然后继续")) return "1|continue";
+    if (prompt.includes("### 1")) return "1|Use o item e continue"; // perde o __PH_0__ (\\n)
+    return "1|texto";
+  };
+  const r = await tr.toolTranslateTexts([], {
+    records: [{ table: "Dialog", id: "9", field: "content", source: "无面：使用道具\\n然后继续", pivot: "Faceless: Use the item\\nthen continue" }],
+    projectSlug: slug, sourceLang: "zh", pipelineMode: "2phase",
+    generate, unload: async () => ({ ok: true }),
+  });
+  assert(r.pipeline.repairs.attempted === 1 && r.pipeline.repairs.segmentSplit === 1, JSON.stringify(r.pipeline.repairs));
+  assert(r.records[0].translation === "Sem Rosto: Use o item\\ncontinue", r.records[0].translation);
+  ok("estrutura (janela por id, guarda de token único, reparo segment_split do \\n na posição)");
+}
+// 65. blindagens: glossário base ZH, aliases case-insensitive, bordas de tag e 1ª pessoa
+{
+  const guide = await import("../src/translation-guide.js");
+  const zhDefaults = guide.mergeGlossaryDefaults([], "zh");
+  assert(zhDefaults.some((e) => e.source === "右摇杆" && e.target === "analógico direito"), JSON.stringify(zhDefaults.map((e) => e.source)));
+  assert(zhDefaults.some((e) => e.source === "左摇杆" && e.target === "analógico esquerdo"));
+  for (const [src, tgt] of [["无面", "Sem Rosto"], ["苏夜锦", "Yejin"], ["灵虚教", "Seita Lingxu"], ["嗜血印", "Selo Sanguinário"], ["小鲤", "Xiao Li"], ["上河村", "Aldeia Shanghe"]]) {
+    assert(zhDefaults.some((e) => e.source === src && e.target === tgt), `${src} => ${tgt} ausente`);
+  }
+  const own = guide.mergeGlossaryDefaults([{ source: "右摇杆", target: "stick do projeto", translate: true }], "zh");
+  assert(own.filter((e) => e.source === "右摇杆").length === 1 && own.find((e) => e.source === "右摇杆").target === "stick do projeto", "glossário do projeto deve vencer");
+  assert(guide.mergeGlossaryDefaults([], "en").length === 0, "base ZH não pode entrar em projeto EN");
+  const fixed = guide.normalizeAliases("O culto de Lingxu e o selo de sangue", zhDefaults, { ignoreCase: true });
+  assert(fixed.text === "O Seita Lingxu e o Selo Sanguinário", fixed.text);
+  assert(guide.cleanTagEdges("<color=#42CE00FF>  texto  </color> e <b> negrito </b>") === "<color=#42CE00FF>texto</color> e <b>negrito</b>");
+  assert(guide.cleanTagEdges("antes <color=red>ok</color> depois") === "antes <color=red>ok</color> depois", "espaços externos devem ficar");
+  const moved = guide.fixHighlightTags(
+    "无面：按下<color=#42CE00FF>右摇杆</color>锁定敌人",
+    "Sem Rosto: Pressione o analógico direito <color=#42CE00FF>e</color> para travar o inimigo",
+    zhDefaults,
+  );
+  assert(moved.text === "Sem Rosto: Pressione o <color=#42CE00FF>analógico direito</color> para travar o inimigo", moved.text);
+  assert(moved.moved.length === 1 && moved.moved[0].to === "analógico direito", JSON.stringify(moved.moved));
+  const untouched = guide.fixHighlightTags("<color=red>X</color>", "<color=red>X</color> para atacar", zhDefaults);
+  assert(untouched.text === "<color=red>X</color> para atacar" && untouched.moved.length === 0);
+  assert(guide.normalizeSourceText("这一代有陷阱", "zh").text === "这一带有陷阱");
+  assert(guide.normalizeSourceText("这一代人", "zh").text === "这一代人", "'esta geração' não é homófono");
+  assert(guide.normalizeSourceText("这一代有陷阱", "en").text === "这一代有陷阱", "normalização só vale para ZH");
+  assert(/1ª pessoa do singular/.test(guide.POLISH_SYSTEM_PROMPT) && /<color=/.test(guide.POLISH_SYSTEM_PROMPT), "prompt sem regra de pessoa/tag");
+  assert(/exclusivamente o termo destacado/.test(guide.POLISH_SYSTEM_PROMPT));
+  const repairPrompt = guide.buildRepairPrompt({ maskedBody: "a__PH_0__b", tokens: ["\\n"], bodyEn: "", draftBody: "" });
+  assert(repairPrompt.includes("__PH_0__") && repairPrompt.includes("a__PH_0__b"), repairPrompt.slice(0, 200));
+  const speaker = guide.canonicalSpeaker("苏夜锦", "Yejin", zhDefaults);
+  assert(speaker === "Yejin" && guide.joinSpeakerLine(speaker, "ok") === "Yejin: ok", speaker);
+  assert(guide.splitSpeakerLine("无面：文本").body === "文本" && guide.splitSpeakerLine("Use: item").speaker === "Use");
+  ok("blindagens (glossário base ZH, aliases, bordas de <color>, homófono, 1ª pessoa no prompt)");
+}
 // limpeza dos projetos de teste
 {
   const pmc = await import("../src/project-manager.js");
@@ -758,9 +1779,9 @@ function runPy(code, args = []) {
     }
   }
   fs.rmSync(path.join(root, "temp", "mem-test.json"), { force: true });
-  for (const d of ["gameA", "gameB", "fake-unity-proj"]) fs.rmSync(path.join(root, "temp", d), { recursive: true, force: true });
+  for (const d of ["gameA", "gameB", "fake-unity-proj", "scene-game"]) fs.rmSync(path.join(root, "temp", d), { recursive: true, force: true });
   pmc.clearActive();
 }
-const TOTAL = 41;
+const TOTAL = 68;
 assert.strictEqual(pass, TOTAL, `esperava ${TOTAL} testes, rodei ${pass}`);
 console.log(`\n${pass}/${TOTAL} testes passaram.`);

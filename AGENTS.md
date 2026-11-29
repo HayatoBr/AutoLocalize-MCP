@@ -1,41 +1,218 @@
-# Regras de Execução Autônoma — AutoLocalize-MCP (v0.11.5+)
+# Regras de Execução Autônoma — AutoLocalize-MCP (v0.14.7+)
 
-O usuário não realizará revisão manual de glossário nem edição de strings; ele fará apenas os testes finais dentro do jogo. Execute todo o pipeline abaixo do início ao fim **sem pausas**, usando as tools do MCP `AutoLocalize-MCP`:
+O usuário **não** fará revisão manual de glossário nem edição de strings: ele só
+roda o teste final dentro do jogo. Execute o pipeline abaixo do início ao fim,
+**sem pausas**, usando as 26 tools estruturadas do `AutoLocalize-MCP`.
 
-## 1. Inicialização e Diagnóstico
-1. Chame `init_project(gameDir, projectName, sourceLang, tone)` para criar a estrutura isolada em `projects/<slug>/` e definir o projeto ativo.
-2. Chame `detect_engine(gameDir, projectSlug)` para identificar a engine e registrar o executável em `project.json`.
-3. Não modifique `README.md`, `STATUS.md` ou `ROADMAP.md` da raiz do repositório (eles documentam apenas alterações no código do MCP).
+> **Regra permanente de Git (v0.14.7+):** ao concluir qualquer correção, melhoria
+> ou integração e confirmar `npm test` **100%**, rode `git status`, faça `git add`
+> **somente** dos arquivos versionáveis do MCP (`src/`, `scripts/`, `core/`,
+> `engines/`, `tests/`, `AGENTS.md`, `README.md`, `STATUS.md`, `ROADMAP.md`,
+> `package.json`), `git commit` e `git push` para o GitHub **no mesmo fluxo**,
+> sem esperar pedido manual. Nunca inclua `projects/`, `temp/`, `node_modules/`
+> nem binários de jogo.
+>
+> **Regra permanente de sincronização (v0.14.7+):** toda alteração em tools,
+> parâmetros, schema de evento, camadas de patch ou etapas do pipeline **deve
+> atualizar `AGENTS.md` no mesmo passo**, junto com `README.md`, `STATUS.md` e
+> `ROADMAP.md`. Versão, nº de tools e nº de testes precisam bater nos quatro
+> arquivos + `package.json`. Traduzir um jogo **não** altera esses documentos:
+> eles descrevem o MCP, não o projeto em `projects/<slug>/`.
 
-## 2. Extração Sem Perda e Limpeza (Texto)
-4. Rode `plan_extraction(gameDir, projectSlug)` e execute todos os passos recomendados (`unity-extract-all.py`, `raw-strings-sweep.py` ou `extract_archive`), salvando em `01_extracted/`.
-5. Rode `extraction_coverage(gameDir, jsonlFiles, projectSlug)` para confirmar a cobertura.
-6. Rode `clean_map` nos arquivos extraídos para descartar identificadores técnicos e variáveis internas antes de gerar o glossário.
+## 0. Onde ficam as coisas
 
-## 3. Descoberta e Filtragem de Texturas (se houver)
-7. Verifique se existem texturas (`.png`, `.dds`, `.tga`) com texto de interface, menus ou tutoriais no jogo.
-8. **Filtro de Eficiência:** Monte o manifesto priorizando texturas de UI, botões, abas, placas e tutoriais (dimensões até 2048px). Ignore texturas 4K de mapa-múndi ou efeitos puros de partículas/chama onde o texto é apenas brilho aditivo sobre fundo preto (para evitar gargalo de tempo e falsos positivos).
-9. Rode `texture_glossary_build(manifestPath, apply: true, projectSlug)` para extrair os textos via OCR e criar o rascunho inicial.
+```text
+core/                              regras universais (versionadas no repo)
+  glossary.base.json               termos globais promovidos (promote_fix)
+  patches.global.jsonl             normalizadores PT-BR (cascata camada 1)
+  qa_rules.json                    QA declarativo (cascata camada 1)
+engines/<engine>/                  regras estruturais por engine (camada 2)
+  patches.engine.jsonl
+  qa_rules.json
+projects/<slug>/
+  project.json                     name, engine, sourceLang, textSurfaces, uiLang
+  01_extracted/  02_glossaries/  03_translated/
+  04_textures/   05_review/patches.jsonl   06_build/
+  logs/events.jsonl               telemetria append-only (fonte do STATUS.md)
+  logs/errors.jsonl               espelho só dos eventos severity=error
+  STATUS.md                       gerado pelo MCP (nunca editar à mão)
+```
 
-## 4. Curadoria Autônoma do Glossário (Sem Pausa)
-10. Rode `build_glossary(texts, sourceLang, projectSlug)` para gerar `02_glossaries/glossary-draft.json`.
-11. **Aprovação Automática pelo Agente:** Leia `02_glossaries/glossary-draft.json` e `02_glossaries/texture_glossary.json`. Faça a curadoria editorial completa:
-    - Remova lixo técnico e variáveis;
-    - Mantenha nomes próprios consistentes (`translate: false` quando adequado);
-    - Garanta termos curtos para caber nos botões de UI;
-    - **Importante para OCR:** Adicione também entradas por palavra individual para termos de textura compostos (pois o OCR costuma dividir frases de UI em blocos separados) e grave o resultado final aprovado em `02_glossaries/glossary.json`.
+## 1. Inicialização e Mapeamento de Superfícies
 
-## 5. Tradução em Lote (Texto + Texturas)
-12. Rode `translate_texts` em lotes usando `projectSlug` (aproveitando `glossary.json` e `translation_memory.json` no tom definido para o jogo).
-13. Se houver manifesto de texturas filtrado, rode `translate_textures_batch(manifestPath, projectSlug)` para executar o inpainting via ComfyUI (Crop+Stitch + LaMa) e renderizar o PT-BR em `04_textures/pt/`.
+1. `init_project(gameDir, projectName, sourceLang, tone)` — cria a estrutura
+   isolada em `projects/<slug>/` (inclui `logs/`) e define o projeto ativo.
+2. `detect_engine(gameDir, projectSlug)` — identifica a engine e registra o
+   executável em `project.json`.
+3. `locate_text_surfaces(gameDir, projectSlug)` — enumera `TextAsset` e tabelas
+   `MonoBehaviour` (ex.: `UITable`), detecta formato, idioma, `path_id`, bytes e
+   slot ativo; grava `textSurfaces`, `uiLang` e o `textureAssessment` em
+   `project.json` e emite `I_SURFACES_LOCATED` em `logs/events.jsonl`.
+4. Leia `logs/events.jsonl` antes de prosseguir: se houver `W_LOCATE_ERRORS`,
+   trate os arquivos que falharam antes de extrair.
 
-## 6. QA e Autocorreção
-14. Rode `review_translation` e `validate_patch(projectSlug)`.
-15. Se `05_review/needs_review.json` registrar falhas de texto (`calque`, `pt-pt`, `glossary-divergence`, acentos ou placeholders quebrados), leia esses itens, corrija as traduções problemáticas, atualize os arquivos em `03_translated/` e rode `validate_patch(projectSlug)` novamente antes de empacotar.
+## 2. Extração Estruturada Sem Perda (texto)
 
-## 7. Build Final, Injeção de Assets e Entrega para Teste
-16. Empacote os textos com `build_translation_patch(projectSlug)` gerando a saída em `06_build/`.
-17. **Verificação de Texturas no Mod:** Se houver texturas aprovadas em `04_textures/pt/`, verifique se o patch gerado em `06_build/` já as incluiu. Caso `build_translation_patch` tenha empacotado apenas os textos, execute a reinjeção das texturas modificadas nos arquivos/bundles correspondentes da engine (usando o ambiente `tools/env` com UnityPy ou ferramenta equivalente da engine) dentro de `06_build/`, preservando a estrutura exata de pastas do jogo.
-18. Crie um arquivo `LEIA-ME_PTBR.txt` dentro de `06_build/` com instruções claras de instalação e backup para o usuário.
-19. Se o executável estiver acessível e seguro para teste rápido, rode `smoke_test_game` para verificar se o jogo inicia sem erros nos logs.
-20. Apresente o relatório final lendo `projects/<slug>/STATUS.md`, informando o caminho exato do pacote pronto em `06_build/` e listando eventuais texturas que ficaram em `05_review/needs_review.json` para observação visual durante o jogo.
+5. `plan_extraction(gameDir, projectSlug)` e execute **todos** os passos
+   recomendados (`unity-extract-all.py` com `--ui-lang`, `raw-strings-sweep.py`,
+   `extract_archive` quando houver container), gravando registros canônicos
+   `{table, id, field, node, source, pivot, kind}` em `01_extracted/`.
+   O passo de `level*` leva **`--scene-labels`**: os rótulos de `UILabel`
+   serializados na cena (`u32 + utf-8`, fora de `TextAsset`/`MonoBehaviour`)
+   saem como `table=<cena>`, `id=0x<offset>`, `field=label`, `kind=scene-label`
+   — sem isso o build seguinte perde as dicas de tutorial/tela. A mesma
+   varredura pega as **dicas de carregamento** gravadas no slot das cenas
+   (texto `zh` com prefixo `提示`, `kind=loading-tip`, mesmo `table`/`id`/
+   `field`); `--no-tips` desliga só elas. O build as reinjeta pelo mesmo
+   caminho (`03_translated/loading_tips.jsonl` → slot com padding), então um
+   build do zero não perde a tradução das dicas.
+   Os `MonoBehaviour` que **não** são tabela chave→idioma passam por
+   `photo_option_lists.find_lists`: listas de opções no formato
+   `u32 + utf-8 + padding4 + 12 bytes` (Modo Foto: poses/danças/músicas, filtros,
+   cores) saem como `table=<MonoBehaviour>`, `id=<path_id>:0x<offset>`,
+   `field=option`, `kind=photo-option` — objeto que é `UITable` é ignorado (as
+   linhas têm a mesma forma e já saem por `monobehaviour_table`).
+6. `extraction_coverage(gameDir, jsonlFiles, projectSlug)` — 100% ou órfãos;
+   órfãos emitem `E_EXTRACT_TRUNCATED` (erro aberto) e **bloqueiam** a tradução
+   até o sweep resolver.
+7. `clean_map` nos arquivos extraídos para descartar identificadores técnicos
+   (paths, nomes de cena, variáveis internas) antes do glossário.
+
+## 3. Texturas Condicionais
+
+8. Respeite o `textureAssessment`:
+   - `skip` (UI 100% textual, sem textura de menu candidata): **não** rode OCR.
+   - Havendo texturas candidatas (UI, botões, abas, placas, tutoriais ≤ 2048px —
+     ignore mapas 4K e partículas/chama sobre preto), rode
+     `texture_glossary_build(manifestPath, apply: true, projectSlug)` e depois
+     `translate_textures_batch(manifestPath, projectSlug, styleMode: "auto")`.
+9. Um lote de texturas barrado no gate entra em `05_review/`; o build de texto
+   não precisa esperar por ele, mas registre no relatório final.
+
+## 4. Glossário por Domínio (curadoria autônoma, sem pausa)
+
+10. `build_glossary(texts, sourceLang, projectSlug)` gera
+    `02_glossaries/glossary-draft.json` agrupado por campo/domínio
+    (`character`, `item`, `attribute`, `equipment`, `controls`, `ui`, `dialog`).
+11. Grave o glossário aprovado em `02_glossaries/glossary.json` (e
+    `texture_glossary.json`, se houver texturas):
+    - remova lixo técnico e variáveis;
+    - unifique personagens/golpes/itens com **`aliases`** (o texto é normalizado
+      automaticamente após a tradução);
+    - marque `translate: false` em teclas (`LB`, `LT`, `Shift`) e siglas;
+    - para texturas, inclua entradas por palavra individual (o OCR quebra frases).
+12. Prefira `promote_fix(fixType: "glossary_alias")` para acrescentar/ajustar um
+    termo: a regra fica registrada em vez de virar edição solta.
+
+## 5. Tradução Estruturada em Lote
+
+13. `translate_texts(records, projectSlug, sourceLang, pivotLang, pipelineMode?)` com
+    os registros `{table, id, field, source, pivot}`:
+    - **pipeline em 2 fases é o padrão** (`pipelineMode: "2phase"`):
+      1. `<falante>：` sai do texto **antes** de mascarar (`splitSpeakerLine`);
+         o modelo recebe só o corpo e o nome canônico PT-BR volta no fim;
+      2. `draftModel` (default `ali6parmak/hy-mt1.5:latest`, `temperature 0.1`)
+         traduz ZH + pivô EN de forma fiel, gravando `translate_resume.json`;
+      3. descarga explícita de VRAM (`keep_alive: 0`) do modelo de rascunho;
+      4. `polishModel` (default `qwen3.5:9b`, `temperature 0.3`, `num_ctx 3072`)
+         reescreve janelas de até `windowSize` (6) falas **do mesmo `table/id`**;
+    - `pipelineMode: "single"` faz um passe único; também é o fallback
+      automático quando um gerador é injetado (teste/offline não distingue modelos);
+    - **3 blindagens**: homófono `这一代` → `这一带` no [ZH] antes da Fase 1 +
+      glossário base ZH (controles/entidades, o projeto vence); toda linha com
+      `<color=` passa pela Fase 2, com bordas internas limpas
+      (`<color=...> texto </color>` → `<color=...>texto</color>`) e o termo do
+      glossário devolvido para dentro da tag se o modelo a esvaziar; sujeito
+      oculto vira 1ª pessoa do singular no prompt de polimento;
+    - validação estrutural pós-Fase 2: tokens `__PH_n__` restaurados, reparo
+      estrito e `segment_split` para `\n` (posição reconstruída, não adivinhada),
+      CJK residual contado, aliases normalizados e telemetria `I_TRANSLATE_BATCH`
+      com fases, unload e reparos;
+    - idioma original manda no sentido; o pivô (`en`) só apoia a estrutura;
+    - campos irmãos do mesmo `id` (`name`, `description`, `detail`) ficam no
+      mesmo lote, impedindo descrições contraditórias;
+    - memória contextual `sha1(table\0field\0source)` + retomada automática
+      (`translate_resume.json`): reexecutar não recolhe tokens de novo.
+14. Cada lote emite `I_TRANSLATE_BATCH` / `W_TRANSLATE_QA` em `logs/events.jsonl`.
+
+## 6. Patches Declarativos, QA e Promoção
+
+15. `apply_patches(projectSlug, dryRun?)` aplica a cascata
+    `core/patches.global.jsonl` → `engines/<engine>/patches.engine.jsonl` →
+    `projects/<slug>/05_review/patches.jsonl` sobre `03_translated/`. É
+    **idempotente**; `expected_hits > 0` com 0 ocorrências emite `W_STALE_PATCH`
+    (regra obsoleta) e a regra deve ser corrigida ou removida. Roda
+    automaticamente antes de `review_translation` e do build.
+16. `review_translation(projectSlug)` — severidade `error` bloqueia o build;
+    verifica CJK residual/pontuação chinesa, `description`×`detail`, descrição
+    duplicada entre ids distintos e formatação de teclas. Consome
+    `core|engines/<engine>|05_review/qa_rules.json`, inclusive regras
+    `suppress: true` para falsos positivos conhecidos.
+17. Para cada `error`: **promova a causa**, não a string isolada.
+    - padrão de texto recorrente → `promote_fix(fixType: "normalizer_patch")`
+      (calcula `expected_hits` e grava na camada certa);
+    - nome/termo variando → `promote_fix(fixType: "glossary_alias")`;
+    - QA acusando algo aceitável → `promote_fix(fixType: "qa_rule", suppress: true)`;
+    - layout/formato que o extrator não entende →
+      `promote_fix(fixType: "engine_adapter", fixtureSample: {...})`.
+    Depois rode `apply_patches` + `review_translation` de novo.
+18. `resolve_review(projectSlug, ids? | all?)` limpa da fila o que foi aprovado;
+    itens aprovados viram `05_review/resolved.jsonl`.
+
+## 7. Build Nativo, Auditoria Pós-Build e Entrega
+
+19. `build_translation_patch(projectSlug)` — aplica patches, reinjeta
+    nativamente `TextAsset` (XML compacto, tamanho/offsets preservados) e a
+    tabela `UITable`, gera `06_build/patch/`, `_backup_jogo_original/`, MD5,
+    `LEIA-ME_PTBR.txt` e `06_build/build_manifest.json`
+    (`table → id → field → {hash, qa_status, injected, occurrences}`).
+    Reinjeta também os rótulos de cena (`kind: scene-label`): a cena inteira é
+    copiada para `06_build/patch/<rel>` com cada rótulo reescrito no **mesmo
+    número de bytes** (padding de espaços), backup em `_backup_jogo_original/`
+    e resumo em `artifact.scenes`/`injection.scenes` (aplicados, inalterados,
+    `missed`, `overflow`, tamanho preservado).
+    `overflow > 0` = tradução maior que o slot: emite
+    `E_INJECT_SIZE_MISMATCH`; encurte a string (ou promova um normalizer).
+20. **`validate_patch(projectSlug)` depois do build** — reextrai o `.assets`
+    empacotado e confirma contagem/estrutura, ausência de CJK e cobertura de
+    glifos (`ç ã õ á é …`) nos arquivos de fonte do jogo
+    (`W_FONT_MISSING_GLYPH` quando faltar, com `suggestedAction` recomendando a
+    tool de correção).
+21. **Glifo ausente = `patch_font` imediato, sem pausar.** Se o
+    `validate_patch` devolver `artifact.fontCoverage.status` `partial`/`missing`
+    (issue `font-glyph-missing`), rode `patch_font(projectSlug)` — a tool chama
+    `scripts/unity-patch-font.py`, injeta os acentos nas fontes do jogo (TTF
+    embutida, `Font` bitmap ou TMP com `includeTmp: true`) e grava o `.assets`
+    patchado **só** em `06_build/` (nunca no `gameDir`). Antes de injetar, a tool realinha
+    `advance`/`vert.x` de todo acento já presente ao da letra base e faz o
+    glifo novo nascer com essa métrica em vez da do doador (`fixedMetrics` no
+    relatório/evento), então repetir o build não desfaz o ajuste. Reexecute
+    `validate_patch` para confirmar cobertura completa; se `stillMissing`
+    persistir, passe `donorFont` com uma `.ttf`/`.otf` que tenha os glifos e
+    repita — só então registre a limitação (SDF multi-channel customizado ou
+    fonte protegida/ofuscada podem exigir ajuste manual).
+22. `smoke_test_game(projectSlug)` se o executável for acessível e seguro.
+23. Relatório final lendo `projects/<slug>/STATUS.md` (métricas + erros abertos),
+    `logs/errors.jsonl` e `06_build/build_manifest.json`: informe o caminho exato
+    do pacote em `06_build/`, o MD5 e os avisos que exigem observação visual no
+    jogo.
+
+## 8. Telemetria e códigos
+
+Todo evento tem `{ts, project, engine, stage, severity, code, target, message,
+auto_fixed, suggested_action}` e `stage` ∈ `01_extract | 02_glossary |
+03_translate | 04_textures | 05_review | 06_build | promote`.
+
+| Código | Quando |
+| --- | --- |
+| `E_EXTRACT_TRUNCATED` | coverage achou arquivo com texto nunca varrido |
+| `E_CJK_RESIDUAL` | caractere/pontuação chinesa no texto traduzido |
+| `E_FIELD_DIVERGENCE` | `description` e `detail` do mesmo `id` divergem |
+| `E_ALIAS_DRIFT` | termo do glossário aparece com variante não canônica |
+| `E_INJECT_SIZE_MISMATCH` | tradução maior que o slot do `.assets` |
+| `W_STALE_PATCH` | regra declarativa sem ocorrências (obsoleta) |
+| `W_FONT_MISSING_GLYPH` | fonte do jogo não cobre acento usado |
+| `I_FIX_PROMOTED` | correção promovida para glossary/patch/qa_rule/adapter |
+| `I_FONT_PATCHED` | `patch_font` injetou glifos nas fontes (com `stillMissing` vazio) |
+
+`auto_fixed: true` fecha o erro correspondente (`openErrors` do `STATUS.md`).

@@ -1,0 +1,277 @@
+/**
+ * Motor de patches declarativos e idempotentes.
+ *
+ * Três camadas, aplicadas sempre na mesma ordem:
+ *   1. `core/patches.global.jsonl`                (regras universais de PT-BR)
+ *   2. `engines/<engine>/patches.engine.jsonl`    (estruturais/controles da engine)
+ *   3. `projects/<slug>/05_review/patches.jsonl`  (lore, personagens, itens)
+ *
+ * Cada linha é uma regra declarativa (JSONL) — nada de script descartável:
+ *   {id, scope, engine, match:{table,id,field,regex,flags}, replace,
+ *    expected_hits, reason, created_at}
+ *
+ * `applyPatches` roda automaticamente antes de `review_translation` e de
+ * `build_translation_patch`; `expected_hits > 0` e 0 ocorrências =
+ * `W_STALE_PATCH` em `logs/events.jsonl` (a menos que a substituição já esteja
+ * no texto, caso em que a regra é considerada aplicada — idempotência).
+ */
+import fs from "node:fs";
+import path from "node:path";
+import { CONFIG, PROJECT_ROOT } from "./config.js";
+import { projectContext, writeProjectStatus } from "./project-manager.js";
+import { logEvent, CODES } from "./logger.js";
+
+export const PATCH_LAYERS = ["global", "engine", "project"];
+
+const SKIP_FILES = /^(translation_memory\.json|qa_report\.json|qa_history\.jsonl|translate_resume\.json|patches\.jsonl|build_.*)$/i;
+
+function engineFor(projectSlug) {
+  try {
+    const meta = JSON.parse(fs.readFileSync(path.join(CONFIG.projectsDir, projectSlug, "project.json"), "utf8"));
+    return String(meta.engine || "");
+  } catch {
+    return "";
+  }
+}
+
+/** Arquivos das três camadas (as inexistentes entram como `missing`). */
+export function patchLayerFiles(projectSlug, opts = {}) {
+  const slug = String(projectSlug || "").trim();
+  const engine = String(opts.engine || (slug ? engineFor(slug) : "") || "");
+  const layers = [
+    { scope: "global", file: path.join(PROJECT_ROOT, "core", "patches.global.jsonl") },
+    { scope: "engine", engine, file: engine ? path.join(PROJECT_ROOT, "engines", engine, "patches.engine.jsonl") : "" },
+    { scope: "project", file: slug ? path.join(CONFIG.projectsDir, slug, "05_review", "patches.jsonl") : "" },
+  ];
+  return layers.map((l) => ({ ...l, exists: Boolean(l.file) && fs.existsSync(l.file) }));
+}
+
+function parseJsonl(file) {
+  let raw = "";
+  try { raw = fs.readFileSync(file, "utf8"); } catch { return []; }
+  const out = [];
+  raw.split(/\r?\n/).forEach((line, index) => {
+    const s = line.trim();
+    if (!s) return;
+    try {
+      const rule = JSON.parse(s);
+      if (rule && typeof rule === "object") out.push({ ...rule, __line: index + 1 });
+    } catch { /* linha inválida: ignora e segue */ }
+  });
+  return out;
+}
+
+/** Regras carregadas em cascata (global -> engine -> projeto). */
+export function loadPatchRules(projectSlug, opts = {}) {
+  const files = patchLayerFiles(projectSlug, opts);
+  const rules = [];
+  for (const layer of files) {
+    if (!layer.exists) continue;
+    for (const rule of parseJsonl(layer.file)) {
+      rules.push({
+        id: String(rule.id || `${layer.scope.toUpperCase()}${String(rule.__line).padStart(3, "0")}`),
+        scope: String(rule.scope || layer.scope),
+        engine: String(rule.engine || layer.engine || ""),
+        match: rule.match && typeof rule.match === "object" ? rule.match : {},
+        replace: rule.replace === undefined ? "" : String(rule.replace),
+        expected_hits: Number(rule.expected_hits ?? 0),
+        reason: String(rule.reason || ""),
+        created_at: String(rule.created_at || ""),
+        layer: layer.scope,
+        file: layer.file,
+        line: rule.__line,
+      });
+    }
+  }
+  return { files, rules };
+}
+
+function compile(pattern, flags = "g") {
+  try {
+    return new RegExp(String(pattern ?? ""), String(flags || "").replace(/[^gimsuy]/g, ""));
+  } catch {
+    return null;
+  }
+}
+
+function withGlobal(flags = "") {
+  const f = String(flags || "").replace(/[^gimsuy]/g, "");
+  return f.includes("g") ? f : `${f}g`;
+}
+
+function targetMatches(rec, match = {}) {
+  for (const key of ["table", "id", "field"]) {
+    const want = match[key];
+    if (want === undefined || want === null || want === "" || want === "*") continue;
+    if (String(rec?.[key] ?? "") !== String(want)) return false;
+  }
+  return true;
+}
+
+/** Ocorrências de `regex` no texto (sempre global). */
+export function countMatches(text, rule) {
+  const re = compile(rule?.match?.regex ?? "", withGlobal(rule?.match?.flags));
+  if (!re) return 0;
+  const hits = String(text ?? "").match(re);
+  return hits ? hits.length : 0;
+}
+
+/** Aplica uma regra a um texto (primeiro match se a flag `g` não estiver presente). */
+export function applyRuleToText(text, rule) {
+  const flags = String(rule?.match?.flags || "").replace(/[^gimsuy]/g, "");
+  const re = compile(rule?.match?.regex ?? "", flags);
+  if (!re) return { text: String(text ?? ""), hits: 0 };
+  const hits = countMatches(text, rule);
+  if (!hits) return { text: String(text ?? ""), hits: 0 };
+  return { text: String(text ?? "").replace(re, rule.replace ?? ""), hits };
+}
+
+function readTranslationFiles(dir) {
+  const files = [];
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch { return files; }
+  for (const name of names.sort()) {
+    if (!name.endsWith(".jsonl") || SKIP_FILES.test(name)) continue;
+    const file = path.join(dir, name);
+    let raw = "";
+    try { raw = fs.readFileSync(file, "utf8"); } catch { continue; }
+    const lines = raw.split(/\r?\n/);
+    const parsed = lines.map((line) => {
+      const s = line.trim();
+      if (!s) return null;
+      try {
+        const rec = JSON.parse(s);
+        return rec && typeof rec === "object" ? rec : null;
+      } catch {
+        return null;
+      }
+    });
+    files.push({ name, file, lines, parsed });
+  }
+  return files;
+}
+
+/** Quantas ocorrências a regra teria hoje nos dados do projeto. */
+export function countPatchHits(projectSlug, rule) {
+  const ctx = projectContext(projectSlug);
+  if (ctx.legacy) return 0;
+  let total = 0;
+  for (const f of readTranslationFiles(ctx.dirs.translated)) {
+    for (const rec of f.parsed) {
+      if (!rec || rec.translation === undefined || rec.translation === null) continue;
+      if (!targetMatches(rec, rule.match)) continue;
+      total += countMatches(rec.translation, rule);
+    }
+  }
+  return total;
+}
+
+/**
+ * Aplica a cascata global -> engine -> projeto nos `03_translated/*.jsonl`.
+ * Idempotente: rodar de novo não altera texto e não acusa staleness quando a
+ * substituição já está presente.
+ */
+export function applyPatches(projectSlug, opts = {}) {
+  const ctx = projectContext(projectSlug);
+  if (ctx.legacy) {
+    return { ok: true, legacy: true, dryRun: opts.dryRun === true, rules: 0, hits: 0, applied: 0, files: [], stale: [], message: "Modo legado (sem projeto): nada a aplicar." };
+  }
+  const dryRun = opts.dryRun === true;
+  const { files: layerFiles, rules } = loadPatchRules(ctx.slug, opts);
+  const translationFiles = readTranslationFiles(ctx.dirs.translated);
+  const touched = new Set();
+  const results = [];
+  const stale = [];
+  let hits = 0;
+
+  for (const rule of rules) {
+    const re = compile(rule.match.regex, withGlobal(rule.match.flags));
+    if (!re) {
+      results.push({ id: rule.id, scope: rule.layer, error: "regex-invalida", actual_hits: 0, expected_hits: rule.expected_hits });
+      continue;
+    }
+    let actual = 0;
+    let changed = 0;
+    let already = 0;
+    for (const f of translationFiles) {
+      for (let i = 0; i < f.parsed.length; i++) {
+        const rec = f.parsed[i];
+        if (!rec || rec.translation === undefined || rec.translation === null) continue;
+        if (!targetMatches(rec, rule.match)) continue;
+        const text = String(rec.translation);
+        const n = countMatches(text, rule);
+        if (n) {
+          actual += n;
+          const { text: next } = applyRuleToText(text, rule);
+          if (next !== text) {
+            rec.translation = next;
+            changed++;
+            touched.add(f.name);
+            if (!dryRun) {
+              f.lines[i] = JSON.stringify(rec);
+            }
+          }
+        } else if (rule.replace) {
+          // Já aplicado antes? (idempotência não deve virar W_STALE_PATCH)
+          already += countMatches(text, { match: { regex: rule.replace.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), flags: "g" } });
+        }
+      }
+    }
+    hits += actual;
+    const expected = Number(rule.expected_hits || 0);
+    const alreadyApplied = actual === 0 && already > 0;
+    if (expected > 0 && actual === 0 && !alreadyApplied) {
+      stale.push(rule.id);
+      logEvent(ctx.slug, {
+        stage: "05_review",
+        severity: "warning",
+        code: CODES.STALE_PATCH,
+        target: { rule: rule.id, scope: rule.layer, table: rule.match?.table || "", field: rule.match?.field || "" },
+        message: `Patch ${rule.id} não encontrou nenhuma ocorrência (expected_hits=${expected}). Regra obsoleta para este build.`,
+        suggested_action: `Revisar/remover a regra em ${path.relative(PROJECT_ROOT, rule.file)} ou atualizar expected_hits.`,
+      });
+    }
+    results.push({
+      id: rule.id, scope: rule.layer, engine: rule.engine || "", reason: rule.reason,
+      actual_hits: actual, expected_hits: expected, changed, already_applied: alreadyApplied,
+      regex: rule.match.regex, replace: rule.replace,
+    });
+  }
+
+  if (!dryRun) {
+    for (const name of touched) {
+      const f = translationFiles.find((x) => x.name === name);
+      if (!f) continue;
+      const body = f.lines.join("\n").replace(/\n+$/, "");
+      fs.writeFileSync(f.file, `${body}\n`, "utf8");
+    }
+  }
+
+  const applied = results.reduce((n, r) => n + (r.changed || 0), 0);
+  logEvent(ctx.slug, {
+    stage: "05_review",
+    severity: "info",
+    code: dryRun ? "I_PATCH_DRY_RUN" : "I_PATCHES_APPLIED",
+    target: { scope: "cascade" },
+    message: `${rules.length} regra(s) (${layerFiles.filter((l) => l.exists).map((l) => l.scope).join(" -> ") || "nenhuma camada"}) · ${hits} ocorrência(s)${dryRun ? " (dry-run)" : ""} · ${applied} registro(s) alterado(s)`,
+    auto_fixed: !dryRun && applied > 0,
+    suggested_action: stale.length ? `Corrigir regra(s) obsoleta(s): ${stale.join(", ")}` : "",
+  });
+  if (!dryRun) writeProjectStatus(ctx.slug);
+
+  return {
+    ok: true, project: ctx.slug, dryRun, layers: layerFiles.map((l) => ({ scope: l.scope, engine: l.engine, file: l.file, exists: l.exists })),
+    rules: rules.length, hits, applied,
+    changedFiles: [...touched], stale,
+    results: results.slice(0, 200),
+    message: `${applied} registro(s) alterado(s) em ${touched.size} arquivo(s) · ${hits} ocorrência(s) de ${rules.length} regra(s)${dryRun ? " (dry-run: nada gravado)" : ""}.`,
+  };
+}
+
+// ---- Tool MCP ----
+
+/** apply_patches(projectSlug, dryRun): cascata declarativa sobre 03_translated/. */
+export function toolApplyPatches(input = {}) {
+  const slug = input.projectSlug ?? input.project;
+  return applyPatches(slug, { dryRun: input.dryRun === true });
+}

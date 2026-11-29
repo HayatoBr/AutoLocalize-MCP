@@ -1,9 +1,20 @@
 #!/usr/bin/env python3
 """Extracao em lote: varios .assets/level -> um JSONL (append, com resume por arquivo).
 
-Uso: tools/env/Scripts/python.exe scripts/unity-extract-all.py <lista.txt> [saida.jsonl] [--project-slug S] [--types MonoBehaviour,TextAsset]
+TextAsset (XML/CSV/JSON) e MonoBehaviour tabular (UITable) usam leitura estruturada
+por campo (table/id/node/field); os demais tipos usam o raw sweep. Strings repetidas
+em campos diferentes sao mantidas (o `seen` global so vale para o sweep).
+
+Uso: tools/env/Scripts/python.exe scripts/unity-extract-all.py <lista.txt> [saida.jsonl]
+     [--project-slug S] [--types MonoBehaviour,TextAsset] [--ui-lang en]
 lista.txt: um caminho de arquivo por linha. Arquivos ja registrados em <saida>.done sao pulados.
 Usa os mesmos filtros de scripts/unity-extract.py (import relativo, sem path absoluto).
+
+--scene-labels: as cenas (level*) guardam rotulos de UILabel como u32+utf-8 fora de
+TextAsset/MonoBehaviour. Com a flag eles saem como registros canonicos
+(table=<cena>, id=0x<offset>, field=label, kind=scene-label). A mesma varredura
+pega as dicas de carregamento gravadas no slot das cenas (texto zh com prefixo
+提示, kind=loading-tip) — sem isso o build seguinte perde a traducao das dicas.
 """
 import argparse
 import importlib.util
@@ -18,6 +29,11 @@ spec = importlib.util.spec_from_file_location(
 )
 ux = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ux)
+_sl_spec = importlib.util.spec_from_file_location(
+    "scene_labels", os.path.join(_HERE, "unity-scene-labels.py")
+)
+scene_labels = importlib.util.module_from_spec(_sl_spec)
+_sl_spec.loader.exec_module(scene_labels)
 import UnityPy
 
 
@@ -27,6 +43,9 @@ def main():
     ap.add_argument("out", nargs="?", default="")
     ap.add_argument("--project-slug", default="")
     ap.add_argument("--types", default="MonoBehaviour,TextAsset")
+    ap.add_argument("--ui-lang", default="en", help="idioma exibido no jogo (slot da traducao)")
+    ap.add_argument("--scene-labels", action="store_true",
+                    help="extrai tambem os rotulos de UILabel serializados na cena (level*)")
     a = ap.parse_args()
     if not a.out:
         if not a.project_slug:
@@ -53,10 +72,20 @@ def main():
     for i, fp in enumerate(todo):
         try:
             env = UnityPy.load(fp)
+            sf = ux.serialized_file(env)
+            if sf is None:
+                raise ValueError("sem SerializedFile")
             n = 0
-            for obj in env.file.objects.values():
+            for obj in sf.objects.values():
                 if types and obj.type.name not in types:
                     continue
+                if obj.type.name in ("TextAsset", "MonoBehaviour"):
+                    recs = ux.structured_records(obj, fp, a.ui_lang)
+                    if recs is not None:
+                        for rec in recs:
+                            outf.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                            n += 1
+                        continue
                 try:
                     raw = obj.get_raw_data()
                 except Exception:
@@ -90,6 +119,16 @@ def main():
                             "text": t,
                         }, ensure_ascii=False) + "\n")
                         n += 1
+            if a.scene_labels:
+                # rotulos de UI + dicas de carregamento: u32+utf-8 fora de TextAsset/MonoBehaviour
+                try:
+                    blob = open(fp, "rb").read()
+                    recs = scene_labels.scene_records(blob, os.path.basename(fp), fp)
+                    for rec in recs:
+                        outf.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                    n += len(recs)
+                except Exception as e:
+                    print(f"[{i+1}/{len(todo)}] ERRO scene-labels {os.path.basename(fp)}: {str(e)[:100]}", flush=True)
             total += n
             rate = (i + 1) / max(time.time() - t0, 1)
             print(f"[{i+1}/{len(todo)}] {fp.split('/')[-1]} +{n} ({rate:.2f} arq/s)", flush=True)

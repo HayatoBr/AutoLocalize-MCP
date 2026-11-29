@@ -1,10 +1,205 @@
 # Roadmap AutoLocalize-MCP
 
-> **Manutenção:** todo passo atualiza `README.md`, `STATUS.md` e `ROADMAP.md` no
-> mesmo passo (o que mudou, o que foi verificado, limitações e próximo passo).
+> **Manutenção:** todo passo atualiza `AGENTS.md`, `README.md`, `STATUS.md` e
+> `ROADMAP.md` no mesmo passo (o que mudou, o que foi verificado, limitações e
+> próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.12.0 · 21 tools · 41/41 testes**.
+> Atual: **v0.14.7 · 26 tools · 68/68 testes**.
+
+## ✅ Tradução em 2 fases + 3 blindagens — feito (v0.14.7, 26 tools, 68 testes)
+
+O laboratório `temp/translation_lab` validou o pipeline sequencial na RTX 2060
+Super (8 GB) e ele passou a ser o padrão de `translate_texts`.
+
+- **2 fases**: `<falante>：` fora antes da máscara; rascunho fiel com
+  `ali6parmak/hy-mt1.5:latest` (`temperature 0.1`); descarga explícita
+  (`keep_alive: 0`); polimento com `qwen3.5:9b` (`temperature 0.3`,
+  `num_ctx 3072`) em janelas do mesmo `table/id` (`windowSize` 6).
+- **Blindagens**: homófono `这一代`→`这一带` + glossário base ZH
+  (controles/entidades); `<color=...>` sempre na Fase 2, bordas internas limpas
+  e termo devolvido para dentro da tag; sujeito oculto em 1ª pessoa.
+- **Estrutura**: `__PH_n__` restaurados, reparo estrito + `segment_split` do
+  `\n`, CJK contado, aliases case-insensitive, telemetria com fases/unload.
+- **Testes 63–65** (68 no total): fluxo draft→unload→polish, janelas por id,
+  guarda de token único, bordas de tag e glossário base.
+- **Smoke real**: 6 IDs críticos do Bloody Spell, 0 CJK, tokens/tags 100%,
+  22,9 s, unload ok.
+- **Limitações**: o guard de tag cobre termo presente no glossário; nomes de
+  item fora do glossário (ex.: `化魂契残页`) ainda saem literais.
+
+## ✅ Rótulos serializados de cena no pipeline — feito (v0.14.3, 26 tools, 63 testes)
+
+Texto de `UILabel` dentro de `level*` não é `TextAsset` nem tabela
+`MonoBehaviour`: sem extrair, o build seguinte perde tutorial/dicas de tela.
+
+- **`scripts/unity-scene-labels.py`**: varre as faixas próximas de componentes
+  de UI (`UnityEngine.UI.*`, `TMPro.*`, `NGUI`) e extrai `u32 + utf-8` como
+  registros `table=<cena> / id=0x<offset> / field=label / kind=scene-label`;
+  filtro por frase/atalho descarta pinyin, prefab/osso, nome de tipo e CJK.
+- **Extração**: `unity-extract-all.py --scene-labels` (passo 2 do
+  `plan_extraction`), resume por arquivo mantido.
+- **Reinjeção**: mesmo número de bytes (padding de espaços), validação de
+  prefixo/`source`, `applied`/`unchanged`/`missed`/`overflow`, cópia para
+  `06_build/patch/<rel>`, backup, `injected` no manifesto e `artifact.scenes`.
+- **Teste 60**: extração (2 rótulos, decoy fora), plano com a flag, build com
+  padding no mesmo tamanho, overflow preservando o original e manifesto.
+- **Validado**: 32 rótulos/cena no Bloody Spell; round-trip da cena inglesa
+  reproduz o MD5 do arquivo em jogo (`level4`, `level48`).
+- **Varredura em lote (v0.14.4)**: `find_labels` acha o prefixo `u32` com uma
+  regex C sobre a faixa (antes era laço byte a byte) e a checagem de vizinhança
+  usa `bisect`; cena **sem nenhuma** marca de componente de UI devolve lista
+  vazia em vez de varrer o arquivo inteiro (lá só havia nome de objeto/prefab).
+  As 199 cenas do Bloody Spell levam ~3 min (antes ~2 h).
+- **Limitações**: rótulo de uma palavra e texto com parênteses ficam fora do
+  filtro; cena sem âncora de UI não rende rótulo (por desenho, não por perda:
+  sem componente de UI não há `UILabel` serializado).
+
+## ✅ Dicas de carregamento no pipeline — feito (v0.14.5, 26 tools, 64 testes)
+
+As dicas (`提示：…`) ficam no mesmo slot `u32 + utf-8` das cenas, mas em `zh`:
+`label_like` as descarta por CJK, então a extração não as registrava e a
+tradução só existia no script avulso `temp/apply_loading_tips.py`.
+
+- **`find_tips` + `tip_records`** (`scripts/unity-scene-labels.py`): varredura do
+  blob inteiro pelo prefixo `提示`, validando o `u32` anterior e o decode do
+  slot; emite `kind=loading-tip`, `node=tip`, `field=label`, `table=<cena>`,
+  `id=0x<offset>`, `data_off`.
+- **`scene_records`**: rótulos + dicas em ordem de offset; é o que
+  `unity-extract-all.py --scene-labels` grava (sem flag nova). `--no-tips`
+  desliga só as dicas.
+- **Build**: caminho existente (`03_translated/loading_tips.jsonl` → injecao no
+  slot com padding, backup, `injected` no manifesto); nada de tool nova.
+- **Teste 61**: âncora de UI + rótulo + dica numa cena sintética — extração
+  (1+1), `--no-tips` (1), patch no mesmo tamanho sem `提示` e `applied=1`.
+- **Limitações**: dica já traduzida não é re-extraída (perdeu o prefixo `提示`);
+  o build a reinjeta pelo `id/source` do JSONL, então o registro original não se
+  perde enquanto o slot existir.
+
+## ✅ Listas de opções do Modo Foto + rótulos encurtados — feito (v0.14.6, 26 tools, 65 testes)
+
+As opções do Modo Foto (poses, danças, músicas, filtros, cores) são arrays em
+`MonoBehaviour` no formato `u32 + utf-8 + padding4 + 12 bytes`; ficavam fora de
+`TextAsset` e de tabela chave→idioma, então um build completo as perdia. Os
+rótulos de tabela encurtados (`photo_mode_labels.jsonl`) também não chegavam ao
+build (iam para o caminho de `TextAsset`).
+
+- **`scripts/photo_option_lists.py`**: `find_lists` (cadeia `align4(fim)+12`,
+  recuo ao primeiro item, mínimo 3) + `list_records` (`table`,
+  `id=<path_id>:0x<offset>`, `field=option`, `kind=photo-option`, `slot`, `list`)
+  e `patch_lists` (mesmo campo, padding de espaços, `overflow`/`missed`).
+  `skip_tabular` descarta objetos que são `UITable`.
+- **Extração**: `unity-extract.py:monobehaviour_records` tenta as opções quando
+  o objeto não é tabela; sem flag nova no `plan_extraction`.
+- **Build**: `unity-textasset-patch.py` separa `photo-option` (`group_values`) e
+  injeta por offset no objeto, com verificação recarregando o `.assets`;
+  `keyed-row`/`photo-mode-label` voltam para a tabela (`ui_<lang>`).
+- **Teste 62**: lista sintética de 4 opções + tabela — extração, patch com
+  padding, `overflow`, id ausente e os três destinos.
+- **Validado**: 179 opções + 4 rótulos no `resources.assets` do Bloody Spell,
+  183/183 injetados, tamanho preservado.
+- **Limitações**: lista com menos de 3 itens fica fora do detector; o `id`
+  depende do `path_id`, então um `.assets` reescrito por outro writer pode mudar
+  o par `path_id`/offset.
+
+## ✅ Glifos PT-BR nas fontes Unity — feito (v0.14.1–v0.14.2, 26 tools, 62 testes)
+
+Fecha a causa nº 1 de `☐` em tradução de jogo asiático: fonte do jogo sem os
+acentos.
+
+- **`scripts/unity-patch-font.py`** (UnityPy + Pillow, `fontTools` opcional):
+  charset PT-BR + varredura de `03_translated/`, `--donor-font`, `--font-names`,
+  `--charset`, `--apply`/`--dry-run`, `--include-tmp`, JSON no stdout/arquivo com
+  fontes, tipo, `missing`/`injected`/`stillMissing` e MD5 dos arquivos gravados.
+- **TTF embutida**: merge de contornos + `hmtx` + `cmap` do doador com
+  `scaleUpem` e expansão de glifo composto, mantendo o conjunto original
+  (fallback de substituição só para fonte pequena cujos codepoints o doador já
+  cobre — nunca troca uma CJK inteira).
+- **`Font` bitmap**: acha faixa livre no atlas, desenha com Pillow e insere
+  `index/uv/vert/advance`; sem espaço, expande a altura para a próxima potência
+  de 2 e reescala todos os UVs.
+- **TMP**: `m_GlyphTable`/`m_CharacterTable`/`m_FaceInfo` + atlas (experimental,
+  opt-in).
+- **Tool `patch_font`** (26ª): `projectSlug?`, `gameDir?`, `donorFont?`,
+  `fontNames?`, `charset?`, `includeTmp?`, `dryRun?`; emite
+  `I_FONT_PATCHED`/`W_FONT_MISSING_GLYPH` e atualiza o `STATUS.md`. Grava
+  apenas em `06_build/` (com `.bak` e `.resS`), nunca no `gameDir`.
+- **`validate_patch`** passa a devolver `artifact.fontRecommendation` e
+  `suggestedAction` na issue `font-glyph-missing` pedindo `patch_font`.
+- **Testes 56–58**: CLI/dry-run + charset, injeção sintética
+  (`missing` → `ok`, atlas expandido) e guardas de `gameDir`/`06_build`.
+- **Métricas de acento (v0.14.2, teste 59)**: antes de injetar, `advance` e
+  `vert.x` de todo acentuado já presente voltam aos da letra base (bitmap,
+  TTF `hmtx`, TMP `m_Metrics`) e o glifo novo nasce já alinhado — rebuild não
+  regride o ajuste; `fixedMetrics` no JSON e idempotente.
+- **Limitações**: TMP sem fixture real; SDF multi-channel customizado e fontes
+  protegidas/ofuscadas podem exigir ajuste manual; sem `fontTools` não há merge
+  (só substituição segura de fonte pequena).
+
+## ✅ Telemetria, patches declarativos e promote_fix — feito (v0.14.0, 25 tools, 58 testes)
+
+- **`src/logger.js`**: `logs/events.jsonl` append-only com schema fixo
+  (`ts, project, engine, stage, severity, code, target, message, auto_fixed,
+  suggested_action`), espelho em `logs/errors.jsonl`, `openIssues`/`auto_fixed`
+  e códigos padronizados (`E_CJK_RESIDUAL`, `E_FIELD_DIVERGENCE`,
+  `E_ALIAS_DRIFT`, `E_INJECT_SIZE_MISMATCH`, `W_STALE_PATCH`,
+  `W_FONT_MISSING_GLYPH`, `I_FIX_PROMOTED`, ...).
+- **STATUS.md derivado**: consolida eventos + `build_manifest.json` — strings
+  extraídas/traduzidas, registros injetados, erros abertos por severidade, top
+  erros abertos e MD5 do último build (`syncProjectStatus` regenera).
+- **`src/patcher.js`**: cascata determinística
+  `core/patches.global.jsonl` → `engines/<engine>/patches.engine.jsonl` →
+  `projects/<slug>/05_review/patches.jsonl`, com `match{table,id,field,regex,flags}`
+  e `*` como curinga,
+  `dryRun`, idempotência (detecta “já aplicado”) e `W_STALE_PATCH` quando
+  `expected_hits > 0` e nada casa. Roda antes de `review_translation` e do build.
+- **`src/promote.js` (`promote_fix`)**: `glossary_alias` (merge de aliases),
+  `normalizer_patch` (`expected_hits` calculado nos dados atuais), `qa_rule`
+  (checagem ou supressão por `checkType` + `pattern`/`when`) e `engine_adapter`
+  (fixture em `tests/fixtures/<engine>/` + entrada no ROADMAP). Sempre emite
+  `I_FIX_PROMOTED` e atualiza o STATUS.
+- **QA declarativo**: `core/qa_rules.json` + `engines/<engine>/qa_rules.json`
+  (+ override do projeto) consumidos pelo `review_translation`, com supressão de
+  falso positivo sem alterar código.
+- **AGENTS.md reescrito para v0.14.0+**: 7 etapas (superfícies → extração →
+  texturas condicionais → glossário → tradução → patches/QA/promoção → build e
+  auditoria pós-build), tabela de códigos e a regra permanente de sincronizar
+  `AGENTS.md` junto com os outros três documentos.
+- **Testes 52–55** (58/58): telemetria + STATUS, cascata/idempotência/staleness,
+  `promote_fix` nos quatro `fixType`s e fixture em `tests/fixtures/`.
+
+## ✅ Pipeline estruturado 01–06 — feito (v0.13.0, 23 tools, 54 testes)
+
+Fecha os P0/P1 do diagnóstico de tradução (`relatorio_traducao_e_ferramenta_2`):
+as etapas deixaram de operar sobre strings planas.
+
+- **01 superfícies**: `locate_text_surfaces` enumera `TextAsset` + tabelas
+  `MonoBehaviour` (formato, idioma, `path_id`, bytes, slot ativo, grupos
+  paralelos) e grava `textSurfaces`/`uiLang` no `project.json`; `plan_extraction`
+  usa o mapa e escolhe o par primário/pivô. `monobehaviour_table.py` lê/escreve
+  tabela chave→idioma. `unity-extract*.py` ganharam branch tabular + `--ui-lang`.
+- **02 glossário**: candidatos por campo/domínio com `minCount` 1 p/ nomes
+  próprios; `aliases` e `translate:false` no schema, com normalização automática
+  pós-tradução (teclas `LB`/`LT`/`Shift` e siglas ficam intactas).
+- **03 tradução**: registros estruturados `{table,id,field,source,pivot}`, lote
+  por `id` (irmãos `name`/`description`/`detail` juntos), prompt bilíngue
+  zh+en (pivô só estrutural), retomada em `translate_resume.json` e memória
+  `sha1(table\0field\0source)` sem quebrar o `sha1(source)` legado.
+- **04 texturas**: `textureAssessment` marca OCR em lote como `skip` quando a UI
+  é 100% textual e não há textura de menu candidata.
+- **05 QA**: severidade `error`/`warning`/`info` com `error` bloqueando; CJK e
+  pontuação chinesa, `description`×`detail`, descrição duplicada e `keys`/`keys2`;
+  inglês residual com fronteira Unicode, `translate:false` ignorado e
+  `length-blowup` só em campo visual; `validate_patch` reextrai o `.assets` do
+  pacote e confere glifos PT-BR.
+- **06 build**: reinjeção nativa de `TextAsset` (XML compacto + padding no mesmo
+  tamanho) e `UITable`, árvore `patch/`, backup, MD5, `LEIA-ME_PTBR.txt` e
+  `build_manifest.json` (`table→id→field→{hash,qa_status,injected,occurrences}`);
+  `STATUS.md` derivado do manifesto.
+- **Validado no Bloody Spell**: 69 superfícies, 330 rótulos de UI, 12.583 strings
+  em 10 tabelas, `overflow 0`, MD5 `5d87a547…` igual ao artefato já testado no
+  jogo, auditoria `ok` (0 CJK / 0 divergência / fonte cobre acentos).
+- Pendente: `patch_font` (injeção de glifos) e parser genérico de `MonoBehaviour`.
 
 ## ✅ P0 — feito (v0.2.0, 8 tools, 10/10 testes)
 - `detect_engine(gameDir)` — Unreal / Unity / Godot / RPG Maker / Ren'Py / CryEngine / .pak genérico
@@ -122,9 +317,13 @@
 - Fallback legado `temp/workspace` quando não há projeto ativo; `migrateLegacy` copia sem mover.
 
 ## ⏳ P1 — próximo (fontes + atlas + difusão opcional)
-- `patch_font` (acentos ç/ã/õ — causa nº1 de ☐ em mods PT-BR)
+- `patch_font` — a **verificação** de cobertura já existe (`unity-validate-build.py`
+  lê `Font.m_CharacterRects`/cmap TTF e acusa `missing`); falta injetar glifos que
+  faltem no atlas (causa nº1 de ☐ em mods PT-BR).
 - Atlas de sprites (UI packada) + SD1.5/FLUX-inpaint opcional no ComfyUI para fundos complexos (LaMa segue padrão)
-- `translate_batch(lista)` com checkpoint/resume (p/ 8GB VRAM em milhares de texturas)
+- ~~`translate_batch(lista)` com checkpoint/resume~~ → **feito** em `translate_texts`
+  estruturado (`translate_resume.json`, lote por `id`); falta só o resume do lote
+  de **texturas** em milhares de imagens (hoje via `.done` do `batch_processor`).
 
 ## 🔮 P2 — avançado
 - Parsers nativos Unity (I2)/Godot/Ren'Py dentro das tools (hoje delegam p/ tools/)

@@ -1,0 +1,1 @@
+{"id":"UNITY_P001","scope":"engine","engine":"unity","match":{"table":"*","id":"*","field":"*","regex":"　","flags":"g"},"replace":" ","expected_hits":0,"reason":"Espaco ideografico (U+3000) herdado do chines desalinha a UI no slot EN.","created_at":"2026-11-28T01:56:10.509Z"}

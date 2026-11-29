@@ -1,8 +1,19 @@
-/** P0 — placeholders + glossario + validate_patch. */
+/** P0 — placeholders + glossario + QA estrutural + validate_patch do artefato. */
 import fs from "node:fs";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 import { PROJECT_ROOT } from "./config.js";
 import { projectContext, addNeedsReview, writeProjectStatus } from "./project-manager.js";
+import {
+  checkLiteralness,
+  classifyFieldDomain,
+  isKeyField,
+  isVisualField,
+  issueSeverity,
+  normalizeAliases,
+  normalizeGlossaryEntry,
+  wordBoundaryRegex,
+} from "./translation-guide.js";
 
 const TOKEN_RES = [
   /\{[0-9]+\}/g,                    // {0} {1} (C#/Unity/Unreal)
@@ -26,23 +37,315 @@ export function restorePlaceholders(text, tokens) {
   return String(text ?? "").replace(/(\d+)/g, (_, i) => tokens[Number(i)] ?? "");
 }
 
-export function loadGlossary(glossaryPath) {
-  const p = glossaryPath || path.join(PROJECT_ROOT, "glossary.json");
-  if (!fs.existsSync(p)) return { entries: [] };
-  try { return JSON.parse(fs.readFileSync(p, "utf8")); } catch { return { entries: [] }; }
+function readGlossaryFile(file) {
+  if (!file || !fs.existsSync(file)) return null;
+  try {
+    const doc = JSON.parse(fs.readFileSync(file, "utf8"));
+    const entries = Array.isArray(doc) ? doc : doc.entries;
+    return { ...doc, file, entries: (Array.isArray(entries) ? entries : []).map(normalizeGlossaryEntry) };
+  } catch {
+    return null;
+  }
 }
 
-/** Aplica glossario com protecao de placeholders. Retorna { text, applied }. */
-export function applyGlossary(text, glossaryPath) {
+/**
+ * Glossário efetivo = base global (`core/glossary.base.json`, alimentada por
+ * promote_fix) + glossário aprovado do projeto (este vence).
+ */
+export function loadGlossary(glossaryPath) {
+  const p = glossaryPath || path.join(PROJECT_ROOT, "glossary.json");
+  const own = readGlossaryFile(p);
+  const base = path.resolve(p) === path.resolve(PROJECT_ROOT, "core", "glossary.base.json")
+    ? null
+    : readGlossaryFile(path.join(PROJECT_ROOT, "core", "glossary.base.json"));
+  const merged = new Map();
+  for (const e of [...(base?.entries || []), ...(own?.entries || [])]) {
+    if (e?.source) merged.set(String(e.source).toLowerCase(), e);
+  }
+  const entries = [...merged.values()];
+  return { ...(own || { entries: [] }), baseFile: base?.file || null, entries };
+}
+
+/**
+ * Regras de QA em cascata: `core/qa_rules.json` -> `engines/<engine>/qa_rules.json`
+ * -> `projects/<slug>/05_review/qa_rules.json` (promovidas por `promote_fix`).
+ * Regras sem `suppress` adicionam checagem; com `suppress:true` silenciam falso
+ * positivo de um `checkType` (opcionalmente só quando `pattern` casa).
+ */
+export function loadQaRules(engine = "", projectSlug = "") {
+  const files = [path.join(PROJECT_ROOT, "core", "qa_rules.json")];
+  if (engine) files.push(path.join(PROJECT_ROOT, "engines", engine, "qa_rules.json"));
+  if (projectSlug) files.push(path.join(PROJECT_ROOT, "projects", projectSlug, "05_review", "qa_rules.json"));
+  const rules = [];
+  const used = [];
+  for (const file of files) {
+    let doc = null;
+    try { doc = JSON.parse(fs.readFileSync(file, "utf8")); } catch { doc = null; }
+    if (!doc) continue;
+    const list = Array.isArray(doc) ? doc : doc.rules;
+    if (!Array.isArray(list)) continue;
+    used.push(file);
+    for (const rule of list) {
+      if (!rule || typeof rule !== "object") continue;
+      rules.push({ ...rule, id: String(rule.id || `QA${rules.length + 1}`), file });
+    }
+  }
+  return { rules, files: used };
+}
+
+const ruleRegex = (rule, flags = "iu") => {
+  try { return rule?.pattern ? new RegExp(String(rule.pattern), flags) : null; } catch { return null; }
+};
+
+function ruleAppliesToRecord(rule, record) {
+  const when = rule?.when || {};
+  if (when.fieldIsKey === true && !isKeyField(String(record?.field ?? ""))) return false;
+  if (when.translateFalse === true && record?.translate !== false) return false;
+  if (when.field && String(record?.field ?? "") !== String(when.field)) return false;
+  if (when.table && String(record?.table ?? "") !== String(when.table)) return false;
+  const re = ruleRegex(rule);
+  if (!re) return true;
+  return re.test(String(record?.source ?? "")) || re.test(String(record?.translation ?? ""));
+}
+
+/** Remove issues silenciados por regras `suppress` (falsos positivos conhecidos). */
+export function suppressQaIssues(issues = [], records = [], rules = []) {
+  const suppressors = rules.filter((r) => r && r.suppress === true);
+  if (!suppressors.length) return { issues, suppressed: [] };
+  const kept = [];
+  const suppressed = [];
+  for (const issue of issues) {
+    const record = records.find((r) => String(r?.table ?? "") === String(issue.table ?? "")
+      && String(r?.id ?? "") === String(issue.id ?? "")
+      && String(r?.field ?? "") === String(issue.field ?? "")) || {};
+    const hit = suppressors.find((rule) => (String(rule.checkType || "*") === "*" || rule.checkType === issue.kind)
+      && ruleAppliesToRecord(rule, record));
+    if (hit) suppressed.push({ ...issue, suppressed_by: hit.id });
+    else kept.push(issue);
+  }
+  return { issues: kept, suppressed };
+}
+
+/** Checagens extras declaradas em qa_rules (checkType + pattern, sem suppress). */
+export function runExtraQaRules(records = [], rules = []) {
+  const issues = [];
+  for (const rule of rules) {
+    if (!rule || rule.suppress === true) continue;
+    const re = ruleRegex(rule);
+    if (!re) continue;
+    for (const record of records) {
+      const text = String(record?.translation ?? "");
+      if (!text) continue;
+      if (!ruleAppliesToRecord(rule, record)) continue;
+      if (!re.test(text)) continue;
+      issues.push({
+        kind: String(rule.checkType || "custom"),
+        severity: ["error", "warning", "info"].includes(rule.severity) ? rule.severity : "warning",
+        table: String(record.table ?? ""), id: String(record.id ?? ""), field: String(record.field ?? ""),
+        detail: `Regra ${rule.id}: ${rule.reason || "padrão proibido"}`,
+        rule: rule.id,
+      });
+    }
+  }
+  return issues;
+}
+
+/**
+ * Aplica glossario com protecao de placeholders e normalizacao de aliases.
+ * Respeita `translate:false` (LB, Shift, nomes invariáveis) e escopo por campo/dominio.
+ * Retorna { text, applied, normalized }.
+ */
+export function applyGlossary(text, glossaryPath, opts = {}) {
   const { entries } = loadGlossary(glossaryPath);
+  const field = String(opts.field ?? "");
+  const domain = opts.domain || classifyFieldDomain(field, opts.table || "");
+  const scoped = entries.filter((e) => {
+    if (!e.scopeDomain) return true;
+    return e.scopeDomain === domain;
+  });
   const { protected: prot, tokens } = protectPlaceholders(text);
   let out = prot, applied = [];
-  for (const e of entries) {
-    if (!e.translate || !e.source) continue;
-    const re = new RegExp(`\\b${e.source.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "g");
+  for (const e of scoped) {
+    if (e.translate === false || !e.source) continue;
+    const re = wordBoundaryRegex(e.source, "gu");
     if (re.test(out)) { out = out.replace(re, e.target); applied.push(e.source); }
   }
-  return { text: restorePlaceholders(out, tokens), applied };
+  const aliased = normalizeAliases(restorePlaceholders(out, tokens), scoped.filter((e) => e.translate !== false));
+  return { text: aliased.text, applied, normalized: aliased.replaced };
+}
+
+// ---------------- QA estrutural (Etapa 5) ----------------
+
+const DESC_FIELD_RE = /(desc|detail|tooltip|effect|flavor|descri)/i;
+const NUM_RE = /-?\d+(?:[.,]\d+)?%?/g;
+
+const normText = (s) => String(s ?? "").toLowerCase().replace(/\s+/g, " ").trim();
+const tokensOf = (s) => new Set(normText(s).replace(/[^\p{L}\p{N} ]/gu, " ").split(/\s+/).filter((w) => w.length > 2));
+
+function tokenOverlap(a, b) {
+  const A = tokensOf(a), B = tokensOf(b);
+  if (!A.size || !B.size) return 1;
+  let hit = 0;
+  for (const w of A) if (B.has(w)) hit++;
+  return hit / Math.max(A.size, B.size);
+}
+
+/**
+ * Checks estruturais obrigatorios (independem de LLM):
+ *  1. CJK/pontuacao chinesa residual no texto traduzido;
+ *  2. divergencia numerica/semantica entre description e detail do mesmo id;
+ *  3. descricao traduzida duplicada entre ids distintos com originais diferentes;
+ *  4. formato inconsistente nas colunas de teclas (keys/keys2).
+ * `records`: [{table, id, field, source, translation, kind}]
+ */
+export function checkStructural(records = [], opts = {}) {
+  const issues = [];
+  const groups = new Map();
+  for (const r of records) {
+    if (!r || r.translation == null) continue;
+    if (r.skipQa === true) continue;
+    const table = String(r.table ?? "");
+    const id = String(r.id ?? "");
+    const field = String(r.field ?? "");
+    const source = String(r.source ?? "");
+    const translation = String(r.translation ?? "");
+    if (!translation.trim()) continue;
+    const srcHasCjk = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/.test(source);
+    if (!srcHasCjk && /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff。，、；：“”‘’！？]/.test(translation)) {
+      issues.push({ kind: "cjk-residual", severity: "error", table, id, field, detail: "CJK/pontuação chinesa sobrou na string traduzida." });
+    }
+    const key = `${table}\u0000${id}`;
+    if (!groups.has(key)) groups.set(key, { table, id, fields: [] });
+    groups.get(key).fields.push({ field, source, translation, kind: r.kind || "" });
+  }
+
+  // 2) descricao x detalhe do mesmo registro
+  for (const g of groups.values()) {
+    const descs = g.fields.filter((f) => DESC_FIELD_RE.test(f.field) && isVisualField(f.field, f.kind));
+    if (descs.length < 2) continue;
+    const nums = descs.map((d) => ({ field: d.field, values: (d.translation.match(NUM_RE) || []).sort().join("|") }));
+    for (let i = 1; i < nums.length; i++) {
+      if (nums[i].values !== nums[0].values) {
+        issues.push({
+          kind: "numeric-divergence", severity: "warning", table: g.table, id: g.id, field: nums[i].field,
+          detail: `Números divergem entre '${nums[0].field}' (${nums[0].values || "—"}) e '${nums[i].field}' (${nums[i].values || "—"}).`,
+        });
+      }
+    }
+    for (let i = 1; i < descs.length; i++) {
+      const short = descs[0].translation, long = descs[i].translation;
+      if (short.length > 20 && long.length > 20 && tokenOverlap(short, long) < 0.15) {
+        issues.push({
+          kind: "semantic-divergence", severity: "warning", table: g.table, id: g.id, field: descs[i].field,
+          detail: `'${descs[0].field}' e '${descs[i].field}' do mesmo id falam de coisas diferentes.`,
+        });
+      }
+    }
+  }
+
+  // 3) mesma traducao de descricao em ids diferentes com originais diferentes
+  const byTranslation = new Map();
+  for (const r of records) {
+    if (!r || r.translation == null) continue;
+    if (!DESC_FIELD_RE.test(String(r.field ?? ""))) continue;
+    const t = normText(r.translation);
+    if (t.length < 12) continue;
+    if (!byTranslation.has(t)) byTranslation.set(t, []);
+    byTranslation.get(t).push({ table: String(r.table ?? ""), id: String(r.id ?? ""), field: String(r.field ?? ""), source: normText(r.source) });
+  }
+  for (const [translation, rows] of byTranslation) {
+    const ids = new Set(rows.map((r) => `${r.table}\u0000${r.id}`));
+    if (ids.size < 2) continue;
+    const sources = new Set(rows.map((r) => r.source));
+    if (sources.size < 2) continue;
+    issues.push({
+      kind: "duplicate-description", severity: "error", table: rows[0].table, id: rows[0].id, field: rows[0].field,
+      detail: `Mesma descrição traduzida em ${ids.size} ids diferentes (ex.: ${[...ids].slice(0, 3).map((k) => k.split("\u0000")[1]).join(", ")}): "${translation.slice(0, 60)}"`,
+    });
+  }
+
+  // 4) colunas de teclas: formato tem de ser consistente
+  const keyGroups = new Map();
+  for (const r of records) {
+    if (!r || !isKeyField(String(r.field ?? ""))) continue;
+    if (r.translation == null) continue;
+    const gkey = `${r.table ?? ""}\u0000${r.field ?? ""}`;
+    if (!keyGroups.has(gkey)) keyGroups.set(gkey, []);
+    keyGroups.get(gkey).push({ table: String(r.table ?? ""), id: String(r.id ?? ""), field: String(r.field ?? ""), source: String(r.source ?? ""), translation: String(r.translation ?? "") });
+  }
+  for (const rows of keyGroups.values()) {
+    const shapes = new Set();
+    for (const r of rows) {
+      const t = r.translation.trim();
+      if (!t) continue;
+      const shape = /^[A-Z0-9+/#\-]{1,8}(\s?[/+]\s?[A-Z0-9]{1,8})?$/.test(t) ? "token"
+        : /^[A-Za-zÀ-ÿ0-9 ]{1,16}$/.test(t) ? "label" : "prose";
+      shapes.add(shape);
+      if (shape === "prose" || /[áàâãéêíóôõúüçÁÀÂÃÉÊÍÓÔÕÚÜÇ]/.test(t) || t.length > 24) {
+        issues.push({
+          kind: "keys-format", severity: "warning", table: rows[0].table, id: r.id, field: r.field,
+          detail: `Coluna de teclas com valor fora do padrão: "${t.slice(0, 40)}" (origem "${r.source.slice(0, 40)}").`,
+        });
+      }
+    }
+    if (shapes.has("token") && shapes.has("label")) {
+      issues.push({
+        kind: "keys-format", severity: "warning", table: rows[0].table, id: rows[0].id, field: rows[0].field,
+        detail: `Mescla tokens crus e rótulos traduzidos na mesma coluna de teclas (${[...shapes].join(", ")}).`,
+      });
+    }
+  }
+
+  return summarizeIssues(issues);
+}
+
+/** Contagem por severidade + `ok` (só erro bloqueia). */
+export function summarizeIssues(issues = []) {
+  const withSeverity = issues.map((i) => ({ ...i, severity: i.severity || issueSeverity(i.kind) }));
+  const summary = { errors: 0, warnings: 0, infos: 0 };
+  for (const i of withSeverity) {
+    if (i.severity === "error") summary.errors++;
+    else if (i.severity === "info") summary.infos++;
+    else summary.warnings++;
+  }
+  return { ok: summary.errors === 0, issues: withSeverity, summary };
+}
+
+/** QA de pares com metadados: literalidade (por campo) + checks estruturais. */
+export function reviewPairs(pairs = [], opts = {}) {
+  const literal = [];
+  pairs.forEach((p, index) => {
+    const entry = opts.glossaryMap?.get(String(p.source ?? "").toLowerCase());
+    const issues = checkLiteralness(p.source, p.translation, {
+      ...opts,
+      field: p.field,
+      kind: p.kind,
+      translate: p.translate ?? entry?.translate,
+    });
+    if (issues.length) literal.push({ index, source: p.source, translation: p.translation, field: p.field, id: p.id, table: p.table, issues: issues.map((i) => ({ ...i, severity: i.severity || issueSeverity(i.kind) })) });
+  });
+  const structural = checkStructural(pairs, opts);
+  let flat = [
+    ...literal.flatMap((f) => f.issues.map((i) => ({ ...i, table: f.table, id: f.id, field: f.field }))),
+    ...structural.issues,
+  ];
+  // Regras declarativas (core/engines/projeto): silenciam falso positivo ou
+  // adicionam checagem sem alterar o código do MCP.
+  const rules = opts.qaRules || [];
+  let suppressed = [];
+  let flagged = literal;
+  if (rules.length) {
+    const applied = suppressQaIssues(flat, pairs, rules);
+    flat = applied.issues;
+    suppressed = applied.suppressed;
+    const gone = new Set(applied.suppressed.map((i) => `${i.table}\u0000${i.id}\u0000${i.field}\u0000${i.kind}`));
+    flagged = literal
+      .map((f) => ({ ...f, issues: f.issues.filter((i) => !gone.has(`${f.table}\u0000${f.id}\u0000${f.field}\u0000${i.kind}`)) }))
+      .filter((f) => f.issues.length);
+    flat = [...flat, ...runExtraQaRules(pairs, rules)];
+  }
+  const structuralKept = flat.filter((i) => (structural.issues || []).some((s) => s.kind === i.kind && s.detail === i.detail));
+  return { flagged, structural: structuralKept.length ? structuralKept : structural.issues, suppressed, ...summarizeIssues(flat) };
 }
 
 /**
@@ -101,6 +404,10 @@ export function toolValidatePatch(workDir, opts = {}) {
     checked++;
     const raw = fs.readFileSync(f, "utf8");
     const { tokens } = protectPlaceholders(raw);
+    // 0. CJK/pontuação chinesa sobrando num arquivo que deveria estar em PT-BR
+    if (/[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff。，、；：“”‘’！？]/.test(raw)) {
+      issues.push({ file: path.basename(f), kind: "cjk-residual", detail: "Caractere CJK/pontuação chinesa no texto traduzido." });
+    }
     // 1. placeholders órfãos (marcador sem par em tags <>)
     const opens = (raw.match(/<(color|b|i|size)[^>]*>/gi) || []).length;
     const closes = (raw.match(/<\/(color|b|i|size)>/gi) || []).length;
@@ -134,22 +441,122 @@ export function toolValidatePatch(workDir, opts = {}) {
     }
     void tokens;
   }
-  // Fila unificada: problemas de QA entram em 05_review/needs_review.json.
-  const queueable = issues.filter((i) => ["tag-mismatch", "placeholder-mismatch", "glossary-divergence", "calque", "pt-pt"].includes(i.kind));
+  // Severidade obrigatória: erro bloqueia, aviso informa, info contextualiza.
+  const typed = issues.map((i) => ({ severity: issueSeverity(i.kind), ...i }));
+  const errors = typed.filter((i) => i.severity === "error");
+  const warnings = typed.filter((i) => i.severity === "warning");
+  // 7. artefato final: reextrai o .assets empacotado em 06_build (contagem, CJK, fonte)
+  const artifact = opts.auditBuild === false
+    ? { skipped: true, reason: "auditBuild=false" }
+    : auditBuiltPackage(ctx, opts);
+  let fontRecommendation = null;
+  if (artifact?.fontCoverage && ["partial", "missing"].includes(artifact.fontCoverage.status)) {
+    const font = artifact.fontCoverage;
+    fontRecommendation = fontPatchHint(font, ctx.slug);
+    typed.push({
+      file: "fonte-do-jogo", kind: "font-glyph-missing", severity: "error",
+      detail: font.status === "partial"
+        ? `Fonte sem glifos para: ${font.missing} (${font.font})`
+        : `Nenhuma fonte do jogo cobre acentos PT-BR (${font.chars})`,
+      suggestedAction: fontRecommendation,
+    });
+    errors.push(typed[typed.length - 1]);
+  }
+  // Fila unificada: entra o que exige ação humana (não informação).
+  const queueable = typed.filter((i) => ["tag-mismatch", "placeholder-mismatch", "glossary-divergence", "calque", "pt-pt", "cjk-residual", "font-glyph-missing"].includes(i.kind));
   if (!ctx.legacy && queueable.length) {
     addNeedsReview(ctx.slug, queueable.map((i) => ({
-      type: "text", reason: i.kind, path: path.join(dir, i.file),
+      type: "text", reason: i.kind, path: i.file ? path.join(dir, i.file) : dir,
       original: i.detail, current: i.file,
     })));
     writeProjectStatus(ctx.slug);
   }
+  const artifactFailed = artifact?.ok === false;
   return {
-    ok: issues.length === 0, project: ctx.slug, checkedFiles: checked, maxGrowth,
-    message: issues.length === 0 ? `OK: ${checked} arquivos de texto validados.` : `${issues.length} problema(s) em ${checked} arquivos.`,
-    issues: issues.slice(0, 50),
+    ok: errors.length === 0 && !artifactFailed,
+    project: ctx.slug, checkedFiles: checked, maxGrowth,
+    message: errors.length || artifactFailed
+      ? `${errors.length} erro(s)${artifactFailed ? " + artefato reprovado" : ""} em ${checked} arquivos.`
+      : `OK: ${checked} arquivos de texto validados (${warnings.length} aviso(s)).`,
+    summary: { errors: errors.length, warnings: warnings.length, infos: typed.length - errors.length - warnings.length },
+    issues: typed.slice(0, 50),
     queued: queueable.length,
+    artifact: artifact ? {
+      ran: !artifact.skipped,
+      ok: artifact.ok,
+      skipped: artifact.skipped,
+      reason: artifact.reason,
+      expectedRecords: artifact.expectedRecords,
+      injectedFound: artifact.injectedFound,
+      cjk: artifact.checks?.cjk?.count,
+      missing: artifact.checks?.structure?.missingTotal,
+      fontCoverage: artifact.fontCoverage,
+      fontRecommendation,
+      auditFile: artifact.auditFile,
+    } : null,
     glossary: loadGlossary(glossaryPath).entries?.length ?? 0,
   };
+}
+
+/** Ação recomendada quando o validate_patch acusa glifos PT-BR ausentes na fonte. */
+export function fontPatchHint(font, slug) {
+  const what = font?.missing || font?.chars || "os acentos PT-BR";
+  const project = slug ? `"${slug}"` : "projectSlug";
+  return `Rodar patch_font(${project}) para injetar ${what} na fonte do jogo e repetir validate_patch.`;
+}
+
+/** Python do projeto (venv ou PATH) — mesma escolha dos scripts de textura. */
+function pickPython() {
+  for (const p of [
+    path.join(PROJECT_ROOT, "tools", "env", "Scripts", "python.exe"),
+    path.join(PROJECT_ROOT, "tools", "env", "bin", "python"),
+  ]) if (fs.existsSync(p)) return p;
+  return process.platform === "win32" ? "python" : "python3";
+}
+
+/**
+ * validate_patch do artefato: roda scripts/unity-validate-build.py no 06_build.
+ * Reextrai as tabelas do .assets patchado e confere manifesto, CJK, estrutura e
+ * cobertura de glifos acentuados da fonte do jogo. Sem .assets, apenas pula.
+ */
+export function auditBuiltPackage(ctx, opts = {}) {
+  const buildDir = ctx.dirs.build;
+  if (!buildDir || !fs.existsSync(buildDir)) return { skipped: true, reason: "sem 06_build" };
+  const found = [];
+  const walk = (dir, depth = 4) => {
+    if (depth < 0) return;
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) walk(p, depth - 1);
+      else if (e.name.endsWith(".assets") || e.name === "globalgamemanagers") found.push(p);
+    }
+  };
+  try { walk(buildDir); } catch { /* pasta ilegível */ }
+  if (!found.length) return { skipped: true, reason: "sem .assets em 06_build" };
+  const manifest = path.join(buildDir, "build_manifest.json");
+  const outJson = path.join(ctx.dirs.review, "artifact_audit.json");
+  const args = [path.join(PROJECT_ROOT, "scripts", "unity-validate-build.py"),
+    "--build", buildDir, "--json", outJson];
+  if (fs.existsSync(manifest)) args.push("--manifest", manifest);
+  if (opts.uiLang) args.push("--ui-lang", String(opts.uiLang));
+  // Fonte: pasta do jogo por padrão (TTF/OTF em StreamingAssets) + Font assets.
+  let fontDir = opts.fontDir;
+  if (!fontDir) {
+    try { fontDir = JSON.parse(fs.readFileSync(ctx.dirs.projectJson, "utf8")).gameDir || ""; } catch { fontDir = ""; }
+  }
+  if (fontDir) args.push("--font-dir", String(fontDir));
+  const r = spawnSync(pickPython(), args, { encoding: "utf8", cwd: PROJECT_ROOT, timeout: 30 * 60 * 1000 });
+  const outFile = fs.existsSync(outJson) ? outJson : null;
+  let parsed = null;
+  if (outFile) {
+    try { parsed = JSON.parse(fs.readFileSync(outFile, "utf8")); } catch { /* saída ilegível */ }
+  }
+  if (!parsed) {
+    return { skipped: false, ok: false, reason: `auditoria falhou (exit ${r.status ?? "?"}): ${((r.stderr || "") + (r.stdout || "")).slice(-400)}` };
+  }
+  parsed.skipped = false;
+  parsed.auditFile = outFile;
+  return parsed;
 }
 
 /** Checagem de cobertura: alerta sobre superficies de texto que o plano atual ignora. */

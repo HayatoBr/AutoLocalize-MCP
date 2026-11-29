@@ -35,6 +35,8 @@ export const CONFIG = {
   // ---- Tradução de texto (Ollama local) ----
   // Modelo de TEXTO: qwen3.5:9b (confirmado instalado). Visão fica na tool externa.
   translateModel: process.env.TRANSLATE_MODEL || "qwen3.5:9b",
+  // Fase 1 do pipeline (rascunho fiel); a Fase 2 usa translateModel.
+  translateDraftModel: process.env.TRANSLATE_DRAFT_MODEL || "ali6parmak/hy-mt1.5:latest",
   ollamaHost: process.env.OLLAMA_HOST || "http://127.0.0.1:11434",
 
   // ---- Ferramentas externas opcionais ----

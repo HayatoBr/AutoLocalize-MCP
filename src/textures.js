@@ -19,7 +19,8 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { CONFIG, PROJECT_ROOT } from "./config.js";
 import { buildGlossaryPrompt, buildGlossaryCandidates } from "./translation-guide.js";
-import { projectContext, addNeedsReview, touchProject, writeProjectStatus, PROJECTS_DIR, readActiveSlug } from "./project-manager.js";
+import { projectContext, addNeedsReview, touchProject, writeProjectStatus, projectSummary, PROJECTS_DIR, readActiveSlug } from "./project-manager.js";
+import { assessTextUiSurfaces } from "./extract-plan.js";
 
 const TEX_DIR = path.join(PROJECT_ROOT, "scripts", "textures");
 const STYLE_MODES = ["auto", "ui_clean", "art_phrase", "art_title"];
@@ -231,6 +232,7 @@ export async function toolTranslateTexturesBatch(manifestPath, outputDir, opts =
       projectSlug,
     });
   }
+  const assessment = texturePlanFor(projectSlug);
   const out = outputDir || ctx.dirs.pt;
   fs.mkdirSync(out, { recursive: true });
   const mode = normalizeStyleMode(opts.styleMode);
@@ -261,7 +263,12 @@ export async function toolTranslateTexturesBatch(manifestPath, outputDir, opts =
     touchProject(ctx.slug);
     writeProjectStatus(ctx.slug);
   }
-  return { ok: r.status === 0, project: ctx.slug, out, styleMode: mode, glossaryPrepass, summaryPath, summaryKeys: summary ? Object.keys(summary).length : 0, partial: r.status === 3 };
+  return {
+    ok: r.status === 0, project: ctx.slug, out, styleMode: mode, glossaryPrepass, summaryPath,
+    summaryKeys: summary ? Object.keys(summary).length : 0, partial: r.status === 3,
+    ocrAssessment: assessment,
+    ocrSkipped: assessment.textual && items.length === 0 ? assessment.reason : null,
+  };
 }
 
 /** import_canva_texture interno: converte export do Canva em asset (PIL, sem projeto externo). */
@@ -400,6 +407,21 @@ export function textureComfySetup(opts = {}) {
   } catch {
     throw new Error(`setup_comfy_models falhou: ${((r.stderr || "") + (r.stdout || "")).slice(-1000)}`);
   }
+}
+
+/**
+ * Plano de textura do projeto: se a UI é textual e não há textura de menu
+ * candidata, o OCR em lote é dispensável (evita processar milhares de imagens).
+ */
+export function texturePlanFor(projectSlug) {
+  const ctx = projectContext(projectSlug);
+  let surfaces = null;
+  try { surfaces = JSON.parse(fs.readFileSync(ctx.dirs.projectJson, "utf8")).textSurfaces || null; } catch { surfaces = null; }
+  const summary = ctx.legacy ? { texturesOriginal: 0 } : projectSummary(ctx.slug);
+  return {
+    project: ctx.slug,
+    ...assessTextUiSurfaces(surfaces, { candidateTextures: summary.texturesOriginal }),
+  };
 }
 
 export function textureToolInfo() {
