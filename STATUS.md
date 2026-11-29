@@ -1,6 +1,23 @@
 # AutoLocalize-MCP — STATUS
 
-**Versão:** 0.16.0 · **Tools MCP:** 27 · **Testes:** 73/73 (`npm test`, sem GPU)
+**Versão:** 0.17.0 · **Tools MCP:** 27 · **Testes:** 75/75 (`npm test`, sem GPU)
+**v0.17.0:** três superfícies que ficavam fora do pipeline entraram nele.
+(1) **Literais do `Assembly-CSharp.dll`**: as 11 dicas da tela de carregamento,
+    o popup `Archive sync succeeded!` e os atalhos do tutorial (`' Next`/`' End`)
+    são literais C# em UTF-16 no heap `#US` da metadata — nenhum extrator os
+    via. `scripts/unity-dll-strings.py list|apply` reescreve no **mesmo
+    tamanho** (token `ldstr` = offset absoluto no heap; sobra vira espaço) a
+    partir de `05_review/dll_strings_pt.json`, com `verify` relendo o arquivo.
+(2) **Fontes no pacote**: o atlas bitmap não tem `â ã ç ô õ` e guarda os
+    acentos na célula CJK (`Essê ncia`, `Dem nio`); o `build_offset_patch` roda
+    `patch_font` no `.assets` do build e o `.assets` cresce ~79 MB, viajando
+    inteiro em `files/` como `replace_file` (o applier confere `orig_md5`).
+(3) **Tabela de UI sem abreviação**: `Contr.`/`Inim.` viraram `Controles`/
+    `Inimigo` (a coluna cresce sem deslocar offsets) e outras 35 entradas
+    ganharam o texto completo. `npm test` 75/75; `emit`/`apply` revalidados no
+    jogo real (1.379/1.379 trechos, 1 arquivo substituído, 0 falhas, 145
+    arquivos com MD5 igual ao build; fontes sem glifo faltando nem métrica
+    desalinhada).
 **v0.16.0:** tabela de UI do `.assets` (menu/opções/minigames, `zh/en/ja`) passa
 a ser traduzida: `scripts/unity-l10n-table.py` + `05_review/ui_table_pt.json`
 (319 chaves), aplicada pelo `build_offset_patch` antes do diff e com o tamanho

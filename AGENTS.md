@@ -1,4 +1,4 @@
-# Regras de Execução Autônoma — AutoLocalize-MCP (v0.14.7+)
+# Regras de Execução Autônoma — AutoLocalize-MCP (v0.17.0+)
 
 O usuário **não** fará revisão manual de glossário nem edição de strings: ele só
 roda o teste final dentro do jogo. Execute o pipeline abaixo do início ao fim,
@@ -207,7 +207,10 @@ projects/<slug>/
     applier localiza o jogo sozinho (registro da Steam + `libraryfolders.vdf`,
     filtro `--game`, `--list-games`, escape `--game-dir`/`--steam-root`).
     Substitui distribuir a árvore inteira (~6,4 GB no Bloody Spell → ~208 KB,
-    144 arquivos verificados por MD5 contra o build).
+    144 arquivos verificados por MD5 contra o build). Arquivo que o diff não
+    representa (cresce de tamanho) sai como entrada `replace_file`, com
+    `orig_md5`/`md5`, e viaja inteiro em `files/<caminho>`; o applier confere o
+    MD5 do original antes de copiar e é idempotente.
 19c. **Tabela de UI do `.assets` (menu/opções/minigames).** Boa parte do que o
     jogador vê fora do diálogo não é `TextAsset` nem rótulo de cena: é uma
 tabela `MonoBehaviour` serializada no `resources.assets`, com uma string por
@@ -217,8 +220,27 @@ muda nada na tela. `scripts/unity-l10n-table.py` lê (`dump`) e reescreve
 (`apply --column 1`) essa tabela a partir de
 `05_review/ui_table_pt.json` (chave → PT); o `build_offset_patch` aplica o mapa
 sobre `06_build/patch/<Data>/resources.assets` antes do diff, e a reescrita
-**preserva o tamanho do objeto** (padding) para não deslocar os offsets das
-demais tabelas. Sangue do patch: `Oficina`, `Ajustes`, `Ranking`, `Entrar`.
+    **preserva o tamanho do objeto** (padding) para não deslocar os offsets das
+demais tabelas. Chave sem tradução no mapa continua em inglês; não abrevie
+    (`Contr.`, `Inim.`) para caber — a coluna cresce sem deslocar nada porque a
+    reescrita recria o objeto e a árvore é comparada inteira no emit. Sangue do
+    patch: `Oficina`, `Ajustes`, `Ranking`, `Entrar`, `Controles`, `Inimigo`.
+19d. **Literais do `Assembly-CSharp.dll` + fontes no mesmo pacote.** Três
+    superfícies ficavam fora de `TextAsset`/tabela/rótulo de cena: as 11 dicas da
+    tela de carregamento (`Tip: …`), o popup `Archive sync succeeded!` e os
+    atalhos do tutorial (`' Next`/`' End`) são literais C# em UTF-16 no heap
+    `#US` da metadata; e o atlas bitmap do jogo não tem `â ã ç ô õ`, com os
+    acentos existentes na célula CJK ("Essê ncia", "Dem nio").
+    `scripts/unity-dll-strings.py list|apply` reescreve os literais **no mesmo
+    tamanho** (o token `ldstr` é offset absoluto no `#US`, então crescer
+    deslocaria todos os seguintes; a sobra vira espaço) a partir de
+    `05_review/dll_strings_pt.json`; `apply` recusa tradução mais longa e confere
+    relendo o arquivo (`verify`). O `build_offset_patch` copia o DLL **pristino**
+    para `06_build/_backup_jogo_original/Managed/`, aplica o mapa no build e roda
+    `patch_font` sobre `06_build/patch/<Data>/resources.assets` (com o `.resS`
+    ao lado, removido depois). Como o atlas bitmap passa a ser inline, o
+    `resources.assets` cresce (~79 MB no Bloody Spell) e vai **inteiro** em
+    `files/` como `replace_file` — um diff por trecho viraria o arquivo todo.
     O emit **recusa** origem não pristina (sonda de amostras ZH × traduzidas no
     `.assets`; status `ja-traduzido`/`duvidoso`/`irreconhecivel` → exit 3, sem
     manifesto), porque backup de jogo já patchado gera patch inútil para quem tem
@@ -228,7 +250,10 @@ demais tabelas. Sangue do patch: `Oficina`, `Ajustes`, `Ranking`, `Entrar`.
     glifos (`ç ã õ á é …`) nos arquivos de fonte do jogo
     (`W_FONT_MISSING_GLYPH` quando faltar, com `suggestedAction` recomendando a
     tool de correção).
-21. **Glifo ausente = `patch_font` imediato, sem pausar.** Se o
+21. **Glifo ausente = `patch_font` imediato, sem pausar.** Desde a v0.17.0 o
+    `build_offset_patch` já roda `patch_font` sobre o `.assets` do build (é o que
+    põe `â ã ç ô õ` e a métrica da letra base no pacote entregue); rode a tool
+    manualmente só para o preview de `06_build/` fora do pacote. Se o
     `validate_patch` devolver `artifact.fontCoverage.status` `partial`/`missing`
     (issue `font-glyph-missing`), rode `patch_font(projectSlug)` — a tool chama
     `scripts/unity-patch-font.py`, injeta os acentos nas fontes do jogo (TTF

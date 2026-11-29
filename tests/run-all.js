@@ -1975,6 +1975,51 @@ function runPy(code, args = []) {
   assert(r.status === 0, (r.stdout || "") + (r.stderr || ""));
   ok("tabela de UI do assets (parseia zh/en/ja, troca a coluna en e é idempotente)");
 }
+// 74. literais UTF-16 do Assembly-CSharp.dll (heap #US) no mesmo tamanho
+{
+  const { spawnSync } = await import("node:child_process");
+  const py = process.platform === "win32" ? ["py", "-3"] : ["python3"];
+  const r = spawnSync(py[0], [...py.slice(1), path.join(root, "scripts", "unity-dll-strings.py"), "selftest"],
+    { encoding: "utf8", cwd: root });
+  assert(r.status === 0, (r.stdout || "") + (r.stderr || ""));
+  ok("literais do Assembly-CSharp.dll (heap #US, mesmo tamanho, padding e traducao longa)");
+}
+// 75. patch de offsets: arquivo entregue inteiro (replace_file) confere MD5 e copia
+{
+  const { spawnSync } = await import("node:child_process");
+  const dir = path.join(root, "temp", "offset-fullfile");
+  fs.rmSync(dir, { recursive: true, force: true });
+  const game = path.join(dir, "jogo", "MeuJogo_Data");
+  fs.mkdirSync(game, { recursive: true });
+  fs.mkdirSync(path.join(dir, "proj", "03_translated"), { recursive: true });
+  const orig = Buffer.concat([Buffer.from("HEAD"), Buffer.alloc(16, 0x20)]);
+  const bigger = Buffer.concat([orig, Buffer.from("FONTE-PATCH")]);
+  fs.writeFileSync(path.join(game, "resources.assets"), orig);
+  const build = path.join(dir, "build", "MeuJogo_Data");
+  fs.mkdirSync(build, { recursive: true });
+  fs.writeFileSync(path.join(build, "resources.assets"), bigger);
+  const py = process.platform === "win32" ? ["py", "-3"] : ["python3"];
+  const script = path.join(root, "scripts", "unity-offset-patch.py");
+  const run = (args) => spawnSync(py[0], [...py.slice(1), script, ...args], { encoding: "utf8", cwd: root });
+  const out = path.join(dir, "patch");
+  fs.mkdirSync(path.join(out, "files", "MeuJogo_Data"), { recursive: true });
+  const manifest = path.join(out, "patch_offsets.jsonl");
+  const r1 = run(["emit", "--project", path.join(dir, "proj"), "--out", manifest,
+    "--build-dir", path.join(dir, "build"), "--orig-dir", path.join(dir, "jogo"),
+    "--rel", "MeuJogo_Data", "--full-file", "MeuJogo_Data/resources.assets"]);
+  assert(r1.status === 0, (r1.stdout || "") + (r1.stderr || ""));
+  fs.copyFileSync(path.join(build, "resources.assets"), path.join(out, "files", "MeuJogo_Data", "resources.assets"));
+  const r2 = run(["apply", "--manifest", manifest, "--game-dir", path.join(dir, "jogo")]);
+  assert(r2.status === 0 && /"files_replaced": 1/.test(r2.stdout || ""), (r2.stdout || "") + (r2.stderr || ""));
+  assert(fs.readFileSync(path.join(game, "resources.assets")).equals(bigger), "deveria copiar o arquivo do pacote");
+  const r3 = run(["apply", "--manifest", manifest, "--game-dir", path.join(dir, "jogo")]);
+  assert(r3.status === 0 && /"unchanged": 1/.test(r3.stdout || ""), r3.stdout || "");
+  fs.writeFileSync(path.join(game, "resources.assets"), Buffer.from("outro-build"));
+  const r4 = run(["apply", "--manifest", manifest, "--game-dir", path.join(dir, "jogo")]);
+  assert(r4.status === 1, "deveria recusar arquivo que nao e o original");
+  fs.rmSync(dir, { recursive: true, force: true });
+  ok("patch de offsets entrega o .assets inteiro (replace_file) e confere o MD5");
+}
 // limpeza dos projetos de teste
 {
   const pmc = await import("../src/project-manager.js");
@@ -1984,9 +2029,9 @@ function runPy(code, args = []) {
     }
   }
   fs.rmSync(path.join(root, "temp", "mem-test.json"), { force: true });
-  for (const d of ["gameA", "gameB", "fake-unity-proj", "scene-game"]) fs.rmSync(path.join(root, "temp", d), { recursive: true, force: true });
+      for (const d of ["gameA", "gameB", "fake-unity-proj", "scene-game", "offset-fullfile"]) fs.rmSync(path.join(root, "temp", d), { recursive: true, force: true });
   pmc.clearActive();
 }
-const TOTAL = 73;
+const TOTAL = 75;
 assert.strictEqual(pass, TOTAL, `esperava ${TOTAL} testes, rodei ${pass}`);
 console.log(`\n${pass}/${TOTAL} testes passaram.`);

@@ -5,7 +5,22 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.16.0 · 27 tools · 73/73 testes**.
+> Atual: **v0.17.0 · 27 tools · 75/75 testes**.
+
+## ✅ Literais do DLL, fontes no pacote e UI sem abreviação — feito (v0.17.0, 27 tools, 75 testes)
+
+O teste no jogo mostrou três buracos: dicas de carregamento em inglês, popup
+`Archive sync succeeded!` e atalhos `' Next`/`' End` (literais C# em UTF-16 no
+heap `#US` do `Assembly-CSharp.dll`, fora de `TextAsset`/tabela/rótulo); acentos
+quebrados (`Essê ncia`, `Dem nio`) porque o atlas bitmap não tem `â ã ç ô õ` e
+guarda os existentes na célula CJK; e rótulos abreviados (`Contr.`, `Inim.`).
+Entraram `scripts/unity-dll-strings.py` (`list`/`apply`, reescrita no mesmo
+tamanho com `verify`), o mapa `05_review/dll_strings_pt.json` (15 literais), o
+`patch_font` automático dentro do `build_offset_patch` e a entrega por
+`replace_file` (`files/` com o `resources.assets` de 754 MB, +79 MB do atlas
+inline) — o applier confere `orig_md5`, copia e é idempotente. A tabela de UI
+voltou a usar palavras completas (`Controles`, `Inimigo`, `Equipamento`,
+`Ordenar`, `Habilidade passiva`) em 37 entradas. `npm test` 75/75.
 
 ## ✅ Tabela de UI do `.assets` (menu/opções em PT) — feito (v0.16.0, 27 tools, 73 testes)
 

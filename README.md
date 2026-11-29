@@ -4,7 +4,14 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-- **27 tools MCP** (stdio) e **73 testes** locais que rodam **sem GPU**.
+- **27 tools MCP** (stdio) e **75 testes** locais que rodam **sem GPU**.
+- **Literais do DLL + fontes no pacote** (v0.17.0): as dicas da tela de
+  carregamento, o popup de sincronização e os atalhos do tutorial
+  (`' Next`/`' End`) não estão em `TextAsset`/tabela: são literais C# em UTF-16
+  no heap `#US` do `Assembly-CSharp.dll`. `scripts/unity-dll-strings.py` os
+  traduz **no mesmo tamanho** e o `build_offset_patch` roda `patch_font` sobre o
+  `.assets` do build (acentos `â ã ç ô õ` + métrica da letra base), entregando o
+  arquivo inteiro em `files/` quando o growth não cabe num diff.
 - **Fontes do jogo** (v0.14.1, métricas v0.14.2): `patch_font` injeta os acentos
   PT-BR nas fontes Unity (TTF embutida, `Font` bitmap legado e TMP) gravando só
   em `06_build/`, e alinha `advance`/`vert.x` de cada acento aos da letra base.
@@ -111,10 +118,20 @@ para o fallback de OCR) e ComfyUI em `C:\ComfyUI` com `main.py`.
   `.assets` (menu, opções e minigames vivem numa tabela `zh/en/ja`; com o jogo
   em inglês, só traduzir a coluna ZH não muda a tela) via
   `scripts/unity-l10n-table.py`, preservando o tamanho do objeto.
+  Depois da tabela, aplica o mapa `05_review/dll_strings_pt.json` nos literais
+  UTF-16 do `Assembly-CSharp.dll` (`scripts/unity-dll-strings.py`, heap `#US`,
+  mesmo tamanho — o token `ldstr` é offset absoluto, então tradução menor é
+  completada com espaços) e roda `patch_font` no `.assets` do build, que injeta
+  `â ã ç ô õ` e realinha a métrica dos acentos à letra base (sem isso o menu
+  mostra `Essê ncia`/`Dem nio`). Como o atlas da fonte passa a ser inline, o
+  `resources.assets` cresce ~79 MB e vai **inteiro** em `files/` na entrada
+  `replace_file` do manifesto: o applier confere `orig_md5` antes de copiar e é
+  idempotente.
   O `emit` **recusa** origem que não pareça pristina (texto ZH presente e
   tradução ausente nas tabelas), porque um backup tirado de jogo já patchado
-  geraria patch inútil para a comunidade; `--force` ignora. O pacote do Bloody
-  Spell caiu de 6,4 GB para ~240 KB, com 144 arquivos byte-idênticos ao build.
+  geraria patch inútil para a comunidade; `--force` ignora. No Bloody Spell o
+  pacote fica em ~1.600 trechos/240 KB + um `resources.assets` completo, com 145
+  arquivos byte-idênticos ao build.
 - `build_translation_patch(workDir?, outputPath?, format?, projectSlug?, opts?)` —
   com `03_translated/tables/` (ou JSONL com `table/id/field`) injeta os textos no
   `.assets` via UnityPy (mesmo tamanho, padding com espaços), gera

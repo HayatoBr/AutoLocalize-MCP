@@ -788,6 +788,10 @@ def copy_companions(assets_path: str, out_assets: str) -> list:
             continue
         dst = out_assets + suffix
         os.makedirs(os.path.dirname(dst), exist_ok=True)
+        if os.path.abspath(src) == os.path.abspath(dst):
+            # mesma pasta (--assets/--out-dir iguais): nada a copiar
+            copied.append(dst)
+            continue
         if os.path.exists(dst):
             shutil.copy2(dst, dst + ".bak")
         shutil.copy2(src, dst)

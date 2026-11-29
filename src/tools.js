@@ -488,11 +488,83 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
       { encoding: "utf8", cwd: PROJECT_ROOT, timeout: 10 * 60 * 1000 });
       if (ui.status !== 0) throw new Error(`tabela de UI falhou (exit ${ui.status}): ${((ui.stderr || "") + (ui.stdout || "")).slice(-400)}`);
     }
+    // Literais C# do assembly: as dicas de carregamento, o popup de sincroniza-
+    // ção e os atalhos do tutorial (' Next / ' End) estão em UTF-16 no heap #US
+    // do Assembly-CSharp.dll, fora de TextAsset/tabela/rótulo de cena.
+    const dllMap = path.join(ctx.dirs.baseDir, "05_review", "dll_strings_pt.json");
+    const dllRel = path.join(dataDir, "Managed", "Assembly-CSharp.dll");
+    let dllApplied = 0;
+    if (fs.existsSync(dllMap) && meta.gameDir) {
+      const pristineDll = path.join(backupTree, dllRel);
+      const targetDll = path.join(patchTree, dllRel);
+      if (!fs.existsSync(pristineDll)) {
+        const fromGame = path.join(meta.gameDir, dllRel);
+        if (fs.existsSync(fromGame)) {
+          fs.mkdirSync(path.dirname(pristineDll), { recursive: true });
+          fs.copyFileSync(fromGame, pristineDll);
+        }
+      }
+      if (fs.existsSync(pristineDll)) {
+        fs.mkdirSync(path.dirname(targetDll), { recursive: true });
+        fs.copyFileSync(pristineDll, targetDll);
+        const dllJson = path.join(outDir, "dll_report.json");
+        const dll = spawnSync(pickPython(), [path.join(PROJECT_ROOT, "scripts", "unity-dll-strings.py"),
+          "apply", "--dll", pristineDll, "--out", targetDll, "--map", dllMap],
+        { encoding: "utf8", cwd: PROJECT_ROOT, timeout: 5 * 60 * 1000 });
+        if (dll.status !== 0) throw new Error(`literais do DLL falharam (exit ${dll.status}): ${((dll.stdout || "") + (dll.stderr || "")).slice(-400)}`);
+        try {
+          const parsed = JSON.parse((dll.stdout || "").trim().split("\n").pop());
+          fs.writeFileSync(dllJson, JSON.stringify(parsed, null, 1), "utf8");
+          dllApplied = parsed.applied || 0;
+        } catch { dllApplied = 0; }
+      }
+    }
+    // Fontes: o atlas bitmap não cobre â/ã/ç/ô/õ e os acentos existentes usam a
+    // célula CJK ("Essê ncia"). O patch injeta os glifos e realinha as métricas;
+    // como o atlas passa a ser inline, o resources.assets cresce e vai inteiro
+    // no pacote (replace_file), em vez de virar um diff de centenas de MB.
+    const resRel = path.join(dataDir, "resources.assets");
+    const resPatched = path.join(patchTree, resRel);
+    const resOrig = path.join(origTree, resRel);
+    // O backup não guarda o .resS (3,8 GB): o atlas vem da instalação do jogo,
+    // que neste ponto ainda é a pristina.
+    const resS = fs.existsSync(resOrig + ".resS")
+      ? resOrig + ".resS"
+      : (meta.gameDir ? path.join(meta.gameDir, resRel + ".resS") : "");
+    let fontPatched = false;
+    if (fs.existsSync(resPatched) && fs.existsSync(resOrig) && resS && fs.existsSync(resS) && opts.font !== false) {
+      const copied = !fs.existsSync(resPatched + ".resS");
+      if (copied) fs.copyFileSync(resS, resPatched + ".resS");
+      const fontJson = path.join(outDir, "font_report.json");
+      const font = spawnSync(pickPython(), [path.join(PROJECT_ROOT, "scripts", "unity-patch-font.py"),
+        "--project-slug", ctx.slug, "--game-dir", origTree, "--assets", resPatched,
+        "--out-dir", path.dirname(resPatched), "--apply", "--json", fontJson, "--quiet"],
+      { encoding: "utf8", cwd: PROJECT_ROOT, timeout: 30 * 60 * 1000 });
+      if (copied) fs.rmSync(resPatched + ".resS", { force: true });
+      for (const ext of [".bak", ".resS.bak"]) fs.rmSync(resPatched + ext, { force: true });
+      if (font.status !== 0) {
+        const detail = ((font.stderr || "") + (font.stdout || "")).slice(-400);
+        throw new Error(`patch de fonte falhou (exit ${font.status}): ${detail}`);
+      }
+      fontPatched = true;
+    }
+    // A tabela de UI cresce (tradução maior que o original) e a fonte injeta
+    // atlas inline: os offsets do .assets andam, então ele sempre viaja inteiro
+    // (`replace_file`) — um diff por trecho não representaria a mudança.
+    if (fs.existsSync(resPatched)) args.push("--full-file", resRel.split(path.sep).join("/"));
     args.push("--build-dir", patchTree, "--orig-dir", origTree);
   }
+  const fullFiles = args.includes("--full-file")
+    ? [args[args.indexOf("--full-file") + 1]]
+    : [];
+  fs.rmSync(reportPath, { force: true });
   const r = spawnSync(pickPython(), args, { encoding: "utf8", cwd: PROJECT_ROOT, timeout: 30 * 60 * 1000 });
   let report = null;
   try { report = JSON.parse(fs.readFileSync(reportPath, "utf8")); } catch { report = null; }
+  // Relatório velho não pode mascarar falha do emit (exit != 0 e nada escrito).
+  if (!report && r.status !== 0) {
+    throw new Error(`offset patch falhou (exit ${r.status}): ${((r.stderr || "") + (r.stdout || "")).slice(-600)}`);
+  }
   if (report && report.ok === false && report.reason === "origem-nao-pristina") {
     // Sem isso o pacote sairia inutil: o "original" seria um jogo ja traduzido.
     const err = new Error(report.message || "origem nao pristina: patch nao serviria para a comunidade");
@@ -501,6 +573,14 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
     throw err;
   }
   if (!report) throw new Error(`offset patch falhou (exit ${r.status}): ${((r.stderr || "") + (r.stdout || "")).slice(-400)}`);
+  // Arquivos que o diff nao representa viajam no pacote (files/<caminho>).
+  for (const rel of report.full_files || fullFiles) {
+    const src = path.join(patchTree, rel.split("/").join(path.sep));
+    const dst = path.join(outDir, "files", rel.split("/").join(path.sep));
+    if (!fs.existsSync(src)) continue;
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    fs.copyFileSync(src, dst);
+  }
 
   // Applier autocontido (o usuário só roda o .bat).
   const gameFolder = meta.gameDir ? path.basename(meta.gameDir) : "";
@@ -528,7 +608,12 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
     "",
     `- entradas: ${report.entries} (${report.scenes} rótulos + ${report.assets} trechos de .assets)`,
     `- payload: ${(report.payload_bytes / 1024).toFixed(0)} KB`,
+    ...(report.full_files || []).map((f) => `- arquivo completo: \`${f}\` (fonte com os acentos PT-BR)`),
     `- MD5 do manifesto: ${report.md5}`,
+    "",
+    "Além dos trechos, o pacote traz em `files/` o `resources.assets` já com os",
+    "acentos injetados nas fontes (â ã ç ô õ e métrica da letra base). Ele precisa",
+    "ser copiado inteiro porque o atlas da fonte é reescrito.",
     "",
     "## Como aplicar",
     "1. Feche o jogo.",
@@ -568,7 +653,8 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
     zip: zip || null, zipBytes, zipMd5,
     entries: report.entries, scenes: report.scenes, assets: report.assets,
     payloadBytes: report.payload_bytes, files: (report.files || []).length, assetsDiff: hasAssets,
-    message: `Patch de offsets: ${report.entries} entrada(s) em ${(report.files || []).length} arquivo(s), payload ${(report.payload_bytes / 1024).toFixed(0)} KB.`,
+    fullFiles: report.full_files || [],
+    message: `Patch de offsets: ${report.entries} entrada(s) em ${(report.files || []).length} arquivo(s), payload ${(report.payload_bytes / 1024).toFixed(0)} KB${(report.full_files || []).length ? ` + ${(report.full_bytes / 1048576).toFixed(0)} MB de arquivo completo (fonte)` : ""}.`,
   };
 }
 

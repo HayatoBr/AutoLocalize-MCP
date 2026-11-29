@@ -32,6 +32,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import struct
 import sys
 
@@ -322,12 +323,14 @@ def assets_entries(orig_path: str, patched_path: str, rel: str):
     return out
 
 
-def build_tree_entries(orig_dir: str, build_dir: str, rel: str):
+def build_tree_entries(orig_dir: str, build_dir: str, rel: str, skip=()):
     """Diff de todos os arquivos da arvore do build contra o jogo pristino.
 
     Garante resultado byte-exato: o patch reproduz exatamente o que o build
-    empacotou, sem depender de reencontrar rotulos por offset.
+    empacotou, sem depender de reencontrar rotulos por offset. ``skip`` lista
+    arquivos entregues inteiros (``--full-file``), que nao entram no diff.
     """
+    skip = {s.replace("\\", "/") for s in skip}
     out = []
     for root, _dirs, files in os.walk(build_dir):
         for name in sorted(files):
@@ -337,7 +340,39 @@ def build_tree_entries(orig_dir: str, build_dir: str, rel: str):
             if not os.path.exists(orig_path):
                 continue
             relf = sub if (not rel or sub.startswith(rel + "/")) else f"{rel}/{sub}"
+            if relf in skip:
+                continue
             out.extend(assets_entries(orig_path, patched_path, relf))
+    return out
+
+
+def md5_path(path: str) -> str:
+    h = hashlib.md5()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(CHUNK), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def full_file_entries(orig_dir: str, build_dir: str, rel: str, files):
+    """Entradas ``replace_file``: arquivos que o diff nao representa (crescem).
+
+    O patch de fonte injeta glifos no atlas, o que aumenta o ``resources.assets``
+    e desloca todos os objetos seguintes: um diff por trecho viraria o arquivo
+    inteiro de qualquer forma. Entao ele viaja inteiro em ``files/`` e o
+    applier confere o MD5 do original antes de copiar.
+    """
+    out = []
+    for relf in files:
+        relf = relf.replace("\\", "/")
+        orig_path = os.path.join(orig_dir, relf.replace("/", os.sep))
+        new_path = os.path.join(build_dir, relf.replace("/", os.sep))
+        if not (os.path.exists(orig_path) and os.path.exists(new_path)):
+            continue
+        out.append({"type": "replace_file", "file": relf,
+                    "orig_md5": md5_path(orig_path), "orig_size": os.path.getsize(orig_path),
+                    "md5": md5_path(new_path), "size": os.path.getsize(new_path),
+                    "source": f"files/{relf}"})
     return out
 
 
@@ -400,12 +435,14 @@ def cmd_emit(a) -> int:
             print(message, file=sys.stderr)
             return 3
     tree_mode = bool(a.build_dir and a.orig_dir)
+    full_entries = []
     if tree_mode:
         # diff direto contra a arvore empacotada: resultado byte-exato, sem
         # depender de reencontrar rotulo por offset.
-        entries = build_tree_entries(a.orig_dir, a.build_dir, a.rel)
+        entries = build_tree_entries(a.orig_dir, a.build_dir, a.rel, skip=a.full_file)
         assets = []
         scene_bytes = sum(len(unb64(e["old"])) for e in entries)
+        full_entries = full_file_entries(a.orig_dir, a.build_dir, a.rel, a.full_file)
     if a.assets_orig and a.assets_patched and not tree_mode:
         # o diff do .assets ja reescreve o XML inteiro: os rotulos de "assets-ui"
         # nao tem prefixo u32 e virariam entradas invalidas (offset sem slot).
@@ -422,17 +459,19 @@ def cmd_emit(a) -> int:
                     continue
             kept.append(e)
         entries = kept
-    all_entries = entries + assets
+    all_entries = entries + assets + full_entries
     with open(a.out, "w", encoding="utf-8", newline="\n") as fh:
         for e in all_entries:
             fh.write(json.dumps(e, ensure_ascii=False) + "\n")
-    payload = sum(len(unb64(e["old"])) + len(unb64(e["new"])) for e in all_entries)
+    payload = sum(len(unb64(e["old"])) + len(unb64(e["new"])) for e in entries + assets)
     report = {
         "ok": bool(all_entries),
         "manifest": a.out,
         "entries": len(all_entries),
         "scenes": len(entries),
         "assets": len(assets),
+        "full_files": [e["file"] for e in full_entries],
+        "full_bytes": sum(e["size"] for e in full_entries),
         "mode": "build-tree" if tree_mode else "rotulos",
         "payload_bytes": payload,
         "scenes_payload_bytes": scene_bytes,
@@ -450,7 +489,7 @@ def cmd_emit(a) -> int:
         os.makedirs(os.path.dirname(os.path.abspath(a.report)), exist_ok=True)
         with open(a.report, "w", encoding="utf-8") as fh:
             json.dump(report, fh, indent=1, ensure_ascii=False)
-    print(json.dumps({k: report[k] for k in ("ok", "entries", "scenes", "assets", "payload_bytes", "bytes")}))
+    print(json.dumps({k: report[k] for k in ("ok", "entries", "scenes", "assets", "payload_bytes", "bytes", "full_files")}))
     return 0 if all_entries else 1
 
 
@@ -577,10 +616,12 @@ def cmd_apply(a) -> int:
         for line in fh:
             if line.strip():
                 entries.append(json.loads(line))
+    full_items = [e for e in entries if e.get("type") == "replace_file"]
+    entries = [e for e in entries if e.get("type") != "replace_file"]
     by_file = {}
     for e in entries:
         by_file.setdefault(e["file"], []).append(e)
-    applied = unchanged = failed = skipped = 0
+    applied = unchanged = failed = skipped = replaced = 0
     problems = []
     written = []
     for rel, items in sorted(by_file.items()):
@@ -715,15 +756,56 @@ def cmd_apply(a) -> int:
                         fh.write(new)
                         written.append(rel)
                     applied += 1
+    # Arquivos entregues inteiros (o diff nao os representa: crescem de tamanho).
+    pkg_dir = os.path.dirname(os.path.abspath(a.manifest))
+    for e in full_items:
+        rel = e["file"]
+        dest = os.path.join(game_dir, rel.replace("/", os.sep))
+        src = os.path.join(pkg_dir, (e.get("source") or f"files/{rel}").replace("/", os.sep))
+        if not os.path.exists(src):
+            skipped += 1
+            problems.append({"file": rel, "reason": f"arquivo do pacote ausente ({e.get('source')})"})
+            continue
+        if not os.path.exists(dest):
+            skipped += 1
+            problems.append({"file": rel, "reason": "arquivo ausente no jogo"})
+            continue
+        current = md5_path(dest)
+        if current == e.get("md5"):
+            unchanged += 1
+            continue
+        if e.get("orig_md5") and current != e["orig_md5"]:
+            failed += 1
+            problems.append({"file": rel, "reason": "arquivo atual nao e o original (versao diferente ou ja modificado)"})
+            continue
+        if md5_path(src) != e.get("md5"):
+            failed += 1
+            problems.append({"file": rel, "reason": "arquivo do pacote corrompido (MD5 nao confere)"})
+            continue
+        if a.dry_run or a.verify_only:
+            applied += 1
+            continue
+        tmp = dest + ".ptbr-new"
+        shutil.copyfile(src, tmp)
+        os.replace(tmp, dest)
+        if md5_path(dest) != e.get("md5"):
+            failed += 1
+            problems.append({"file": rel, "reason": "MD5 pos-copia nao confere"})
+            continue
+        replaced += 1
+        applied += 1
+        written.append(rel)
     result = {
         "ok": failed == 0,
         "manifest": a.manifest,
-        "entries": len(entries),
+        "entries": len(entries) + len(full_items),
         "applied": applied,
         "unchanged": unchanged,
         "failed": failed,
         "skipped": skipped,
         "dry_run": bool(a.dry_run or a.verify_only),
+        "files_replaced": replaced,
+        "full_files": [e["file"] for e in full_items],
         "files_touched": len(sorted(set(written))),
         "problems": problems[:20],
         "game_dir": game_dir,
@@ -745,6 +827,8 @@ def main(argv=None) -> int:
     em.add_argument("--rel", default="BloodySpell_Data")
     em.add_argument("--build-dir", default="", help="arvore empacotada (06_build/patch) para diff direto")
     em.add_argument("--orig-dir", default="", help="pasta do jogo pristino (para o diff direto)")
+    em.add_argument("--full-file", action="append", default=[],
+                    help="arquivo entregue inteiro em files/ (ex.: resources.assets com fonte injetada)")
     em.add_argument("--force", action="store_true",
                     help="gera mesmo se a origem nao parecer pristina (patch nao serve para a comunidade)")
     em.set_defaults(func=cmd_emit)
