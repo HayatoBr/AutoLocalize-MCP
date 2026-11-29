@@ -170,6 +170,9 @@ projects/<slug>/
     - layout/formato que o extrator não entende →
       `promote_fix(fixType: "engine_adapter", fixtureSample: {...})`.
     Depois rode `apply_patches` + `review_translation` de novo.
+    A validação ignora os artefatos internos de `03_translated/`
+    (`translation_memory.json`, `qa_report.json`, `translate_resume.json`, `*.lock`):
+    eles carregam origem EN e texto zh de referência e nunca vão para o jogo.
 18. `resolve_review(projectSlug, ids? | all?)` limpa da fila o que foi aprovado;
     itens aprovados viram `05_review/resolved.jsonl`.
 

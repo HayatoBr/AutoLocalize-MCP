@@ -245,7 +245,14 @@ for (const base of ["engines", path.join("tests", "fixtures")]) {
   fs.writeFileSync(path.join(dir, "div.txt"), "Beba uma Poção para curar\nLinha 2\nLinha 3");
   const r2 = textkit.toolValidatePatch(dir, glossOpts);
   assert(r2.ok, `falso positivo: ${JSON.stringify(r2.issues)}`);
-  ok("validate_patch (glossary-divergence)");
+  // memoria de traducao / relatorio de QA nao sao texto entregavel (pacote real)
+  fs.writeFileSync(path.join(dir, "translation_memory.json"), JSON.stringify([{ source: "Continue", translation: "Continue" }]));
+  fs.writeFileSync(path.join(dir, "qa_report.json"), JSON.stringify({ note: "上传" }));
+  const r3 = textkit.toolValidatePatch(dir, glossOpts);
+  assert(r3.ok && !r3.issues.length, `artefato interno vazou para a validacao: ${JSON.stringify(r3.issues)}`);
+  fs.rmSync(path.join(dir, "translation_memory.json"), { force: true });
+  fs.rmSync(path.join(dir, "qa_report.json"), { force: true });
+  ok("validate_patch (glossary-divergence + artefatos internos ignorados)");
 }
 // 20. glossário de texturas interno + workflow LaMa válido (sem GPU/rede)
 {

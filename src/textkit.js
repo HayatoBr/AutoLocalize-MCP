@@ -440,6 +440,9 @@ export function toolValidatePatch(workDir, opts = {}) {
   let checked = 0;
   for (const f of files) {
     if (!/\.(txt|json|csv|po|srt|xml)$/i.test(f)) continue;
+    // Artefatos internos do pipeline (memoria de traducao, relatorio de QA,
+    // retomada) nao sao texto entregavel: nao entram na validacao do pacote.
+    if (/^(translation_memory|qa_report|translate_resume)\.json$/i.test(path.basename(f)) || /\.lock$/i.test(f)) continue;
     checked++;
     const raw = fs.readFileSync(f, "utf8");
     const { tokens } = protectPlaceholders(raw);
