@@ -1930,6 +1930,41 @@ function runPy(code, args = []) {
   fs.rmSync(dir, { recursive: true, force: true });
   ok("patch de offsets (recusa origem ja traduzida, sem manifesto e com instrucao)");
 }
+// 72. patch de offsets acha o jogo na Steam e reanexa o padding do .assets
+{
+  const { spawnSync } = await import("node:child_process");
+  const dir = path.join(root, "temp", "offset-steam");
+  fs.rmSync(dir, { recursive: true, force: true });
+  const common = path.join(dir, "steamapps", "common");
+  const gameDir = path.join(common, "MeuJogo");
+  fs.mkdirSync(path.join(gameDir, "MeuJogo_Data"), { recursive: true });
+  fs.mkdirSync(path.join(common, "OutroJogo", "OutroJogo_Data"), { recursive: true });
+  fs.writeFileSync(path.join(common, "OutroJogo", "OutroJogo_Data", "resources.assets"), "x");
+  fs.mkdirSync(path.join(dir, "proj", "03_translated"), { recursive: true });
+  const origBody = Buffer.concat([Buffer.from("HEAD"), Buffer.alloc(8, 0x20), Buffer.from("FIM")]);
+  const patchedBody = Buffer.from(origBody);
+  patchedBody.write("PTBR", 4, "utf8");
+  const patched = Buffer.concat([patchedBody, Buffer.alloc(4, 0)]);
+  const assets = path.join(gameDir, "MeuJogo_Data", "resources.assets");
+  fs.writeFileSync(assets, origBody);
+  const buildTree = path.join(dir, "build", "MeuJogo_Data");
+  fs.mkdirSync(buildTree, { recursive: true });
+  fs.writeFileSync(path.join(buildTree, "resources.assets"), patched);
+  const py = process.platform === "win32" ? ["py", "-3"] : ["python3"];
+  const script = path.join(root, "scripts", "unity-offset-patch.py");
+  const run = (args) => spawnSync(py[0], [...py.slice(1), script, ...args], { encoding: "utf8", cwd: root });
+  const manifest = path.join(dir, "patch.jsonl");
+  const r1 = run(["emit", "--project", path.join(dir, "proj"), "--out", manifest,
+    "--build-dir", path.join(dir, "build"), "--orig-dir", gameDir, "--rel", "MeuJogo_Data"]);
+  assert(r1.status === 0 && fs.existsSync(manifest), (r1.stdout || "") + (r1.stderr || ""));
+  const listed = run(["apply", "--list-games", "--steam-root", dir, "--game", "MeuJogo"]);
+  assert(JSON.parse(listed.stdout || "{}").games?.length === 1, listed.stdout || listed.stderr);
+  const r2 = run(["apply", "--manifest", manifest, "--steam-root", dir, "--game", "MeuJogo"]);
+  assert(r2.status === 0 && /Jogo localizado automaticamente/.test(r2.stdout || ""), (r2.stdout || "") + (r2.stderr || ""));
+  assert(fs.readFileSync(assets).equals(patched), "resultado deveria ser igual ao build (padding reanexado)");
+  fs.rmSync(dir, { recursive: true, force: true });
+  ok("patch de offsets (localiza o jogo na Steam e reproduz o build com padding)");
+}
 // limpeza dos projetos de teste
 {
   const pmc = await import("../src/project-manager.js");
@@ -1942,6 +1977,6 @@ function runPy(code, args = []) {
   for (const d of ["gameA", "gameB", "fake-unity-proj", "scene-game"]) fs.rmSync(path.join(root, "temp", d), { recursive: true, force: true });
   pmc.clearActive();
 }
-const TOTAL = 71;
+const TOTAL = 72;
 assert.strictEqual(pass, TOTAL, `esperava ${TOTAL} testes, rodei ${pass}`);
 console.log(`\n${pass}/${TOTAL} testes passaram.`);

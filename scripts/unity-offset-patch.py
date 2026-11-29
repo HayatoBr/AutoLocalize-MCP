@@ -230,23 +230,56 @@ def scene_entries(project: str, tables_subdir: str = ""):
     return out
 
 
+def _align(orig: bytes, patched: bytes):
+    """Alinha o empacotado ao original mesmo quando o metadado muda de tamanho.
+
+    O serializador do build às vezes reescreve o bloco de metadados alguns bytes
+    maior; isso desloca o arquivo inteiro e quebraria todo offset. Aqui achamos
+    o deslocamento por âncora e devolvemos (patched_alinhado, insert_at, bytes).
+    """
+    if len(orig) == len(patched):
+        return patched, None, b""
+    n = min(len(orig), len(patched))
+    aligned = patched[:n]
+    tail = patched[n:]
+    # o UnityPy as vezes reescreve o arquivo so com padding no fim; nesse caso os
+    # offsets continuam validos e o padding e reanexado depois dos trechos.
+    if orig[0:4] != aligned[0:4] or orig[8:24] != aligned[8:24] or \
+            (n > 4096 and orig[n - 64:n] != aligned[n - 64:n]):
+        raise SystemExit("o pacote mudou a estrutura do .assets (offset nao alinha): "
+                         "rode build_translation_patch de novo ou distribua o .assets inteiro")
+    difs = sum(1 for i in range(0, n, 97) if orig[i] != aligned[i])
+    if difs > 20000:                    # amostragem de 1/97 bytes; diff real ~4k
+        raise SystemExit("o pacote mudou demais o .assets (alinhamento suspeito): "
+                         "distribua o .assets inteiro ou refaca o build")
+    return aligned, n, tail
+
+
 def assets_entries(orig_path: str, patched_path: str, rel: str):
-    """Trechos que diferem entre o .assets original e o empacotado."""
+    """Trechos que diferem entre um arquivo original e o empacotado."""
     entries = []
-    size = os.path.getsize(orig_path)
-    if os.path.getsize(patched_path) != size:
-        raise SystemExit(f"tamanho diverge ({size} vs {os.path.getsize(patched_path)}): "
-                         "o pacote não preserva offset, patch de offsets não se aplica")
-    with open(orig_path, "rb") as a, open(patched_path, "rb") as b:
+    with open(orig_path, "rb") as fh:
+        orig = fh.read()
+    with open(patched_path, "rb") as fh:
+        patched = fh.read()
+    aligned, insert_at, insert_bytes = _align(orig, patched)
+    if insert_at is not None:
+        entries.append((insert_at, b"", insert_bytes))
+    with open(orig_path, "rb") as a:
         base = 0
+        step = 0
         while True:
             ca = a.read(CHUNK)
-            cb = b.read(CHUNK)
+            cb = aligned[step:step + CHUNK]
+            step += CHUNK
             if not ca and not cb:
                 break
             if len(ca) != len(cb):
                 raise SystemExit("arquivos divergiram no tamanho durante o diff")
             n = len(ca)
+            if ca == cb:
+                base += n
+                continue
             spans = []  # intervalos [start, end) dentro do chunk
             i = 0
             while i < n:
@@ -284,7 +317,27 @@ def assets_entries(orig_path: str, patched_path: str, rel: str):
             "old": b64(old),
             "new": b64(new),
             "kind": "assets",
+            "size": len(orig),
         })
+    return out
+
+
+def build_tree_entries(orig_dir: str, build_dir: str, rel: str):
+    """Diff de todos os arquivos da arvore do build contra o jogo pristino.
+
+    Garante resultado byte-exato: o patch reproduz exatamente o que o build
+    empacotou, sem depender de reencontrar rotulos por offset.
+    """
+    out = []
+    for root, _dirs, files in os.walk(build_dir):
+        for name in sorted(files):
+            patched_path = os.path.join(root, name)
+            sub = os.path.relpath(patched_path, build_dir).replace("\\", "/")
+            orig_path = os.path.join(orig_dir, sub.replace("/", os.sep))
+            if not os.path.exists(orig_path):
+                continue
+            relf = sub if (not rel or sub.startswith(rel + "/")) else f"{rel}/{sub}"
+            out.extend(assets_entries(orig_path, patched_path, relf))
     return out
 
 
@@ -318,7 +371,7 @@ def _refusal_message(probe, path, assets_rel):
 
 
 def cmd_emit(a) -> int:
-    entries = scene_entries(a.project)
+    entries = scene_entries(a.project, a.rel)
     scene_bytes = sum(len(unb64(e["old"])) + len(unb64(e["new"])) for e in entries)
     assets = []
     probe = None
@@ -346,7 +399,17 @@ def cmd_emit(a) -> int:
                               "probe": probe}, ensure_ascii=False))
             print(message, file=sys.stderr)
             return 3
-    if a.assets_orig and a.assets_patched:
+    tree_mode = bool(a.build_dir and a.orig_dir)
+    if tree_mode:
+        # diff direto contra a arvore empacotada: resultado byte-exato, sem
+        # depender de reencontrar rotulo por offset.
+        entries = build_tree_entries(a.orig_dir, a.build_dir, a.rel)
+        assets = []
+        scene_bytes = sum(len(unb64(e["old"])) for e in entries)
+    if a.assets_orig and a.assets_patched and not tree_mode:
+        # o diff do .assets ja reescreve o XML inteiro: os rotulos de "assets-ui"
+        # nao tem prefixo u32 e virariam entradas invalidas (offset sem slot).
+        entries = [e for e in entries if not str(e.get("table") or "").endswith(".assets")]
         assets = assets_entries(a.assets_orig, a.assets_patched, assets_rel)
         rel = assets_rel.replace("\\", "/")
         spans = [(e["offset"], e["offset"] + len(unb64(e["old"]))) for e in assets]
@@ -370,6 +433,7 @@ def cmd_emit(a) -> int:
         "entries": len(all_entries),
         "scenes": len(entries),
         "assets": len(assets),
+        "mode": "build-tree" if tree_mode else "rotulos",
         "payload_bytes": payload,
         "scenes_payload_bytes": scene_bytes,
         "pristine": probe,
@@ -390,7 +454,124 @@ def cmd_emit(a) -> int:
     return 0 if all_entries else 1
 
 
+def _unity_data_dir(game_dir: str):
+    """Pasta *_Data de uma instalação Unity, se existir."""
+    try:
+        for name in os.listdir(game_dir):
+            if name.endswith("_Data") and os.path.isdir(os.path.join(game_dir, name)):
+                if os.path.exists(os.path.join(game_dir, name, "resources.assets")):
+                    return name
+    except OSError:
+        return None
+    return None
+
+
+def steam_roots(explicit: str = ""):
+    """Pastas de instalação da Steam (argumento, registro e variáveis de ambiente)."""
+    roots = []
+    if explicit:
+        roots.append(explicit)
+    for key in ("PROGRAMFILES(X86)", "PROGRAMFILES"):
+        val = os.environ.get(key)
+        if val:
+            roots.append(os.path.join(val, "Steam"))
+    try:
+        import winreg  # só no Windows
+        for hive, sub in ((winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam"),
+                          (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Valve\Steam"),
+                          (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Valve\Steam")):
+            try:
+                with winreg.OpenKey(hive, sub) as key:
+                    for field in ("SteamPath", "InstallPath"):
+                        try:
+                            roots.append(str(winreg.QueryValueEx(key, field)[0]).replace("/", "\\"))
+                        except OSError:
+                            continue
+            except OSError:
+                continue
+    except ImportError:
+        pass
+    out = []
+    seen = set()
+    for root in roots:
+        key = os.path.normcase(os.path.abspath(root)) if root else ""
+        if root and key not in seen and os.path.isdir(root):
+            seen.add(key)
+            out.append(root)
+    return out
+
+
+def _vdf_paths(text: str):
+    """Caminhos de biblioteca dentro do libraryfolders.vdf."""
+    return [m.group(1).replace("\\\\", "\\") for m in re.finditer(r'"path"\s+"([^"]+)"', text)]
+
+
+def steam_libraries(roots):
+    """Pasta steamapps de cada biblioteca (principal + libraryfolders.vdf)."""
+    libs = []
+    for root in roots:
+        main = os.path.join(root, "steamapps")
+        if os.path.isdir(main) and main not in libs:
+            libs.append(main)
+        vdf = os.path.join(main, "libraryfolders.vdf")
+        if os.path.exists(vdf):
+            try:
+                text = open(vdf, encoding="utf-8", errors="ignore").read()
+            except OSError:
+                text = ""
+            for path in _vdf_paths(text):
+                lib = os.path.join(path, "steamapps")
+                if os.path.isdir(lib) and lib not in libs:
+                    libs.append(lib)
+    return libs
+
+
+def find_game_dirs(roots, name_hint=""):
+    """Jogos Unity instalados nas bibliotecas da Steam."""
+    found = []
+    for lib in steam_libraries(roots):
+        common = os.path.join(lib, "common")
+        if not os.path.isdir(common):
+            continue
+        try:
+            names = sorted(os.listdir(common))
+        except OSError:
+            continue
+        for name in names:
+            if name_hint and name_hint.lower() not in name.lower():
+                continue
+            path = os.path.join(common, name)
+            if _unity_data_dir(path) and os.path.normcase(path) not in {os.path.normcase(f) for f in found}:
+                found.append(path)
+    return found
+
+
+def resolve_game_dir(a):
+    """--game-dir, senão procura na(s) biblioteca(s) da Steam."""
+    if a.game_dir:
+        if not os.path.isdir(a.game_dir):
+            raise SystemExit(f"pasta do jogo nao encontrada: {a.game_dir}")
+        return a.game_dir
+    roots = steam_roots(a.steam_root)
+    found = find_game_dirs(roots, a.game or "")
+    if len(found) == 1:
+        print(f"Jogo localizado automaticamente: {found[0]}")
+        return found[0]
+    if not found:
+        raise SystemExit("nao achei nenhum jogo Unity nas bibliotecas da Steam; "
+                         "passe --game-dir \"<pasta do jogo>\"")
+    raise SystemExit("mais de um jogo encontrado; passe --game-dir:\n  " + "\n  ".join(found))
+
+
 def cmd_apply(a) -> int:
+    if a.list_games:
+        roots = steam_roots(a.steam_root)
+        found = find_game_dirs(roots, a.game or "")
+        print(json.dumps({"steam_roots": roots, "games": found}, indent=1, ensure_ascii=False))
+        return 0 if found else 1
+    if not a.manifest:
+        raise SystemExit("--manifest obrigatorio (patch_offsets.jsonl)")
+    game_dir = resolve_game_dir(a)
     entries = []
     with open(a.manifest, encoding="utf-8") as fh:
         for line in fh:
@@ -403,12 +584,79 @@ def cmd_apply(a) -> int:
     problems = []
     written = []
     for rel, items in sorted(by_file.items()):
-        path = os.path.join(a.game_dir, rel)
+        path = os.path.join(game_dir, rel)
         if not os.path.exists(path):
             skipped += len(items)
             problems.append({"file": rel, "reason": "arquivo ausente"})
             continue
         items.sort(key=lambda e: e["offset"])
+        resizes = any(len(unb64(e["old"])) != len(unb64(e["new"])) for e in items)
+        if resizes:
+            # Trecho que muda o tamanho (metadado do .assets): reescreve o arquivo
+            # inteiro, aplicando na ordem e deslocando o restante.
+            with open(path, "rb") as fh:
+                data = fh.read()
+            expected = next((int(e["size"]) for e in items if e.get("size")), len(data))
+            if len(data) != expected:
+                unchanged += len(items)
+                problems.append({"file": rel, "reason": f"tamanho atual {len(data)} != {expected} (ja aplicado?)"})
+                continue
+            out = bytearray()
+            cursor = 0
+            for e in items:
+                old = unb64(e["old"])
+                new = unb64(e["new"])
+                off = int(e["offset"])
+                if e.get("slot_from_file"):
+                    slot = int.from_bytes(data[off - 4:off], "little") if off >= 4 else -1
+                    if slot < len(old) or off + slot > len(data):
+                        failed += 1
+                        problems.append({"file": rel, "offset": off, "reason": f"slot invalido ({slot})"})
+                        continue
+                    chunk = data[off:off + slot]
+                    if len(new) > slot:
+                        failed += 1
+                        problems.append({"file": rel, "offset": off,
+                                         "reason": f"traducao maior que o slot ({len(new)}>{slot})"})
+                        continue
+                    replacement = new + b" " * (slot - len(new))
+                    if chunk == replacement:
+                        unchanged += 1
+                        continue
+                    if not (chunk[:len(old)] == old and chunk[len(old):].strip(b" ") == b""):
+                        failed += 1
+                        problems.append({"file": rel, "offset": off, "reason": "texto de origem nao casa"})
+                        continue
+                    size_in_file = slot
+                else:
+                    if off + len(old) > len(data):
+                        failed += 1
+                        problems.append({"file": rel, "offset": off, "reason": "fora do arquivo"})
+                        continue
+                    chunk = data[off:off + len(old)]
+                    replacement = new
+                    if chunk == new:
+                        unchanged += 1
+                        continue
+                    if chunk != old:
+                        failed += 1
+                        problems.append({"file": rel, "offset": off, "reason": "bytes originais nao casam"})
+                        continue
+                    size_in_file = len(old)
+                if off < cursor:
+                    failed += 1
+                    problems.append({"file": rel, "offset": off, "reason": "sobreposto a trecho anterior"})
+                    continue
+                out += data[cursor:off]
+                out += replacement
+                cursor = off + size_in_file
+                applied += 1
+                written.append(rel)
+            out += data[cursor:]
+            if applied and not a.dry_run and not a.verify_only:
+                with open(path, "wb") as fh:
+                    fh.write(out)
+            continue
         with open(path, "r+b") as fh:
             size = os.fstat(fh.fileno()).st_size
             for e in items:
@@ -478,7 +726,7 @@ def cmd_apply(a) -> int:
         "dry_run": bool(a.dry_run or a.verify_only),
         "files_touched": len(sorted(set(written))),
         "problems": problems[:20],
-        "game_dir": a.game_dir,
+        "game_dir": game_dir,
     }
     print(json.dumps(result, indent=1, ensure_ascii=False))
     return 0 if failed == 0 else 1
@@ -495,13 +743,18 @@ def main(argv=None) -> int:
     em.add_argument("--assets-orig", default="")
     em.add_argument("--assets-patched", default="")
     em.add_argument("--rel", default="BloodySpell_Data")
+    em.add_argument("--build-dir", default="", help="arvore empacotada (06_build/patch) para diff direto")
+    em.add_argument("--orig-dir", default="", help="pasta do jogo pristino (para o diff direto)")
     em.add_argument("--force", action="store_true",
                     help="gera mesmo se a origem nao parecer pristina (patch nao serve para a comunidade)")
     em.set_defaults(func=cmd_emit)
 
     ap_ = sub.add_parser("apply", help="aplica na pasta do jogo")
-    ap_.add_argument("--manifest", required=True)
-    ap_.add_argument("--game-dir", required=True)
+    ap_.add_argument("--manifest", default="")
+    ap_.add_argument("--game-dir", default="", help="pasta do jogo (omitido: procura na Steam)")
+    ap_.add_argument("--game", default="", help="filtro pelo nome da pasta do jogo (ex.: BloodySpell)")
+    ap_.add_argument("--steam-root", default="", help="pasta da Steam (teste/instalação fora do padrão)")
+    ap_.add_argument("--list-games", action="store_true", help="lista os jogos Unity achados na Steam")
     ap_.add_argument("--dry-run", action="store_true")
     ap_.add_argument("--verify-only", action="store_true")
     ap_.set_defaults(func=cmd_apply)

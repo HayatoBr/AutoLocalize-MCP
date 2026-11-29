@@ -5,9 +5,20 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.14.9 · 27 tools · 71/71 testes**.
+> Atual: **v0.15.0 · 27 tools · 72/72 testes**.
 
-## ✅ Patch de offsets (entrega de ~120 KB) — feito (v0.14.8, 27 tools, 71 testes)
+## ✅ Patch de offsets byte-exato + jogo achado sozinho — feito (v0.15.0, 27 tools, 72 testes)
+
+O `emit` passou a aceitar `--build-dir`/`--orig-dir`: diff arquivo a arquivo
+contra o jogo pristino (144 arquivos no Bloody Spell, 1.524 trechos, **208 KB**),
+incluindo o padding de 4 bytes que o serializador acrescenta no fim do
+`resources.assets`. O applier localiza a instalação na Steam pelo registro +
+`libraryfolders.vdf` (`.bat` sem prompt), reescreve o arquivo quando o tamanho
+muda e aceita `--game`, `--list-games`, `--game-dir` e `--steam-root`.
+Verificado no jogo real: 1.524/1.524 trechos aplicados, 0 falhas e **144/144
+arquivos com MD5 igual ao build**.
+
+## ✅ Patch de offsets (entrega de ~120 KB) — feito (v0.14.8, 27 tools, 71 testes; ver v0.15.0)
 
 O `emit` agora sonda o `.assets` de origem: amostras de texto ZH e de texto
 traduzido decidem entre `pristino`, `ja-traduzido`, `duvidoso` e

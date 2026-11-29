@@ -474,6 +474,13 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
     "--project", ctx.dirs.baseDir, "--out", manifestPath, "--report", reportPath, "--rel", dataDir];
   const hasAssets = fs.existsSync(origAssets) && fs.existsSync(patchedAssets);
   if (hasAssets) args.push("--assets-orig", origAssets, "--assets-patched", patchedAssets);
+  // Diff direto contra a arvore empacotada: garante resultado byte-exato.
+  const patchTree = path.join(ctx.dirs.baseDir, "06_build", "patch");
+  const backupTree = path.join(ctx.dirs.baseDir, "06_build", "_backup_jogo_original");
+  const origTree = fs.existsSync(backupTree) ? backupTree : meta.gameDir;
+  if (hasAssets && origTree && fs.existsSync(patchTree)) {
+    args.push("--build-dir", patchTree, "--orig-dir", origTree);
+  }
   const r = spawnSync(pickPython(), args, { encoding: "utf8", cwd: PROJECT_ROOT, timeout: 30 * 60 * 1000 });
   let report = null;
   try { report = JSON.parse(fs.readFileSync(reportPath, "utf8")); } catch { report = null; }
@@ -487,14 +494,17 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
   if (!report) throw new Error(`offset patch falhou (exit ${r.status}): ${((r.stderr || "") + (r.stdout || "")).slice(-400)}`);
 
   // Applier autocontido (o usuário só roda o .bat).
+  const gameFolder = meta.gameDir ? path.basename(meta.gameDir) : "";
   fs.copyFileSync(path.join(PROJECT_ROOT, "scripts", "unity-offset-patch.py"), path.join(outDir, "aplicar_patch.py"));
   fs.writeFileSync(path.join(outDir, "aplicar_patch.bat"), [
     "@echo off",
     "setlocal",
     "set GAME=%~1",
-    "if \"%GAME%\"==\"\" set /p GAME=Caminho da pasta do jogo (ex.: C:\\Jogos\\BloodySpell): ",
-    "where py >nul 2>nul && (py -3 \"%~dp0aplicar_patch.py\" apply --manifest \"%~dp0patch_offsets.jsonl\" --game-dir \"%GAME%\" & goto :done)",
-    "python \"%~dp0aplicar_patch.py\" apply --manifest \"%~dp0patch_offsets.jsonl\" --game-dir \"%GAME%\"",
+    "set GAMEARG=",
+    "if not \"%GAME%\"==\"\" set GAMEARG=--game-dir \"%GAME%\"",
+    "echo Localizando o jogo na Steam...",
+    "where py >nul 2>nul && (py -3 \"%~dp0aplicar_patch.py\" apply --manifest \"%~dp0patch_offsets.jsonl\" --game \"" + gameFolder + "\" %GAMEARG% & goto :done)",
+    "python \"%~dp0aplicar_patch.py\" apply --manifest \"%~dp0patch_offsets.jsonl\" --game \"" + gameFolder + "\" %GAMEARG%",
     ":done",
     "echo.",
     "pause",
@@ -513,8 +523,9 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
     "",
     "## Como aplicar",
     "1. Feche o jogo.",
-    "2. Arraste a pasta do jogo sobre `aplicar_patch.bat` (ou passe o caminho:",
-    "   `aplicar_patch.bat \"C:\\...\\BloodySpell\"`).",
+    "2. Rode `aplicar_patch.bat` — ele acha o jogo sozinho na Steam.",
+    "   (Instalação fora do padrão: arraste a pasta do jogo sobre o .bat ou rode",
+    "   `python aplicar_patch.py apply --manifest patch_offsets.jsonl --game-dir \"C:\\...\\BloodySpell\"`.)",
     "3. O applier confere o texto de origem de cada trecho antes de escrever; se a",
     "   instalação for de outra versão, ele aborta sem alterar nada.",
     "4. Conferir sem escrever: `python aplicar_patch.py apply --manifest",

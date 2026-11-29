@@ -200,8 +200,14 @@ projects/<slug>/
     (rótulos de cena com `offset`, slot lido do arquivo do jogador via `u32`,
     mais os trechos alterados do `resources.assets`) e o applier
     `aplicar_patch.py/.bat`, que confere o texto de origem de cada trecho antes
-    de escrever e aborta se a instalação for de outra versão. Substitui
-    distribuir a árvore inteira (~6,4 GB no Bloody Spell → ~120 KB).
+    de escrever e aborta se a instalação for de outra versão. Com `--build-dir`
+    (árvore `06_build/patch`) e `--orig-dir` (jogo pristino/backup), o emit faz
+    diff byte-exato por arquivo e reanexa o padding que o serializador cria no
+    fim do `.assets`; o applier reescreve o arquivo inteiro nesse caso. O
+    applier localiza o jogo sozinho (registro da Steam + `libraryfolders.vdf`,
+    filtro `--game`, `--list-games`, escape `--game-dir`/`--steam-root`).
+    Substitui distribuir a árvore inteira (~6,4 GB no Bloody Spell → ~208 KB,
+    144 arquivos verificados por MD5 contra o build).
     O emit **recusa** origem não pristina (sonda de amostras ZH × traduzidas no
     `.assets`; status `ja-traduzido`/`duvidoso`/`irreconhecivel` → exit 3, sem
     manifesto), porque backup de jogo já patchado gera patch inútil para quem tem

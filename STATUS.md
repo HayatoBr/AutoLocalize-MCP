@@ -1,6 +1,11 @@
 # AutoLocalize-MCP — STATUS
 
-**Versão:** 0.14.9 · **Tools MCP:** 27 · **Testes:** 71/71 (`npm test`, sem GPU)
+**Versão:** 0.15.0 · **Tools MCP:** 27 · **Testes:** 72/72 (`npm test`, sem GPU)
+**v0.15.0:** patch de offsets byte-exato — `emit --build-dir/--orig-dir` faz diff
+por arquivo contra o jogo pristino (144 arquivos, 1.524 trechos, 208 KB, padding
+do `.assets` reanexado) e o applier acha o jogo sozinho na Steam (`--game`,
+`--list-games`, `--game-dir`, `--steam-root`). Validado no jogo real: 1.524/1.524
+aplicados e 144/144 arquivos com MD5 igual ao build.
 **Estado:** pipeline estruturado end-to-end — superfícies → `UITable`/`TextAsset`
 (`table/id/field`) → glossário por domínio com aliases → tradução zh + pivô en →
 QA com severidade → reinjeção nativa com `build_manifest.json` — validado no

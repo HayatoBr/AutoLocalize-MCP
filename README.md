@@ -4,7 +4,7 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-- **27 tools MCP** (stdio) e **71 testes** locais que rodam **sem GPU**.
+- **27 tools MCP** (stdio) e **72 testes** locais que rodam **sem GPU**.
 - **Fontes do jogo** (v0.14.1, métricas v0.14.2): `patch_font` injeta os acentos
   PT-BR nas fontes Unity (TTF embutida, `Font` bitmap legado e TMP) gravando só
   em `06_build/`, e alinha `advance`/`vert.x` de cada acento aos da letra base.
@@ -102,11 +102,15 @@ para o fallback de OCR) e ComfyUI em `C:\ComfyUI` com `main.py`.
   offsets**: manifesto `{arquivo, offset, old, new}` só com o que muda (rótulos de
   cena lidos do slot no arquivo do jogador + trechos alterados do
   `resources.assets`), applier `aplicar_patch.py/.bat` que confere o texto de
-  origem antes de escrever. O `emit` **recusa** origem que não pareça pristina
-  (texto ZH presente e tradução ausente nas tabelas), porque um backup tirado
-  de jogo já patchado geraria patch inútil para a comunidade; `--force` ignora.
-  O pacote do Bloody Spell caiu de 6,4 GB para ~120 KB com o `resources.assets`
-  byte-idêntico ao build.
+  origem antes de escrever. Com a árvore do build em disco, o `emit` faz o
+  **diff byte-exato arquivo a arquivo** contra o jogo pristino (inclui padding
+  reanexado no fim do `.assets`), então o patch reproduz o build exatamente.
+  O applier **acha o jogo sozinho** na Steam (registro + `libraryfolders.vdf`,
+  `--game` filtra pelo nome, `--list-games` lista, `--game-dir` força).
+  O `emit` **recusa** origem que não pareça pristina (texto ZH presente e
+  tradução ausente nas tabelas), porque um backup tirado de jogo já patchado
+  geraria patch inútil para a comunidade; `--force` ignora. O pacote do Bloody
+  Spell caiu de 6,4 GB para ~208 KB, com 144 arquivos byte-idênticos ao build.
 - `build_translation_patch(workDir?, outputPath?, format?, projectSlug?, opts?)` —
   com `03_translated/tables/` (ou JSONL com `table/id/field`) injeta os textos no
   `.assets` via UnityPy (mesmo tamanho, padding com espaços), gera
