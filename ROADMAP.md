@@ -5,9 +5,19 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.14.7 · 26 tools · 69/69 testes**.
+> Atual: **v0.14.8 · 27 tools · 70/70 testes**.
 
-## ✅ Tradução em 2 fases + 3 blindagens — feito (v0.14.7, 26 tools, 69 testes)
+## ✅ Patch de offsets (entrega de ~120 KB) — feito (v0.14.8, 27 tools, 70 testes)
+
+`build_offset_patch` distribui só os trechos que mudam: rótulos de cena com
+`offset` + slot lido do arquivo do jogador (padding de espaço, sem depender do
+original em disco) e diff exato do `resources.assets` (pristino → pacote). O
+applier verifica cada trecho antes de escrever e aborta em instalação de outra
+versão. No Bloody Spell: 6.496.927.369 bytes → **118.897 bytes** (1.054 entradas,
+102 arquivos), com o `.assets` aplicado byte-idêntico ao build
+(`3b804259165288ea30fcc36be2cdee59`).
+
+## ✅ Tradução em 2 fases + 3 blindagens — feito (v0.14.7, 27 tools, 70 testes)
 
 O laboratório `temp/translation_lab` validou o pipeline sequencial na RTX 2060
 Super (8 GB) e ele passou a ser o padrão de `translate_texts`.

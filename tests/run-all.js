@@ -1846,6 +1846,43 @@ function runPy(code, args = []) {
   fs.rmSync(big, { force: true });
   ok("md5 do pacote em streaming (arquivos maiores que o limite de buffer do Node)");
 }
+// 70. patch de offsets: applier escreve no slot e recusa origem divergente
+{
+  const { spawnSync } = await import("node:child_process");
+  const dir = path.join(root, "temp", "offset-fixture");
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(path.join(dir, "BloodySpell_Data"), { recursive: true });
+  const slot = 24;
+  const pad = (txt) => {
+    const body = Buffer.from(txt, "utf8");
+    const head = Buffer.alloc(4);
+    head.writeUInt32LE(slot, 0);
+    return Buffer.concat([head, body, Buffer.alloc(slot - body.length, 0x20)]);
+  };
+  const file = path.join(dir, "BloodySpell_Data", "level0");
+  fs.writeFileSync(file, Buffer.concat([Buffer.alloc(64, 0), pad("上传"), Buffer.alloc(64, 0)]));
+  const manifest = path.join(dir, "patch.jsonl");
+  fs.writeFileSync(manifest, JSON.stringify({
+    file: "BloodySpell_Data/level0", offset: 68, slot_from_file: true,
+    old: Buffer.from("上传").toString("base64"), new: Buffer.from("Enviar").toString("base64"),
+  }) + "\n");
+  const pyArgs = process.platform === "win32" ? ["-3"] : [];
+  const py = process.platform === "win32" ? "py" : "python3";
+  const call = () => spawnSync(py, [...pyArgs, path.join(root, "scripts", "unity-offset-patch.py"), "apply",
+    "--manifest", manifest, "--game-dir", dir], { encoding: "utf8", cwd: root });
+  const r1 = call();
+  assert(r1.status === 0, (r1.stdout || "") + (r1.stderr || ""));
+  const applied = fs.readFileSync(file);
+  const expected = Buffer.concat([Buffer.from("Enviar", "utf8"), Buffer.alloc(slot - 6, 0x20)]);
+  assert(applied.subarray(68, 68 + slot).equals(expected), `slot nao recebeu a traducao: ${JSON.stringify(applied.subarray(68, 68 + slot).toString("utf8"))}`);
+  fs.writeFileSync(file, Buffer.concat([Buffer.alloc(64, 0), pad("Outro"), Buffer.alloc(64, 0)]));
+  const r2 = call();
+  const rep = JSON.parse(r2.stdout || "{}");
+  assert(r2.status !== 0 && rep.failed === 1, (r2.stdout || "") + (r2.stderr || ""));
+  assert(fs.readFileSync(file).subarray(68, 73).toString("utf8") === "Outro", "arquivo alterado com origem divergente");
+  fs.rmSync(dir, { recursive: true, force: true });
+  ok("patch de offsets (aplica no slot lido do arquivo e recusa origem divergente)");
+}
 // limpeza dos projetos de teste
 {
   const pmc = await import("../src/project-manager.js");
@@ -1858,6 +1895,6 @@ function runPy(code, args = []) {
   for (const d of ["gameA", "gameB", "fake-unity-proj", "scene-game"]) fs.rmSync(path.join(root, "temp", d), { recursive: true, force: true });
   pmc.clearActive();
 }
-const TOTAL = 69;
+const TOTAL = 70;
 assert.strictEqual(pass, TOTAL, `esperava ${TOTAL} testes, rodei ${pass}`);
 console.log(`\n${pass}/${TOTAL} testes passaram.`);

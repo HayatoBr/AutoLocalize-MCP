@@ -451,6 +451,100 @@ function buildStructuredPackage(ctx, values, opts = {}) {
   };
 }
 
+/**
+ * Patch de offsets: só o que muda de verdade (rótulos de cena com offset +
+ * trechos alterados do resources.assets) vira manifesto de ~1 MB, em vez de
+ * distribuir os ~6,4 GB de cenas inteiras. Requer o build já feito.
+ */
+export function toolBuildOffsetPatch(projectSlug, opts = {}) {
+  const ctx = projectContext(projectSlug ?? opts.project);
+  const meta = projectMeta(ctx);
+  const buildDir = ctx.dirs.build;
+  if (!fs.existsSync(buildDir)) throw new Error(`Sem 06_build para ${ctx.slug}: rode build_translation_patch antes.`);
+  const dataDir = (() => {
+    try { return fs.readdirSync(meta.gameDir).find((n) => /_Data$/.test(n)) || "BloodySpell_Data"; } catch { return "BloodySpell_Data"; }
+  })();
+  const origAssets = opts.assetsOrig || path.join(buildDir, "_backup_jogo_original", dataDir, "resources.assets");
+  const patchedAssets = opts.assetsPatched || path.join(buildDir, "patch", dataDir, "resources.assets");
+  const outDir = path.join(buildDir, "offset_patch");
+  fs.mkdirSync(outDir, { recursive: true });
+  const manifestPath = path.join(outDir, "patch_offsets.jsonl");
+  const reportPath = path.join(outDir, "patch_offsets_report.json");
+  const args = [path.join(PROJECT_ROOT, "scripts", "unity-offset-patch.py"), "emit",
+    "--project", ctx.dirs.baseDir, "--out", manifestPath, "--report", reportPath, "--rel", dataDir];
+  const hasAssets = fs.existsSync(origAssets) && fs.existsSync(patchedAssets);
+  if (hasAssets) args.push("--assets-orig", origAssets, "--assets-patched", patchedAssets);
+  const r = spawnSync(pickPython(), args, { encoding: "utf8", cwd: PROJECT_ROOT, timeout: 30 * 60 * 1000 });
+  let report = null;
+  try { report = JSON.parse(fs.readFileSync(reportPath, "utf8")); } catch { report = null; }
+  if (!report) throw new Error(`offset patch falhou (exit ${r.status}): ${((r.stderr || "") + (r.stdout || "")).slice(-400)}`);
+
+  // Applier autocontido (o usuário só roda o .bat).
+  fs.copyFileSync(path.join(PROJECT_ROOT, "scripts", "unity-offset-patch.py"), path.join(outDir, "aplicar_patch.py"));
+  fs.writeFileSync(path.join(outDir, "aplicar_patch.bat"), [
+    "@echo off",
+    "setlocal",
+    "set GAME=%~1",
+    "if \"%GAME%\"==\"\" set /p GAME=Caminho da pasta do jogo (ex.: C:\\Jogos\\BloodySpell): ",
+    "where py >nul 2>nul && (py -3 \"%~dp0aplicar_patch.py\" apply --manifest \"%~dp0patch_offsets.jsonl\" --game-dir \"%GAME%\" & goto :done)",
+    "python \"%~dp0aplicar_patch.py\" apply --manifest \"%~dp0patch_offsets.jsonl\" --game-dir \"%GAME%\"",
+    ":done",
+    "echo.",
+    "pause",
+  ].join("\r\n"), "utf8");
+  const leia = [
+    `# ${ctx.slug} — patch PT-BR (offsets)`,
+    "",
+    `Gerado em ${new Date().toISOString()} por AutoLocalize-MCP.`,
+    "",
+    "Este pacote não substitui arquivos: ele reescreve apenas os trechos de",
+    "texto dentro dos arquivos originais do jogo (rótulos de cena e tabelas).",
+    "",
+    `- entradas: ${report.entries} (${report.scenes} rótulos + ${report.assets} trechos de .assets)`,
+    `- payload: ${(report.payload_bytes / 1024).toFixed(0)} KB`,
+    `- MD5 do manifesto: ${report.md5}`,
+    "",
+    "## Como aplicar",
+    "1. Feche o jogo.",
+    "2. Arraste a pasta do jogo sobre `aplicar_patch.bat` (ou passe o caminho:",
+    "   `aplicar_patch.bat \"C:\\...\\BloodySpell\"`).",
+    "3. O applier confere o texto de origem de cada trecho antes de escrever; se a",
+    "   instalação for de outra versão, ele aborta sem alterar nada.",
+    "4. Conferir sem escrever: `python aplicar_patch.py apply --manifest",
+    "   patch_offsets.jsonl --game-dir <pasta do jogo> --dry-run`.",
+    "",
+    "Desfazer: Steam → Propriedades → Arquivos instalados → Verificar integridade.",
+  ].join("\n");
+  fs.writeFileSync(path.join(outDir, "LEIA-ME_PTBR_offsets.txt"), leia, "utf8");
+
+  let zip = path.join(buildDir, `${ctx.slug}_PTBR_offsets.zip`);
+  fs.rmSync(zip, { force: true });
+  const z = process.platform === "win32"
+    ? run("powershell", ["-NoProfile", "-Command", `Compress-Archive -Path '${outDir}\\*' -DestinationPath '${zip}' -Force`], { timeout: 10 * 60 * 1000 })
+    : run("bash", ["-c", `cd '${outDir}' && zip -r '${zip}' .`], { timeout: 10 * 60 * 1000 });
+  if (!z.ok) zip = "";
+  const zipBytes = zip && fs.existsSync(zip) ? fs.statSync(zip).size : 0;
+  const zipMd5 = zipBytes ? md5File(zip) : null;
+  if (!ctx.legacy) {
+    touchProject(ctx.slug);
+    logEvent(ctx.slug, {
+      stage: "06_build", severity: "info", code: CODES.OFFSET_PATCH,
+      target: { file: manifestPath },
+      message: `Patch de offsets: ${report.entries} entrada(s), ${(report.payload_bytes / 1024).toFixed(0)} KB de payload.`,
+      auto_fixed: true,
+    });
+  }
+  return {
+    ok: Boolean(report.entries), slug: ctx.slug,
+    manifest: manifestPath, leiaMe: path.join(outDir, "LEIA-ME_PTBR_offsets.txt"),
+    applier: path.join(outDir, "aplicar_patch.py"), bat: path.join(outDir, "aplicar_patch.bat"),
+    zip: zip || null, zipBytes, zipMd5,
+    entries: report.entries, scenes: report.scenes, assets: report.assets,
+    payloadBytes: report.payload_bytes, files: (report.files || []).length, assetsDiff: hasAssets,
+    message: `Patch de offsets: ${report.entries} entrada(s) em ${(report.files || []).length} arquivo(s), payload ${(report.payload_bytes / 1024).toFixed(0)} KB.`,
+  };
+}
+
 export function toolBuildPatch(workDir, outputPath, format = "auto", projectSlug, opts = {}) {
   const ctx = projectContext(projectSlug);
   const dir = workDir || ctx.dirs.translated;

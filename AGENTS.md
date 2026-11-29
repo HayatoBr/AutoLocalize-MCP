@@ -2,7 +2,7 @@
 
 O usuário **não** fará revisão manual de glossário nem edição de strings: ele só
 roda o teste final dentro do jogo. Execute o pipeline abaixo do início ao fim,
-**sem pausas**, usando as 26 tools estruturadas do `AutoLocalize-MCP`.
+**sem pausas**, usando as 27 tools estruturadas do `AutoLocalize-MCP`.
 
 > **Regra permanente de Git (v0.14.7+):** ao concluir qualquer correção, melhoria
 > ou integração e confirmar `npm test` **100%**, rode `git status`, faça `git add`
@@ -195,6 +195,13 @@ projects/<slug>/
     (`Steam → Verificar integridade`) não há o que reinjetar.
     O MD5 do pacote é calculado em **streaming**: o zip passa de 2 GiB e
     `readFileSync` estoura `ERR_FS_FILE_TOO_LARGE`.
+19b. `build_offset_patch(projectSlug, assetsOrig?, assetsPatched?)` — gera a
+    entrega leve: `06_build/offset_patch/patch_offsets.jsonl` com só o que muda
+    (rótulos de cena com `offset`, slot lido do arquivo do jogador via `u32`,
+    mais os trechos alterados do `resources.assets`) e o applier
+    `aplicar_patch.py/.bat`, que confere o texto de origem de cada trecho antes
+    de escrever e aborta se a instalação for de outra versão. Substitui
+    distribuir a árvore inteira (~6,4 GB no Bloody Spell → ~120 KB).
 20. **`validate_patch(projectSlug)` depois do build** — reextrai o `.assets`
     empacotado e confirma contagem/estrutura, ausência de CJK e cobertura de
     glifos (`ç ã õ á é …`) nos arquivos de fonte do jogo

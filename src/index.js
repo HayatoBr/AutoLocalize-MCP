@@ -9,6 +9,7 @@ import {
   toolExtractArchive,
   toolAnalyzeHardcodedStrings,
   toolBuildPatch,
+  toolBuildOffsetPatch,
   toolInitProject,
   toolSelectProject,
   toolListProjects,
@@ -79,6 +80,13 @@ server.tool("build_translation_patch", {
   sourceAssets: z.string().optional(), manifest: z.boolean().optional(),
 }, async (a) => asText(toolBuildPatch(a.workDir, a.outputPath, a.format || "auto", a.projectSlug, {
   inject: a.inject, tablesDir: a.tablesDir, uiLang: a.uiLang, sourceAssets: a.sourceAssets, manifest: a.manifest,
+})));
+server.tool("build_offset_patch", {
+  projectSlug: z.string().optional(),
+  assetsOrig: z.string().optional(),
+  assetsPatched: z.string().optional(),
+}, async (a) => asText(toolBuildOffsetPatch(a.projectSlug, {
+  assetsOrig: a.assetsOrig, assetsPatched: a.assetsPatched,
 })));
 server.tool("plan_extraction", { gameDir: z.string(), projectSlug: z.string().optional() }, async ({ gameDir, projectSlug }) => asText(toolPlanExtraction(gameDir, projectSlug)));
 server.tool("locate_text_surfaces", {

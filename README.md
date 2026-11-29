@@ -4,7 +4,7 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-- **26 tools MCP** (stdio) e **69 testes** locais que rodam **sem GPU**.
+- **27 tools MCP** (stdio) e **70 testes** locais que rodam **sem GPU**.
 - **Fontes do jogo** (v0.14.1, métricas v0.14.2): `patch_font` injeta os acentos
   PT-BR nas fontes Unity (TTF embutida, `Font` bitmap legado e TMP) gravando só
   em `06_build/`, e alinha `advance`/`vert.x` de cada acento aos da letra base.
@@ -82,14 +82,14 @@ reaproveita essas traduções e só manda ao Ollama o que ainda não existe.
 npm install
 # dependências Python do pipeline (PIL, OCR, download de modelos)
 tools\env\Scripts\python.exe -m pip install -r requirements.txt
-npm test      # 69 testes, sem GPU e sem ComfyUI ativo
+npm test      # 70 testes, sem GPU e sem ComfyUI ativo
 npm start     # sobe o servidor MCP (stdio: Claude Desktop / app MCP)
 ```
 
 Pré-requisitos: Node ≥ 18, Ollama com `qwen3.5:9b` (e `qwen3-vl:8b` opcional
 para o fallback de OCR) e ComfyUI em `C:\ComfyUI` com `main.py`.
 
-## As 26 tools
+## As 27 tools
 
 ### Texto e engine
 - `detect_engine(gameDir, projectSlug?)` — Unreal / Unity / Godot / RPG Maker /
@@ -98,6 +98,12 @@ para o fallback de OCR) e ComfyUI em `C:\ComfyUI` com `main.py`.
 - `extract_archive(archivePath, outputDir?, projectSlug?)` — extrai .pak/.zip
   (padrão: `01_extracted/`).
 - `analyze_hardcoded_strings(exePath, minLen?, maxResults?)` — strings do .exe com offsets hex.
+- `build_offset_patch(projectSlug?, assetsOrig?, assetsPatched?)` — gera o **patch de
+  offsets**: manifesto `{arquivo, offset, old, new}` só com o que muda (rótulos de
+  cena lidos do slot no arquivo do jogador + trechos alterados do
+  `resources.assets`), applier `aplicar_patch.py/.bat` que confere o texto de
+  origem antes de escrever. O pacote do Bloody Spell caiu de 6,4 GB para ~120 KB
+  com o `resources.assets` byte-idêntico ao build.
 - `build_translation_patch(workDir?, outputPath?, format?, projectSlug?, opts?)` —
   com `03_translated/tables/` (ou JSONL com `table/id/field`) injeta os textos no
   `.assets` via UnityPy (mesmo tamanho, padding com espaços), gera
@@ -492,7 +498,7 @@ a região mascarada, com `mask_blend_pixels: 4`).
 
 ## Testes
 
-`npm test` roda **69 testes** sem GPU, sem ComfyUI ativo e sem rede. Cobrem:
+`npm test` roda **70 testes** sem GPU, sem ComfyUI ativo e sem rede. Cobrem:
 estrutura/metadados de projeto, `init_project`/`select_project`/`list_projects`,
 isolamento total entre dois projetos, `detect_engine` registrando `project.json`,
 `validate_patch` alimentando `05_review/`, memória de tradução (sha1 e chave

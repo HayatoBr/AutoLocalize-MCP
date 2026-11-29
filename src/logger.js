@@ -43,6 +43,7 @@ export const CODES = {
   FONT_MISSING_GLYPH: "W_FONT_MISSING_GLYPH",
   FONT_PATCHED: "I_FONT_PATCHED",
   FIX_PROMOTED: "I_FIX_PROMOTED",
+  OFFSET_PATCH: "I_OFFSET_PATCH",
 };
 
 /** kind do QA -> código de telemetria (mantém os nomes estáveis entre versões). */
