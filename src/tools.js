@@ -477,6 +477,13 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
   const r = spawnSync(pickPython(), args, { encoding: "utf8", cwd: PROJECT_ROOT, timeout: 30 * 60 * 1000 });
   let report = null;
   try { report = JSON.parse(fs.readFileSync(reportPath, "utf8")); } catch { report = null; }
+  if (report && report.ok === false && report.reason === "origem-nao-pristina") {
+    // Sem isso o pacote sairia inutil: o "original" seria um jogo ja traduzido.
+    const err = new Error(report.message || "origem nao pristina: patch nao serviria para a comunidade");
+    err.code = "ORIGIN_NOT_PRISTINE";
+    err.probe = report.probe;
+    throw err;
+  }
   if (!report) throw new Error(`offset patch falhou (exit ${r.status}): ${((r.stderr || "") + (r.stdout || "")).slice(-400)}`);
 
   // Applier autocontido (o usuário só roda o .bat).

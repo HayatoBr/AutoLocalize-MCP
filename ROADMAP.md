@@ -5,9 +5,14 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.14.8 · 27 tools · 70/70 testes**.
+> Atual: **v0.14.9 · 27 tools · 71/71 testes**.
 
-## ✅ Patch de offsets (entrega de ~120 KB) — feito (v0.14.8, 27 tools, 70 testes)
+## ✅ Patch de offsets (entrega de ~120 KB) — feito (v0.14.8, 27 tools, 71 testes)
+
+O `emit` agora sonda o `.assets` de origem: amostras de texto ZH e de texto
+traduzido decidem entre `pristino`, `ja-traduzido`, `duvidoso` e
+`irreconhecivel`. Fora de `pristino`, o manifesto não é escrito e o comando sai
+com código 3 e instrução de restaurar pela Steam (`--force` para insistir).
 
 `build_offset_patch` distribui só os trechos que mudam: rótulos de cena com
 `offset` + slot lido do arquivo do jogador (padding de espaço, sem depender do

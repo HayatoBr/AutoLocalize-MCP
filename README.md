@@ -4,7 +4,7 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-- **27 tools MCP** (stdio) e **70 testes** locais que rodam **sem GPU**.
+- **27 tools MCP** (stdio) e **71 testes** locais que rodam **sem GPU**.
 - **Fontes do jogo** (v0.14.1, métricas v0.14.2): `patch_font` injeta os acentos
   PT-BR nas fontes Unity (TTF embutida, `Font` bitmap legado e TMP) gravando só
   em `06_build/`, e alinha `advance`/`vert.x` de cada acento aos da letra base.
@@ -82,7 +82,7 @@ reaproveita essas traduções e só manda ao Ollama o que ainda não existe.
 npm install
 # dependências Python do pipeline (PIL, OCR, download de modelos)
 tools\env\Scripts\python.exe -m pip install -r requirements.txt
-npm test      # 70 testes, sem GPU e sem ComfyUI ativo
+npm test      # 71 testes, sem GPU e sem ComfyUI ativo
 npm start     # sobe o servidor MCP (stdio: Claude Desktop / app MCP)
 ```
 
@@ -102,8 +102,11 @@ para o fallback de OCR) e ComfyUI em `C:\ComfyUI` com `main.py`.
   offsets**: manifesto `{arquivo, offset, old, new}` só com o que muda (rótulos de
   cena lidos do slot no arquivo do jogador + trechos alterados do
   `resources.assets`), applier `aplicar_patch.py/.bat` que confere o texto de
-  origem antes de escrever. O pacote do Bloody Spell caiu de 6,4 GB para ~120 KB
-  com o `resources.assets` byte-idêntico ao build.
+  origem antes de escrever. O `emit` **recusa** origem que não pareça pristina
+  (texto ZH presente e tradução ausente nas tabelas), porque um backup tirado
+  de jogo já patchado geraria patch inútil para a comunidade; `--force` ignora.
+  O pacote do Bloody Spell caiu de 6,4 GB para ~120 KB com o `resources.assets`
+  byte-idêntico ao build.
 - `build_translation_patch(workDir?, outputPath?, format?, projectSlug?, opts?)` —
   com `03_translated/tables/` (ou JSONL com `table/id/field`) injeta os textos no
   `.assets` via UnityPy (mesmo tamanho, padding com espaços), gera
@@ -498,7 +501,7 @@ a região mascarada, com `mask_blend_pixels: 4`).
 
 ## Testes
 
-`npm test` roda **70 testes** sem GPU, sem ComfyUI ativo e sem rede. Cobrem:
+`npm test` roda **71 testes** sem GPU, sem ComfyUI ativo e sem rede. Cobrem:
 estrutura/metadados de projeto, `init_project`/`select_project`/`list_projects`,
 isolamento total entre dois projetos, `detect_engine` registrando `project.json`,
 `validate_patch` alimentando `05_review/`, memória de tradução (sha1 e chave

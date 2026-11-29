@@ -1883,6 +1883,53 @@ function runPy(code, args = []) {
   fs.rmSync(dir, { recursive: true, force: true });
   ok("patch de offsets (aplica no slot lido do arquivo e recusa origem divergente)");
 }
+// 71. patch de offsets recusa origem nao pristina (backup de jogo ja patchado)
+{
+  const { spawnSync } = await import("node:child_process");
+  const dir = path.join(root, "temp", "offset-guard");
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(path.join(dir, "proj", "03_translated", "tables"), { recursive: true });
+  fs.mkdirSync(path.join(dir, "proj", "01_extracted"), { recursive: true });
+  const recs = [
+    ["夜锦：今天天气真好。", "Yejin: O tempo está bom hoje."],
+    ["无面：我要杀了你。", "Sem Rosto: Eu vou te matar."],
+    ["这是一个真正的测试。", "Este é um teste de verdade."],
+  ];
+  // origem extraída (sonda) + tabela traduzida (contra-prova)
+  fs.writeFileSync(path.join(dir, "proj", "01_extracted", "text.jsonl"),
+    recs.map(([source], i) => JSON.stringify({ table: "Dialog", id: String(i), field: "content", source })).join("\n") + "\n");
+  fs.writeFileSync(path.join(dir, "proj", "03_translated", "tables", "Dialog.xml"),
+    "<root>" + recs.map(([, translation]) => `<content>${translation}</content>`).join("") + "</root>");
+  fs.writeFileSync(path.join(dir, "proj", "03_translated", "t.jsonl"),
+    recs.map(([source, translation], i) => JSON.stringify({ table: "Dialog", id: String(i), field: "content", source, translation })).join("\n") + "\n");
+  const pristine = Buffer.from(recs.map((r) => r[0]).join("|"), "utf8");
+  const patched = Buffer.from(recs.map((r) => "<content>" + r[1] + "</content>").join("|"), "utf8");
+  const origPristine = path.join(dir, "orig_pristine.assets");
+  const origPatched = path.join(dir, "orig_patched.assets");
+  const built = path.join(dir, "built.assets");
+  fs.writeFileSync(origPristine, pristine);
+  fs.writeFileSync(origPatched, patched);
+  const flip = (buf) => { const c = Buffer.from(buf); c[0] = c[0] === 0x41 ? 0x42 : 0x41; return c; };
+  fs.writeFileSync(built, flip(pristine));
+  const py = process.platform === "win32" ? ["py", "-3"] : ["python3"];
+  const emit = (orig, out) => spawnSync(py[0], [...py.slice(1), path.join(root, "scripts", "unity-offset-patch.py"), "emit",
+    "--project", path.join(dir, "proj"), "--out", out, "--assets-orig", orig,
+    "--assets-patched", built, "--rel", "Data"], { encoding: "utf8", cwd: root });
+  const okOut = path.join(dir, "ok.jsonl");
+  const r1 = emit(origPristine, okOut);
+  assert(r1.status === 0 && fs.existsSync(okOut), `pristina deveria gerar: ${(r1.stdout || "") + (r1.stderr || "")}`);
+  const refusedOut = path.join(dir, "refused.jsonl");
+  fs.writeFileSync(refusedOut, "stale\n");
+  fs.writeFileSync(built, flip(patched));
+  const r2 = emit(origPatched, refusedOut);
+  const body = JSON.parse(r2.stdout || "{}");
+  assert(r2.status === 3 && body.reason === "origem-nao-pristina", `esperava recusa: ${(r2.stdout || "") + (r2.stderr || "")}`);
+  assert(body.probe.status === "ja-traduzido", JSON.stringify(body.probe));
+  assert(/traduzido|traduzid/i.test(body.message) && /Verificar integridade/.test(body.message), body.message);
+  assert(!fs.existsSync(refusedOut), "manifesto obsoleto deveria ter sido removido");
+  fs.rmSync(dir, { recursive: true, force: true });
+  ok("patch de offsets (recusa origem ja traduzida, sem manifesto e com instrucao)");
+}
 // limpeza dos projetos de teste
 {
   const pmc = await import("../src/project-manager.js");
@@ -1895,6 +1942,6 @@ function runPy(code, args = []) {
   for (const d of ["gameA", "gameB", "fake-unity-proj", "scene-game"]) fs.rmSync(path.join(root, "temp", d), { recursive: true, force: true });
   pmc.clearActive();
 }
-const TOTAL = 70;
+const TOTAL = 71;
 assert.strictEqual(pass, TOTAL, `esperava ${TOTAL} testes, rodei ${pass}`);
 console.log(`\n${pass}/${TOTAL} testes passaram.`);

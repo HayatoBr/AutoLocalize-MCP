@@ -1,6 +1,6 @@
 # AutoLocalize-MCP — STATUS
 
-**Versão:** 0.14.8 · **Tools MCP:** 27 · **Testes:** 70/70 (`npm test`, sem GPU)
+**Versão:** 0.14.9 · **Tools MCP:** 27 · **Testes:** 71/71 (`npm test`, sem GPU)
 **Estado:** pipeline estruturado end-to-end — superfícies → `UITable`/`TextAsset`
 (`table/id/field`) → glossário por domínio com aliases → tradução zh + pivô en →
 QA com severidade → reinjeção nativa com `build_manifest.json` — validado no

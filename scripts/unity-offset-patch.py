@@ -31,12 +31,129 @@ import base64
 import hashlib
 import json
 import os
+import re
 import struct
 import sys
 
 CHUNK = 4 * 1024 * 1024
 MERGE_GAP = 12          # trechos separados por menos que isso viram um só
 MAX_RUN = 128 * 1024    # teto por trecho (protege contra diff patológico)
+CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]")
+PROBE_SAMPLES = 12
+
+
+def _sample(items, limit: int):
+    items = list(dict.fromkeys(items))
+    if len(items) <= limit:
+        return items
+    step = len(items) / float(limit)
+    return [items[int(i * step)] for i in range(limit)]
+
+
+def original_needles(project: str, limit: int = PROBE_SAMPLES):
+    """Textos do jogo original (fonte), direto da extração."""
+    out = []
+    extracted = os.path.join(project, "01_extracted")
+    if not os.path.isdir(extracted):
+        return out
+    for name in sorted(os.listdir(extracted)):
+        if not name.endswith(".jsonl"):
+            continue
+        path = os.path.join(extracted, name)
+        with open(path, encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    rec = json.loads(line)
+                except Exception:
+                    continue
+                text = str(rec.get("source") or rec.get("text") or "")
+                if 8 <= len(text) <= 70 and CJK_RE.search(text):
+                    out.append(text)
+    return _sample(out, limit)
+
+
+def translation_needles(project: str, limit: int = PROBE_SAMPLES, originals=None):
+    """Textos traduzidos que o pacote injeta (o que NÃO pode estar na origem).
+
+    Prefere frases longas (≥ 40 caracteres) porque frase longa em PT não aparece
+    num .assets em ZH por acaso; e descarta o que existir igual no original.
+    """
+    out = []
+    tables = os.path.join(project, "03_translated", "tables")
+    if os.path.isdir(tables):
+        for name in sorted(os.listdir(tables)):
+            if not name.endswith(".xml"):
+                continue
+            raw = open(os.path.join(tables, name), encoding="utf-8", errors="ignore").read()
+            for m in re.finditer(r"<content>([^<]{20,400})</content>", raw):
+                txt = m.group(1)
+                if not CJK_RE.search(txt):
+                    out.append(txt)
+            for m in re.finditer(r'=\s*"([^"]{20,400})"', raw):
+                txt = m.group(1)
+                if not CJK_RE.search(txt) and re.search(r"[a-zA-Z]{3}", txt):
+                    out.append(txt)
+    blob = "\n".join(originals or [])
+    uniq = [t for t in dict.fromkeys(out) if t not in blob]
+    uniq.sort(key=len, reverse=True)
+    if uniq:
+        return uniq[:limit]
+    if True:
+        translated = os.path.join(project, "03_translated")
+        for name in sorted(os.listdir(translated)) if os.path.isdir(translated) else []:
+            if not name.endswith(".jsonl") or name.startswith("qa_"):
+                continue
+            with open(os.path.join(translated, name), encoding="utf-8") as fh:
+                for line in fh:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        rec = json.loads(line)
+                    except Exception:
+                        continue
+                    table = str(rec.get("table") or "")
+                    dst = str(rec.get("translation") or "")
+                    if table.startswith("level") or table.endswith(".assets"):
+                        continue
+                    if 20 <= len(dst) <= 200 and not CJK_RE.search(dst):
+                        out.append(dst)
+    return _sample(out, limit)
+
+
+def probe_pristine(data: bytes, pairs, translations=None):
+    """Classifica o .assets de origem: pristino, ja traduzido ou irreconhecivel.
+
+    A origem tem de conter o texto ZH e NÃO conter as traduções. Se as
+traduções aparecem, o "original" é na verdade um jogo já patchado — o diff
+    resultante não serve para ninguém (a comunidade tem o jogo em ZH).
+    """
+    translations = translations or []
+    src_hits = 0
+    tr_hits = 0
+    for dst in translations:
+        if dst.encode("utf-8") in data:
+            tr_hits += 1
+    for src in pairs:
+        if str(src).encode("utf-8") in data:
+            src_hits += 1
+    total = len(pairs)
+    need = max(2, int(total * 0.3))
+    if not total:
+        status = "sem-amostras"
+    elif tr_hits >= 2:
+        status = "ja-traduzido"
+    elif src_hits >= need:
+        status = "pristino"
+    elif src_hits == 0:
+        status = "irreconhecivel"
+    else:
+        status = "duvidoso"
+    return {"status": status, "samples": total, "source_hits": src_hits,
+            "translation_hits": tr_hits, "need": need}
 
 
 def b64(raw: bytes) -> str:
@@ -171,12 +288,65 @@ def assets_entries(orig_path: str, patched_path: str, rel: str):
     return out
 
 
+def _refusal_message(probe, path, assets_rel):
+    base = ("A origem do diff nao e o jogo pristino: o pacote gerado seria inutil "
+            "para quem tem o jogo original (em ZH).")
+    if probe["status"] == "ja-traduzido":
+        detail = (f"Encontrei o texto TRADUZIDO em {probe['translation_hits']} de "
+                  f"{probe['samples']} amostras dentro de {assets_rel} "
+                  f"({probe['source_hits']} amostras ainda em ZH).")
+        fix = ("O backup foi feito com o jogo ja patchado. Restaure o original "
+               "(Steam -> Propriedades -> Arquivos instalados -> Verificar integridade), "
+               "refaca o build e rode o emit de novo; ou passe --assets-orig apontando "
+               "para uma copia pristina (--force ignora esta checagem).")
+    elif probe["status"] == "irreconhecivel":
+        detail = (f"Nenhuma das {probe['samples']} amostras de texto ZH foi encontrada "
+                  f"em {assets_rel}.")
+        fix = ("O arquivo nao parece ser o .assets original desse projeto (build, idioma "
+               "ou versao diferentes). Confira o --assets-orig ou restaure o jogo pela Steam.")
+    elif probe["status"] == "sem-amostras":
+        detail = (f"Nao ha amostras de texto original (01_extracted) para conferir "
+                  f"{assets_rel}.")
+        fix = ("Rode a extracao (plan_extraction) antes de gerar o patch de offsets; "
+               "sem a origem extraida nao da para provar que o backup nao esta patchado.")
+    else:  # duvidoso
+        detail = (f"So {probe['source_hits']} de {probe['samples']} amostras do original "
+                  f"casaram (minimo {probe['need']}) em {assets_rel}.")
+        fix = ("A origem parece parcialmente traduzida ou de outra versao. Use uma copia "
+               "pristina (Steam -> Verificar integridade) ou --force para gerar mesmo assim.")
+    return f"{base} {detail} {fix} (arquivo: {path})"
+
+
 def cmd_emit(a) -> int:
     entries = scene_entries(a.project)
     scene_bytes = sum(len(unb64(e["old"])) + len(unb64(e["new"])) for e in entries)
     assets = []
+    probe = None
+    assets_rel = ""
     if a.assets_orig and a.assets_patched:
-        assets_rel = os.path.join(a.rel, os.path.basename(a.assets_patched)) if a.rel else os.path.basename(a.assets_patched)
+        # 0) a origem tem de ser o jogo pristino: texto ZH presente, traducao ausente.
+        assets_rel = (os.path.join(a.rel, os.path.basename(a.assets_patched)) if a.rel
+                      else os.path.basename(a.assets_patched))
+        originals = original_needles(a.project)
+        translations = translation_needles(a.project, originals=originals)
+        with open(a.assets_orig, "rb") as fh:
+            probe = probe_pristine(fh.read(), originals, translations)
+        probe["translations_sampled"] = len(translations)
+        if probe["status"] != "pristino" and not a.force:
+            message = _refusal_message(probe, a.assets_orig, assets_rel)
+            if os.path.exists(a.out):
+                os.remove(a.out)
+            report = {"ok": False, "reason": "origem-nao-pristina", "message": message,
+                      "probe": probe, "assets_orig": a.assets_orig, "manifest": a.out}
+            if a.report:
+                os.makedirs(os.path.dirname(os.path.abspath(a.report)), exist_ok=True)
+                with open(a.report, "w", encoding="utf-8") as fh:
+                    json.dump(report, fh, indent=1, ensure_ascii=False)
+            print(json.dumps({"ok": False, "reason": "origem-nao-pristina", "message": message,
+                              "probe": probe}, ensure_ascii=False))
+            print(message, file=sys.stderr)
+            return 3
+    if a.assets_orig and a.assets_patched:
         assets = assets_entries(a.assets_orig, a.assets_patched, assets_rel)
         rel = assets_rel.replace("\\", "/")
         spans = [(e["offset"], e["offset"] + len(unb64(e["old"]))) for e in assets]
@@ -202,6 +372,8 @@ def cmd_emit(a) -> int:
         "assets": len(assets),
         "payload_bytes": payload,
         "scenes_payload_bytes": scene_bytes,
+        "pristine": probe,
+        "forced": bool(a.force),
         "bytes": os.path.getsize(a.out) if os.path.exists(a.out) else 0,
         "md5": hashlib.md5(open(a.out, "rb").read()).hexdigest() if os.path.exists(a.out) else None,
         "files": sorted({e["file"] for e in all_entries}),
@@ -323,6 +495,8 @@ def main(argv=None) -> int:
     em.add_argument("--assets-orig", default="")
     em.add_argument("--assets-patched", default="")
     em.add_argument("--rel", default="BloodySpell_Data")
+    em.add_argument("--force", action="store_true",
+                    help="gera mesmo se a origem nao parecer pristina (patch nao serve para a comunidade)")
     em.set_defaults(func=cmd_emit)
 
     ap_ = sub.add_parser("apply", help="aplica na pasta do jogo")

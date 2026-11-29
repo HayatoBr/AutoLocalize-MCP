@@ -202,6 +202,10 @@ projects/<slug>/
     `aplicar_patch.py/.bat`, que confere o texto de origem de cada trecho antes
     de escrever e aborta se a instalação for de outra versão. Substitui
     distribuir a árvore inteira (~6,4 GB no Bloody Spell → ~120 KB).
+    O emit **recusa** origem não pristina (sonda de amostras ZH × traduzidas no
+    `.assets`; status `ja-traduzido`/`duvidoso`/`irreconhecivel` → exit 3, sem
+    manifesto), porque backup de jogo já patchado gera patch inútil para quem tem
+    o original. `--force` gera mesmo assim e marca `forced: true` no relatório.
 20. **`validate_patch(projectSlug)` depois do build** — reextrai o `.assets`
     empacotado e confirma contagem/estrutura, ausência de CJK e cobertura de
     glifos (`ç ã õ á é …`) nos arquivos de fonte do jogo
