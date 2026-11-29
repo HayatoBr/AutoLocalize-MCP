@@ -994,6 +994,34 @@ function runPy(code, args = []) {
   assert(badCjk.some((i) => i.kind === "length-blowup"), JSON.stringify(badCjk));
   const badLatin = guide.checkLiteralness("Press the right stick to lock on.", fill(60), { field: "content" });
   assert(badLatin.some((i) => i.kind === "length-blowup"), JSON.stringify(badLatin));
+  // Orçamento medido (slot/fonte) tem precedência sobre o fator de crescimento.
+  const limits = textkit.loadQaLimits("", "");
+  const msgSlot = textkit.columnBudget(limits.slots, "MsgTips", "value");
+  assert(msgSlot && msgSlot.maxColumns === 300 && msgSlot.maxLineColumns === 50, JSON.stringify(msgSlot));
+  const words = (n) => "palavra ".repeat(n).trim(); // 8 colunas por palavra
+  // Caixa quebra linha: 63 colunas (8 palavras) cabem em 2 linhas das 6 medidas.
+  const budgetWrap = textkit.reviewPairs(
+    [{ table: "MsgTips", id: "x", field: "value", source: "点击", translation: words(8) }],
+    { sourceLang: "zh", qaSlots: limits.slots },
+  );
+  assert(budgetWrap.summary.warnings === 0, JSON.stringify(budgetWrap.summary));
+  // 319 colunas passam das 300 medidas (6 linhas x 50), mesmo quebrando linha.
+  const budgetOver = textkit.reviewPairs(
+    [{ table: "MsgTips", id: "x", field: "value", source: "点击", translation: words(40) }],
+    { sourceLang: "zh", qaSlots: limits.slots },
+  );
+  assert(budgetOver.flagged.some((f) => f.issues.some((i) => i.kind === "length-blowup")), JSON.stringify(budgetOver.flagged));
+  // Palavra inquebrável maior que a linha medida também avisa.
+  const budgetWord = textkit.reviewPairs(
+    [{ table: "MsgTips", id: "x", field: "value", source: "点击", translation: `${fill(55)} fim` }],
+    { sourceLang: "zh", qaSlots: limits.slots },
+  );
+  assert(budgetWord.flagged.some((f) => f.issues.some((i) => i.kind === "length-blowup")), JSON.stringify(budgetWord.flagged));
+  const budgetFit = textkit.reviewPairs(
+    [{ table: "MsgTips", id: "x", field: "value", source: "点\\n击\\n", translation: `${fill(45)}\\n${fill(45)}\\n` }],
+    { sourceLang: "zh", qaSlots: limits.slots },
+  );
+  assert(budgetFit.summary.warnings === 0 && budgetFit.summary.errors === 0, JSON.stringify(budgetFit.summary));
   ok("QA estrutural (CJK, desc/detail, duplicata, teclas) sem falsos positivos");
 }
 // 46. review_translation com severidade + limpeza de item aprovado na fila

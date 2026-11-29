@@ -26,6 +26,7 @@ core/                              regras universais (versionadas no repo)
   glossary.base.json               termos globais promovidos (promote_fix)
   patches.global.jsonl             normalizadores PT-BR (cascata camada 1)
   qa_rules.json                    QA declarativo (cascata camada 1)
+  qa_limits.json                   orçamento de largura medido do slot (colunas)
 engines/<engine>/                  regras estruturais por engine (camada 2)
   patches.engine.jsonl
   qa_rules.json
@@ -147,7 +148,13 @@ projects/<slug>/
     verifica CJK residual/pontuação chinesa, `description`×`detail`, descrição
     duplicada entre ids distintos e formatação de teclas. Consome
     `core|engines/<engine>|05_review/qa_rules.json`, inclusive regras
-    `suppress: true` para falsos positivos conhecidos.
+    `suppress: true` para falsos positivos conhecidos. O `length-blowup` compara
+    a **largura visível** (ideograma = 2, latino = 1, sem tags/`\n`/prefixo) com o
+    orçamento medido de `core|engines/<engine>|05_review/qa_limits.json`
+    (`maxColumns` = total, `maxLineColumns` = só palavra que não quebra) —
+    Bloody Spell: painel `tishikuang`
+    640×244 px, avanço 12,76 px, passo de linha 35 px ⇒ 50 colunas por linha ×
+    6 linhas = 300. Sem slot medido, cai no fallback 1,6x latino / 2,2x CJK.
 17. Para cada `error`: **promova a causa**, não a string isolada.
     - padrão de texto recorrente → `promote_fix(fixType: "normalizer_patch")`
       (calcula `expected_hits` e grava na camada certa);

@@ -1,0 +1,56 @@
+{
+ "meta": {
+  "kind": "qa-limits",
+  "version": 1,
+  "unit": "colunas visiveis (ideograma = 2, latino = 1, sem tags/\\n/prefixo de falante)",
+  "notes": "Orcamento MEDIDO no jogo, nao estimado: (1) painel = textura que o proprio jogo desenha; (2) avanco por glifo = render real do mod; (3) capacidade comprovada = maior registro que o jogo ja exibe naquele campo. Cascata core -> engines/<engine> -> projects/<slug>/05_review/qa_limits.json (a camada mais especifica vence).",
+  "updatedAt": "2026-11-29T00:00:00.000Z",
+  "measuredFrom": {
+   "game": "Bloody Spell (Bloodyspell)",
+   "panel": {
+    "name": "tishikuang",
+    "widthPx": 640,
+    "heightPx": 244,
+    "referenceWidthPx": 1920,
+    "texture": "sharedassets2.assets",
+    "alternate": { "name": "msgBG", "widthPx": 636, "heightPx": 259, "texture": "sharedassets0.assets" }
+   },
+   "font": {
+    "advancePx": 12.76,
+    "advancePxAt1361": 9.05,
+    "glyphHeightPx": 27,
+    "linePitchPx": 35,
+    "method": "linha conhecida de 41 chars = 371 px e altura de glifo 19 px em temp/shots/s02.png (1361 px de largura), escaladas para a referencia de 1920 px"
+   },
+   "columnsPerLine": 50,
+   "lines": 6,
+   "derivation": "floor(640 px / 12.76 px por coluna) = 50 colunas por linha; floor(244 px / 35 px por linha) = 6 linhas; 50 x 6 = 300 colunas"
+  }
+ },
+ "slots": [
+  {
+   "table": "Dialog",
+   "field": "content",
+   "maxColumns": 300,
+   "maxLineColumns": 50,
+   "evidence": {
+    "provenRecordEn": 179,
+    "provenRecordZh": 106,
+    "records": 618,
+    "note": "o jogo exibe registros EN de ate 179 colunas nesse campo, o que exige 4 linhas de 50 colunas - dentro das 6 medidas; o painel do Dialog nao existe como textura separada, usa a mesma caixa de mensagem"
+   }
+  },
+  {
+   "table": "MsgTips",
+   "field": "value",
+   "maxColumns": 300,
+   "maxLineColumns": 50,
+   "evidence": {
+    "provenRecordEn": 77,
+    "provenRecordZh": 58,
+    "records": 101,
+    "note": "maior value EN exibido pelo jogo tem 77 colunas em uma linha logica; a caixa mede 50 por linha, entao quebra em 2 linhas das 6 disponiveis"
+   }
+  }
+ ]
+}

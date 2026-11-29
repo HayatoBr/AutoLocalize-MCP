@@ -191,7 +191,9 @@ as etapas deixaram de operar sobre strings planas.
   pontuação chinesa, `description`×`detail`, descrição duplicada e `keys`/`keys2`;
   inglês residual com fronteira Unicode, `translate:false` ignorado e
   `length-blowup` só em campo visual por largura visível (ideograma = 2 colunas,
-  sem tags/prefixo de falante; limite 1,6x latino / 2,2x CJK); `validate_patch` reextrai o `.assets` do
+  sem tags/prefixo de falante) contra o orçamento medido do slot
+  (`core/qa_limits.json`: 50 colunas por linha × 6 linhas = 300, do painel
+  `tishikuang` 640×244 px e avanço de glifo 12,76 px); `validate_patch` reextrai o `.assets` do
   pacote e confere glifos PT-BR.
 - **06 build**: reinjeção nativa de `TextAsset` (XML compacto + padding no mesmo
   tamanho) e `UITable`, árvore `patch/`, backup, MD5, `LEIA-ME_PTBR.txt` e

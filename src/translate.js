@@ -42,7 +42,7 @@ import {
   structureStatus,
   validateTranslations,
 } from "./translation-guide.js";
-import { loadGlossary, loadQaRules, reviewPairs } from "./textkit.js";
+import { loadGlossary, loadQaLimits, loadQaRules, reviewPairs } from "./textkit.js";
 import { projectContext, addNeedsReview, readNeedsReview, resolveNeedsReview, readProject, touchProject, writeProjectStatus } from "./project-manager.js";
 import { logEvent, codeForIssue } from "./logger.js";
 import { applyPatches } from "./patcher.js";
@@ -718,7 +718,11 @@ export async function toolTranslateTexts(texts, opts = {}) {
     source: r.source, translation: translations[i], table: r.table, id: r.id, field: r.field, kind: r.kind,
     pivot: r.pivot, index: i,
   }));
-  const review = reviewPairs(pairs, { sourceLang, glossary, glossaryMap, qaRules: loadQaRules(engineOf(ctx), ctx.slug).rules });
+  const review = reviewPairs(pairs, {
+    sourceLang, glossary, glossaryMap,
+    qaRules: loadQaRules(engineOf(ctx), ctx.slug).rules,
+    qaSlots: loadQaLimits(engineOf(ctx), ctx.slug).slots,
+  });
   const errorIdx = new Set();
   for (const f of review.flagged) {
     if ((f.issues || []).some((i) => i.severity === "error")) errorIdx.add(f.index);
@@ -825,6 +829,7 @@ export async function toolReviewTranslation(pairs, opts = {}) {
   const qaRules = loadQaRules(engineOf(ctx), ctx.slug);
   const review = reviewPairs(withTranslation, {
     sourceLang, glossary, glossaryMap, maxGrowth: opts.maxGrowth, qaRules: qaRules.rules,
+    qaSlots: loadQaLimits(engineOf(ctx), ctx.slug).slots,
   });
   const result = {
     ok: review.ok, sourceLang, project: ctx.slug, checked: withTranslation.length,

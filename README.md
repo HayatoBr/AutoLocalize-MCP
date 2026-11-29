@@ -156,9 +156,20 @@ para o fallback de OCR) e ComfyUI em `C:\ComfyUI` com `main.py`.
    `description`×`detail` divergentes, descrição duplicada, vazio), `warning`
    informa (calque, PT-PT, inglês residual, `length-blowup` em campo visual pela
    **largura visível** — ideograma = 2 colunas, sem tags/`\n`/prefixo de falante;
-   limite 1,6x para origem latina e 2,2x para origem CJK),
+   limite = **orçamento medido do slot** em `core/qa_limits.json`; sem slot
+   medido, fallback relativo de 1,6x para origem latina e 2,2x para CJK),
    `info` para o esperado (`identical` em termo invariável).
 4. `resolve_review(items | all, projectSlug?)` — tira da fila o que foi aprovado.
+
+O orçamento de largura é **medido no jogo**, não estimado: `core/qa_limits.json`
+registra o painel `tishikuang` 640×244 px (alternativo `msgBG` 636×259), avanço de
+glifo 12,76 px e passo de linha 35 px na referência de 1920 px — medidos em
+`temp/shots/s02.png` (41 chars = 371 px, glifo 19 px) — o que dá **50 colunas por
+linha × 6 linhas = 300 colunas** para `Dialog.content` e `MsgTips.value` (a caixa
+quebra linha: `maxLineColumns` só barra palavra inquebrável). A
+capacidade comprovada vem dos originais que o jogo já exibe nesses campos:
+`Dialog.content` EN até 179 colunas e `MsgTips.value` EN até 77. Cascata
+core → `engines/<engine>` → `projects/<slug>/05_review/qa_limits.json`.
 
 Sem glossário aprovado, nomes próprios e termos do jogo variam a cada lote.
 As regras vivem em `src/translation-guide.js` (espelho Python em

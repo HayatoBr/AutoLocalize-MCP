@@ -93,6 +93,40 @@ export function loadQaRules(engine = "", projectSlug = "") {
   return { rules, files: used };
 }
 
+/**
+ * Orçamento de largura por superfície: `core/qa_limits.json` -> engine -> projeto.
+ * O número vem da medição do jogo (painel em px / avanço de glifo), não de um
+ * fator de crescimento estimado; ver `meta.measuredFrom` no arquivo.
+ */
+export function loadQaLimits(engine = "", projectSlug = "") {
+  const files = [path.join(PROJECT_ROOT, "core", "qa_limits.json")];
+  if (engine) files.push(path.join(PROJECT_ROOT, "engines", engine, "qa_limits.json"));
+  if (projectSlug) files.push(path.join(PROJECT_ROOT, "projects", projectSlug, "05_review", "qa_limits.json"));
+  const slots = [];
+  const used = [];
+  for (const file of files) {
+    let doc = null;
+    try { doc = JSON.parse(fs.readFileSync(file, "utf8")); } catch { doc = null; }
+    if (!doc) continue;
+    const list = Array.isArray(doc) ? doc : doc.slots;
+    if (!Array.isArray(list)) continue;
+    used.push(file);
+    for (const slot of list) {
+      if (slot && slot.table && slot.field && Number(slot.maxColumns) > 0) slots.push(slot);
+    }
+  }
+  return { slots, files: used };
+}
+
+/** Orçamento do campo; a camada mais específica (gravada por último) vence. */
+export function columnBudget(slots = [], table = "", field = "") {
+  for (let i = slots.length - 1; i >= 0; i--) {
+    const s = slots[i];
+    if ((s.table === "*" || s.table === table) && (s.field === "*" || s.field === field)) return s;
+  }
+  return null;
+}
+
 const ruleRegex = (rule, flags = "iu") => {
   try { return rule?.pattern ? new RegExp(String(rule.pattern), flags) : null; } catch { return null; }
 };
@@ -316,10 +350,14 @@ export function reviewPairs(pairs = [], opts = {}) {
   const literal = [];
   pairs.forEach((p, index) => {
     const entry = opts.glossaryMap?.get(String(p.source ?? "").toLowerCase());
+    const slot = opts.qaSlots ? columnBudget(opts.qaSlots, p.table, p.field) : null;
     const issues = checkLiteralness(p.source, p.translation, {
       ...opts,
       field: p.field,
       kind: p.kind,
+      maxColumns: slot ? slot.maxColumns : opts.maxColumns,
+      maxLineColumns: slot ? slot.maxLineColumns : opts.maxLineColumns,
+      slot: slot || opts.slot,
       translate: p.translate ?? entry?.translate,
     });
     if (issues.length) literal.push({ index, source: p.source, translation: p.translation, field: p.field, id: p.id, table: p.table, issues: issues.map((i) => ({ ...i, severity: i.severity || issueSeverity(i.kind) })) });

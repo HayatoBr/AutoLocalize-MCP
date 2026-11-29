@@ -218,14 +218,33 @@ export function checkLiteralness(source, translation, opts = {}) {
   const b = tok(pt).sort().join("\u0000");
   if (a !== b) push("placeholder-mismatch", `Placeholders/tags divergem (origem: ${tok(src).join(" ") || "—"} | PT: ${tok(pt).join(" ") || "—"}).`);
   if (isVisualField(field, kind)) {
-    const srcW = visibleWidth(src);
-    const ptW = visibleWidth(pt);
-    // PT-BR expande ~1,6x vindo de inglês, mas ~2,2x vindo de chinês (1 ideograma
-    // já vale 2 colunas e a língua é mais densa); o mesmo 1,6x gerava aviso em
-    // toda fala curta zh->pt.
-    const maxGrowth = opts.maxGrowth ?? (CJK_ANY.test(src) ? 2.2 : 1.6);
-    if (srcW > 10 && ptW > srcW * maxGrowth) {
-      push("length-blowup", `PT com ${ptW} colunas para origem de ${srcW} (>${maxGrowth}x) — UI pode estourar.`);
+    const ptLines = String(pt).split(/\\n|\n/).map((line) => visibleWidth(line));
+    const ptTotal = ptLines.reduce((n, x) => n + x, 0);
+    const ptWidest = ptLines.reduce((n, x) => Math.max(n, x), 0);
+    if (Number(opts.maxColumns) > 0) {
+      // Orçamento medido no jogo (painel em px / avanço do glifo): limite
+      // absoluto em colunas, sem fator de crescimento estimado. A caixa QUEBRA
+      // linha, então o limite por linha só barra palavra inquebrável.
+      const maxTotal = Number(opts.maxColumns);
+      const lineCap = Number(opts.maxLineColumns) > 0 ? Number(opts.maxLineColumns) : maxTotal;
+      const widestWord = String(pt).split(/\\n|\n/)
+        .flatMap((line) => line.replace(/<[^>]*>/g, "").split(/\s+/))
+        .reduce((n, word) => Math.max(n, visibleWidth(word)), 0);
+      const capacityLines = Math.max(1, Math.round(maxTotal / lineCap));
+      const proven = opts.slot?.evidence?.provenRecordEn;
+      const note = proven ? `; o jogo já exibe ${proven} colunas aqui` : "";
+      if (widestWord > lineCap) {
+        push("length-blowup", `Palavra de ${widestWord} colunas não quebra na caixa medida de ${lineCap} por linha — UI vai cortar.`);
+      } else if (ptTotal > maxTotal) {
+        push("length-blowup", `PT com ${ptTotal} colunas = ${Math.ceil(ptTotal / lineCap)} linhas de ${lineCap}, acima das ${capacityLines} linhas medidas (${maxTotal} colunas)${note} — UI pode estourar.`);
+      }
+    } else {
+      // Superfície sem slot medido: limite relativo continua como fallback.
+      const srcW = visibleWidth(src);
+      const maxGrowth = opts.maxGrowth ?? (CJK_ANY.test(src) ? 2.2 : 1.6);
+      if (srcW > 10 && ptWidest > srcW * maxGrowth) {
+        push("length-blowup", `PT com ${ptTotal} colunas para origem de ${srcW} (>${maxGrowth}x, fallback sem slot medido) — UI pode estourar.`);
+      }
     }
   }
   return issues;
