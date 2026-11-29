@@ -190,7 +190,8 @@ as etapas deixaram de operar sobre strings planas.
 - **05 QA**: severidade `error`/`warning`/`info` com `error` bloqueando; CJK e
   pontuação chinesa, `description`×`detail`, descrição duplicada e `keys`/`keys2`;
   inglês residual com fronteira Unicode, `translate:false` ignorado e
-  `length-blowup` só em campo visual; `validate_patch` reextrai o `.assets` do
+  `length-blowup` só em campo visual por largura visível (ideograma = 2 colunas,
+  sem tags/prefixo de falante; limite 1,6x latino / 2,2x CJK); `validate_patch` reextrai o `.assets` do
   pacote e confere glifos PT-BR.
 - **06 build**: reinjeção nativa de `TextAsset` (XML compacto + padding no mesmo
   tamanho) e `UITable`, árvore `patch/`, backup, MD5, `LEIA-ME_PTBR.txt` e

@@ -154,7 +154,9 @@ para o fallback de OCR) e ComfyUI em `C:\ComfyUI` com `main.py`.
 3. `review_translation(pairs, sourceLang?, backTranslate?, projectSlug?)` — QA
    com **severidade**: `error` bloqueia (CJK residual, placeholder/tag, glossário,
    `description`×`detail` divergentes, descrição duplicada, vazio), `warning`
-   informa (calque, PT-PT, inglês residual, `length-blowup` em campo não visual),
+   informa (calque, PT-PT, inglês residual, `length-blowup` em campo visual pela
+   **largura visível** — ideograma = 2 colunas, sem tags/`\n`/prefixo de falante;
+   limite 1,6x para origem latina e 2,2x para origem CJK),
    `info` para o esperado (`identical` em termo invariável).
 4. `resolve_review(items | all, projectSlug?)` — tira da fila o que foi aprovado.
 

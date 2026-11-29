@@ -977,6 +977,23 @@ function runPy(code, args = []) {
   assert(guide.checkLiteralness("Press to continue", "Pressione para continuar").length === 0, "falso positivo em 'continuar'");
   const longKey = guide.checkLiteralness("LB", "Botão esquerdo do mouse", { field: "keys", kind: "keyed-row" });
   assert(!longKey.some((i) => i.kind === "length-blowup"), JSON.stringify(longKey));
+  // Largura visível: ideograma = 2 colunas; tags, `\\n` e prefixo de falante = 0.
+  assert(guide.visibleWidth("无面：") === 0, String(guide.visibleWidth("无面：")));
+  const zhTight = guide.checkLiteralness("无面：连续按<color=#42CE00FF>X</color>键使用轻攻击。", "Sem Rosto: Aperte X para o ataque leve.", { field: "content" });
+  assert(!zhTight.some((i) => i.kind === "length-blowup"), JSON.stringify(zhTight));
+  const zhPadded = guide.checkLiteralness("无面：连续按X键使用轻攻击。", "Sem Rosto: Você pode apertar continuamente a tecla X para usar o ataque leve repetidamente sem parar.", { field: "content" });
+  assert(zhPadded.some((i) => i.kind === "length-blowup"), JSON.stringify(zhPadded));
+  // Limite de crescimento depende do script: 2,2x para origem CJK, 1,6x latina.
+  const zhSrc = "无面：按下右摇杆锁定敌人";
+  const wz = guide.visibleWidth(zhSrc);
+  assert(wz === 18, String(wz));
+  const fill = (n) => "a".repeat(n); // enchimento sintético: só a largura importa aqui
+  const okCjk = guide.checkLiteralness(zhSrc, fill(Math.round(wz * 2.1)), { field: "content" });
+  assert(!okCjk.some((i) => i.kind === "length-blowup"), JSON.stringify(okCjk));
+  const badCjk = guide.checkLiteralness(zhSrc, fill(Math.round(wz * 2.4)), { field: "content" });
+  assert(badCjk.some((i) => i.kind === "length-blowup"), JSON.stringify(badCjk));
+  const badLatin = guide.checkLiteralness("Press the right stick to lock on.", fill(60), { field: "content" });
+  assert(badLatin.some((i) => i.kind === "length-blowup"), JSON.stringify(badLatin));
   ok("QA estrutural (CJK, desc/detail, duplicata, teclas) sem falsos positivos");
 }
 // 46. review_translation com severidade + limpeza de item aprovado na fila
@@ -1756,6 +1773,12 @@ function runPy(code, args = []) {
   );
   assert(moved.text === "Sem Rosto: Pressione o <color=#42CE00FF>analógico direito</color> para travar o inimigo", moved.text);
   assert(moved.moved.length === 1 && moved.moved[0].to === "analógico direito", JSON.stringify(moved.moved));
+  const articleIn = guide.fixHighlightTags(
+    "无面：按下<color=#42CE00FF>右摇杆</color>锁定敌人",
+    "Sem Rosto: Pressione <color=#42CE00FF>o analógico direito</color> para travar",
+    zhDefaults,
+  );
+  assert(articleIn.text === "Sem Rosto: Pressione o <color=#42CE00FF>analógico direito</color> para travar", articleIn.text);
   const untouched = guide.fixHighlightTags("<color=red>X</color>", "<color=red>X</color> para atacar", zhDefaults);
   assert(untouched.text === "<color=red>X</color> para atacar" && untouched.moved.length === 0);
   assert(guide.normalizeSourceText("这一代有陷阱", "zh").text === "这一带有陷阱");

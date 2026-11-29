@@ -159,6 +159,19 @@ export const issueSeverity = (kind) => SEVERITY[kind] || "warning";
  * Falsos positivos evitados: `translate:false` do glossário, fronteira Unicode no
  * inglês residual e limite de largura só em campo visual.
  */
+/**
+ * Largura aproximada em colunas de UI: ideograma ocupa ~2, tags `<...>`, quebras
+ * `\\n` e o prefixo de falante (`无面：`) não ocupam nada visível no corpo da fala.
+ * Comparar `length` cru de ZH com PT superestima o PT em ~2x por causa do CJK.
+ */
+export function visibleWidth(text = "") {
+  const body = String(text ?? "")
+    .replace(/<[^>]*>/g, "")
+    .replace(/\\[nt]/g, "")
+    .replace(PREFIX_RE, "");
+  return [...body].reduce((n, ch) => n + (CJK_ANY.test(ch) ? 2 : 1), 0);
+}
+
 export function checkLiteralness(source, translation, opts = {}) {
   const issues = [];
   const src = String(source ?? "");
@@ -204,8 +217,16 @@ export function checkLiteralness(source, translation, opts = {}) {
   const a = tok(src).sort().join("\u0000");
   const b = tok(pt).sort().join("\u0000");
   if (a !== b) push("placeholder-mismatch", `Placeholders/tags divergem (origem: ${tok(src).join(" ") || "—"} | PT: ${tok(pt).join(" ") || "—"}).`);
-  if (isVisualField(field, kind) && src.length > 10 && pt.length > src.length * (opts.maxGrowth ?? 1.6)) {
-    push("length-blowup", `PT com ${pt.length} chars para origem de ${src.length} (>1.6x) — UI pode estourar.`);
+  if (isVisualField(field, kind)) {
+    const srcW = visibleWidth(src);
+    const ptW = visibleWidth(pt);
+    // PT-BR expande ~1,6x vindo de inglês, mas ~2,2x vindo de chinês (1 ideograma
+    // já vale 2 colunas e a língua é mais densa); o mesmo 1,6x gerava aviso em
+    // toda fala curta zh->pt.
+    const maxGrowth = opts.maxGrowth ?? (CJK_ANY.test(src) ? 2.2 : 1.6);
+    if (srcW > 10 && ptW > srcW * maxGrowth) {
+      push("length-blowup", `PT com ${ptW} colunas para origem de ${srcW} (>${maxGrowth}x) — UI pode estourar.`);
+    }
   }
   return issues;
 }
@@ -433,6 +454,9 @@ export const DEFAULT_GLOSSARY_ZH = [
   { source: "灵虚教", target: "Seita Lingxu", domain: "character", aliases: ["Culto Lingxu", "Culto de Lingxu", "Seita de Lingxu", "Seita Ling Xu", "Lingxu Cult", "Lingxu Sect"] },
   { source: "嗜血印", target: "Selo Sanguinário", domain: "item", aliases: ["Selo de Sangue", "Selo de sangue", "Selo Sanguinario", "Sanguinary Seal", "Bloody Seal", "Blood Seal"] },
   { source: "上河村", target: "Aldeia Shanghe", domain: "character", aliases: ["Aldeia de Shanghe", "Vila Shanghe"] },
+  { source: "捕兽夹", target: "armadilha de urso", domain: "environment", aliases: ["armadilha de laço", "armadilha de mola", "armadilha de feras"] },
+  { source: "化魂契残页", target: "Página Rasgada do Pacto de Almas", domain: "item", aliases: ["Página Restante do Pacto de Almas", "Página do Pacto de Almas", "Página Rasgada do Pacto de Alma"] },
+  { source: "借酒浇愁", target: "Afogar as Mágoas", domain: "skill", aliases: ["Beber para Esquecer", "Afogar Mágoas"] },
 ];
 
 const CJK_ANY = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/;
@@ -569,8 +593,18 @@ export function fixHighlightTags(source, translation, entries = []) {
       return [e.source, ...e.aliases].some((form) => form && sourceText.includes(form));
     });
     if (!entry) continue;
-    const inner = match[2];
-    if (inner.toLowerCase().includes(entry.target.toLowerCase())) continue;
+    let inner = match[2];
+    if (inner.toLowerCase().includes(entry.target.toLowerCase())) {
+      // Artigo preso dentro do destaque ('<color>o analógico direito</color>') sai
+      // para fora da tag: o destaque cobre só o termo do glossário.
+      const lead = /^\s*(o|a|os|as|um|uma|do|da|dos|das|no|na)\s+/i.exec(inner);
+      const at = lead ? out.indexOf(match[0]) : -1;
+      if (at >= 0) {
+        out = out.slice(0, at) + lead[1] + " " + match[1] + inner.slice(lead[0].length) + match[3] + out.slice(at + match[0].length);
+        moved.push({ from: lead[1], to: "(fora da tag)" });
+      }
+      continue;
+    }
     if (inner.replace(/[^\p{L}\p{N}]/gu, "").length > 3) continue; // não é conteúdo degenerado
     const openAt = out.indexOf(match[0]);
     if (openAt < 0) continue;
@@ -657,7 +691,9 @@ export const POLISH_SYSTEM_PROMPT =
   "8. Revise a concordância de gênero e número do português brasileiro antes de responder.\n" +
   "9. Não acrescente prefixo de falante: a fala já vem sem o nome de quem fala.\n" +
   "10. Tags de destaque: quando o [ZH] destacar um termo dentro de <color=...>...</color> (mascarado como __PH_i__termo__PH_j__), mantenha DENTRO da tag exclusivamente o termo destacado — não mova palavras de fora para dentro, não acrescente texto extra e não vaze o fechamento.\n" +
-  "11. Sujeito oculto: quando o falante comenta a própria ação ou estado sem pronome explícito no [ZH] (ex.: 终于出来了), conjugue o verbo em 1ª pessoa do singular em PT-BR ('Finalmente saí'), nunca em 3ª pessoa ('saiu').";
+  "11. Sujeito oculto: quando o falante comenta a própria ação ou estado sem pronome explícito no [ZH] (ex.: 终于出来了), conjugue o verbo em 1ª pessoa do singular em PT-BR ('Finalmente saí'), nunca em 3ª pessoa ('saiu').\n" +
+  "12. Concisão: 1 ideograma ocupa ~2 colunas, então o PT-BR pode ter no máximo ~1,6x a largura do [ZH]. Corte artigo antes de comando/tecla ('aperte a tecla X' → 'aperte X'), advérbios vazios ('continuamente', 'realmente'), muletas ('você pode', 'por aqui') e fechos longos ('e depois termine com ele' → 'e finalize').\n" +
+  "13. Quantidade: [ZH] '消耗<item>×n' é verbo + item + quantidade ('Consome <item> ×n'), nunca locução nominal ('do consumo de <item>').";
 
 export const REPAIR_SYSTEM_PROMPT =
   "Você é revisor de ESTRUTURA de strings de jogo. Recebe uma fala com tokens " +
@@ -692,6 +728,8 @@ export function buildPolishPrompt(items = [], glossary = []) {
   items.forEach((item, i) => {
     lines.push(`### ${i + 1}`);
     lines.push(`[ZH] ${item.maskedBody ?? item.masked ?? ""}`);
+    const bodyZh = item.bodyZh ?? item.maskedBody ?? item.masked ?? "";
+    if (bodyZh) lines.push(`[LIMITE] até ${Math.round(visibleWidth(bodyZh) * 1.6)} colunas de largura (1 ideograma = 2 colunas).`);
     if (item.bodyEn) lines.push(`[PIVOT_EN] ${item.bodyEn}`);
     lines.push(`[RASCUNHO_MT] ${item.draftBody ?? item.draft ?? ""}`);
     lines.push("");
