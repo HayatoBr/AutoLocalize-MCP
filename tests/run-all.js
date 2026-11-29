@@ -2020,6 +2020,54 @@ function runPy(code, args = []) {
   fs.rmSync(dir, { recursive: true, force: true });
   ok("patch de offsets entrega o .assets inteiro (replace_file) e confere o MD5");
 }
+// 76. project_journal registra a correção, regenera RESUMO.md e o STATUS não apaga o diário
+{
+  const pm = await import("../src/project-manager.js");
+  const dir = path.join(root, "temp", "journal-game");
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  const slug = "journal-test-" + Date.now();
+  pm.initProject({ gameDir: dir, projectName: slug, sourceLang: "en", tone: "neutro" });
+  const r = pm.toolProjectJournal({ projectSlug: slug, area: "ui", problem: "menu em inglês",
+    cause: "tabela zh/en/ja no .assets", fix: "mapa ui_table_pt.json aplicado no build",
+    files: ["05_review/ui_table_pt.json"], verification: "dump do .assets em jogo" });
+  assert(r.ok && r.entries === 1, JSON.stringify(r));
+  const md = fs.readFileSync(path.join(root, "projects", slug, "RESUMO.md"), "utf8");
+  assert(md.includes("menu em inglês") && md.includes("Mapas e listas") && md.includes("ui_table_pt.json"), md);
+  const list = pm.toolProjectJournal({ projectSlug: slug, action: "list" });
+  assert(list.total === 1 && list.entries[0].area === "ui", JSON.stringify(list));
+  pm.writeProjectStatus(slug);
+  const journal = fs.readFileSync(path.join(root, "projects", slug, "logs", "fixes.jsonl"), "utf8");
+  assert(journal.trim().split("\n").length === 1, "STATUS.md não pode tocar no diário");
+  const status = fs.readFileSync(path.join(root, "projects", slug, "STATUS.md"), "utf8");
+  assert(status.includes("RESUMO.md"), "STATUS deveria apontar o resumo");
+  let threw = false;
+  try { pm.toolProjectJournal({ projectSlug: slug, problem: "sem correção" }); } catch { threw = true; }
+  assert(threw, "entrada sem fix deveria falhar");
+  fs.rmSync(path.join(root, "projects", slug), { recursive: true, force: true });
+  fs.rmSync(dir, { recursive: true, force: true });
+  ok("project_journal (correção + RESUMO.md + diário preservado pelo STATUS)");
+}
+// 77. RESUMO.md lista a correção mais recente primeiro e conta os mapas do projeto
+{
+  const pm = await import("../src/project-manager.js");
+  const dir = path.join(root, "temp", "journal-game2");
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  const slug = "journal-multi-" + Date.now();
+  pm.initProject({ gameDir: dir, projectName: slug, sourceLang: "en" });
+  pm.toolProjectJournal({ projectSlug: slug, area: "ui", problem: "primeiro", fix: "um" });
+  pm.toolProjectJournal({ projectSlug: slug, area: "fonte", problem: "segundo", fix: "dois" });
+  fs.writeFileSync(path.join(root, "projects", slug, "05_review", "ui_table_pt.json"),
+    JSON.stringify({ a: "b", c: "d" }), "utf8");
+  const r = pm.toolProjectJournal({ projectSlug: slug, action: "summary" });
+  const md = fs.readFileSync(r.summaryPath, "utf8");
+  assert(md.indexOf("segundo") < md.indexOf("primeiro"), "resumo deve mostrar a mais recente primeiro");
+  assert(/ui_table_pt\.json`?\s*\|\s*2/.test(md), md);
+  fs.rmSync(path.join(root, "projects", slug), { recursive: true, force: true });
+  fs.rmSync(dir, { recursive: true, force: true });
+  ok("RESUMO.md (ordem inversa das correções + inventário dos mapas do projeto)");
+}
 // limpeza dos projetos de teste
 {
   const pmc = await import("../src/project-manager.js");
@@ -2029,9 +2077,9 @@ function runPy(code, args = []) {
     }
   }
   fs.rmSync(path.join(root, "temp", "mem-test.json"), { force: true });
-      for (const d of ["gameA", "gameB", "fake-unity-proj", "scene-game", "offset-fullfile"]) fs.rmSync(path.join(root, "temp", d), { recursive: true, force: true });
+      for (const d of ["gameA", "gameB", "fake-unity-proj", "scene-game", "offset-fullfile", "journal-game", "journal-game2"]) fs.rmSync(path.join(root, "temp", d), { recursive: true, force: true });
   pmc.clearActive();
 }
-const TOTAL = 75;
+const TOTAL = 77;
 assert.strictEqual(pass, TOTAL, `esperava ${TOTAL} testes, rodei ${pass}`);
 console.log(`\n${pass}/${TOTAL} testes passaram.`);

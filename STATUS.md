@@ -1,6 +1,16 @@
 # AutoLocalize-MCP — STATUS
 
-**Versão:** 0.17.0 · **Tools MCP:** 27 · **Testes:** 75/75 (`npm test`, sem GPU)
+**Versão:** 0.18.0 · **Tools MCP:** 28 · **Testes:** 77/77 (`npm test`, sem GPU)
+**v0.18.0:** memória por projeto. `project_journal` grava cada correção
+(`problem`, `cause`, `fix`, `files`, `verification`, `next`) em
+`projects/<slug>/logs/fixes.jsonl` (append-only) e regenera
+`projects/<slug>/RESUMO.md` — correções da mais recente para a mais antiga,
+inventário de `03_translated/*.jsonl` e `05_review/*.json` (entradas/tamanho),
+build atual (MD5) e próximo passo. O `STATUS.md` passa a apontar para o resumo e
+nunca toca no diário, então rebuild, `project_status`, `resolve_review` e
+`Steam → Verificar integridade` não apagam mais o contexto/porquê das decisões.
+Evento `I_JOURNAL_ENTRY` na telemetria; AGENTS §0.1 exige ler o `RESUMO.md` ao
+abrir o projeto e registrar toda correção.
 **v0.17.0:** três superfícies que ficavam fora do pipeline entraram nele.
 (1) **Literais do `Assembly-CSharp.dll`**: as 11 dicas da tela de carregamento,
     o popup `Archive sync succeeded!` e os atalhos do tutorial (`' Next`/`' End`)

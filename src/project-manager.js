@@ -16,7 +16,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { CONFIG, PROJECT_ROOT } from "./config.js";
-import { eventSummaryFor } from "./logger.js";
+import { eventSummaryFor, logEvent } from "./logger.js";
 // Reexportado para as tools que só querem "regerar o painel" sem saber do logger.
 export function syncProjectStatus(slugOrName) {
   return writeProjectStatus(slugOrName);
@@ -153,7 +153,140 @@ export function projectPaths(slugOrName) {
     logs: path.join(baseDir, "logs"),
     events: path.join(baseDir, "logs", "events.jsonl"),
     errors: path.join(baseDir, "logs", "errors.jsonl"),
+    journal: path.join(baseDir, "logs", "fixes.jsonl"),
+    journalMd: path.join(baseDir, "RESUMO.md"),
   };
+}
+
+/** Diário do projeto: log append-only de correções + RESUMO.md legível. */
+export function readJournal(slugOrName) {
+  const p = projectPaths(slugOrName);
+  if (!fs.existsSync(p.journal)) return [];
+  return fs.readFileSync(p.journal, "utf8").split("\n").filter(Boolean)
+    .map((line) => { try { return JSON.parse(line); } catch { return null; } })
+    .filter(Boolean);
+}
+
+export function addJournalEntry(slugOrName, input = {}) {
+  const meta = readProject(slugOrName);
+  const p = projectPaths(meta.slug);
+  const problem = String(input.problem || input.title || "").trim();
+  const fix = String(input.fix || input.solution || "").trim();
+  if (!problem || !fix) throw new Error("project_journal: informe `problem` e `fix` (o que estava errado e o que mudou).");
+  const entry = {
+    ts: nowIso(),
+    project: meta.slug,
+    stage: String(input.stage || "manual"),
+    area: String(input.area || "geral"),
+    problem,
+    cause: String(input.cause || ""),
+    fix,
+    files: Array.isArray(input.files) ? input.files.map(String) : (input.files ? [String(input.files)] : []),
+    verification: String(input.verification || ""),
+    next: String(input.next || ""),
+  };
+  fs.mkdirSync(p.logs, { recursive: true });
+  fs.appendFileSync(p.journal, JSON.stringify(entry) + "\n", "utf8");
+  return entry;
+}
+
+/** Mapas/listas que guardam as decisões de tradução (o que se perde sem contexto). */
+function projectArtifacts(p) {
+  const out = [];
+  const scan = (dir, label, re) => {
+    if (!fs.existsSync(dir)) return;
+    for (const name of fs.readdirSync(dir).sort()) {
+      const full = path.join(dir, name);
+      if (!fs.statSync(full).isFile() || !re.test(name)) continue;
+      const bytes = fs.statSync(full).size;
+      let count = 0;
+      const raw = fs.readFileSync(full, "utf8");
+      if (/\.jsonl$/.test(name)) count = raw.split("\n").filter(Boolean).length;
+      else {
+        try {
+          const j = JSON.parse(raw);
+          count = Array.isArray(j) ? j.length : (j && typeof j === "object" ? Object.keys(j).length : 0);
+        } catch { count = 0; }
+      }
+      out.push({ path: `${label}/${name}`, count, bytes });
+    }
+  };
+  scan(p.translated, "03_translated", /\.jsonl$/);
+  scan(p.review, "05_review", /\.(json|jsonl)$/);
+  return out;
+}
+
+/** Regenera RESUMO.md (contexto entre sessões): correções, artefatos e build. */
+export function writeProjectSummary(slugOrName) {
+  const meta = readProject(slugOrName);
+  const p = projectPaths(meta.slug);
+  const s = projectSummary(p.slug);
+  const entries = readJournal(p.slug);
+  const artifacts = projectArtifacts(p);
+  const ts = nowIso();
+  const lines = [
+    `# ${meta.name} — resumo do projeto`,
+    "",
+    `> Gerado por \`project_journal\` em ${ts}. Leia este arquivo antes de mexer no projeto;`,
+    "> ele guarda o porquê de cada correção (o `STATUS.md` só tem as contagens).",
+    "",
+    `- **slug**: \`${meta.slug}\` · **engine**: ${meta.engine || "(não detectado)"} · **idioma**: ${meta.sourceLang || "en"} → PT-BR`,
+    `- **gameDir**: ${meta.gameDir || "(não informado)"}`,
+    `- **correções registradas**: ${entries.length} · **eventos**: ${s.events.total} (${s.events.errors} erro(s), ${s.events.openErrors} aberto(s))`,
+    `- **build**: ${s.buildManifest ? `${s.buildManifest.injected}/${s.buildManifest.records} registros em ${s.buildManifest.tables} tabela(s)${s.buildManifest.artifactMd5 ? ` · MD5 \`${s.buildManifest.artifactMd5}\`` : ""}` : "(ainda não gerado)"}`,
+    "",
+    "## Correções registradas",
+    "",
+  ];
+  if (!entries.length) {
+    lines.push("_Nenhuma ainda. Registre com `project_journal` (problem/cause/fix/verification) sempre que cair uma correção._", "");
+  } else {
+    for (const e of entries.slice().reverse().slice(0, 60)) {
+      lines.push(`### ${e.ts.slice(0, 10)} · ${e.area} — ${e.problem}`);
+      lines.push("");
+      if (e.cause) lines.push(`- **Causa:** ${e.cause}`);
+      lines.push(`- **Correção:** ${e.fix}`);
+      if (e.files?.length) lines.push(`- **Arquivos:** ${e.files.map((f) => `\`${f}\``).join(", ")}`);
+      if (e.verification) lines.push(`- **Verificado:** ${e.verification}`);
+      if (e.next) lines.push(`- **Próximo:** ${e.next}`);
+      lines.push("");
+    }
+  }
+  lines.push("## Mapas e listas do projeto", "", "| Arquivo | Entradas | Tamanho |", "| --- | --- | --- |");
+  for (const a of artifacts) {
+    lines.push(`| \`${a.path}\` | ${a.count} | ${(a.bytes / 1024).toFixed(0)} KB |`);
+  }
+  if (!artifacts.length) lines.push("| (nenhum ainda) | 0 | 0 KB |");
+  lines.push("", `## Próximo passo`, "", `- ${nextStepFor(s)}`, "");
+  fs.writeFileSync(p.journalMd, lines.join("\n"), "utf8");
+  return { ok: true, slug: p.slug, summaryPath: p.journalMd, entries: entries.length, artifacts: artifacts.length };
+}
+
+/** project_journal: registra uma correção (append-only) e regenera o RESUMO.md. */
+export function toolProjectJournal(input = {}) {
+  const ctx = projectContext(input.projectSlug ?? input.project);
+  if (ctx.legacy) throw new Error("project_journal precisa de um projeto (projectSlug).");
+  const action = String(input.action || "").trim()
+    || (input.problem || input.title || input.entry ? "add" : "summary");
+  if (action === "list") {
+    const all = readJournal(ctx.slug);
+    const limit = Math.max(1, Number(input.limit) || 10);
+    return { ok: true, action, slug: ctx.slug, total: all.length, entries: all.slice(-limit) };
+  }
+  if (action === "add") {
+    const entry = input.entry && typeof input.entry === "object" ? input.entry : input;
+    const saved = addJournalEntry(ctx.slug, entry);
+    const md = writeProjectSummary(ctx.slug);
+    logEvent(ctx.slug, {
+      stage: saved.stage === "manual" ? "06_build" : String(saved.stage).slice(0, 20),
+      severity: "info", code: "I_JOURNAL_ENTRY",
+      target: { file: ctx.dirs.journal },
+      message: `${saved.area}: ${saved.problem} → ${saved.fix}`.slice(0, 300),
+      auto_fixed: true,
+    });
+    return { ok: true, action, entry: saved, ...md, total: readJournal(ctx.slug).length };
+  }
+  return { ok: true, action: "summary", ...writeProjectSummary(ctx.slug) };
 }
 
 /** Caminhos do modo legado (temp/workspace) — usado só quando não há projeto. */
@@ -295,6 +428,9 @@ export function createProject(input = {}) {
 
   seedGlossaries(p, ts);
   const migrated = input.migrateLegacy ? migrateFromLegacy(slug) : null;
+  // Todo projeto nasce com RESUMO.md (mesmo vazio): é o arquivo que uma sessão
+  // nova lê antes de decidir qualquer coisa.
+  if (!fs.existsSync(p.journalMd)) writeProjectSummary(slug);
   const status = writeProjectStatus(slug);
   const activate = input.activate !== false;
   if (activate) writeActiveSlug(slug);
@@ -680,6 +816,8 @@ export function writeProjectStatus(slugOrName) {
     `- **exePath**: ${meta.exePath || "(não informado)"}`,
     `- **criado**: ${meta.createdAt} · **atualizado**: ${meta.updatedAt}`,
     `- **telemetria**: ${s.events.total} evento(s) · ${s.events.errors} erro(s) / ${s.events.warnings} aviso(s) · ${s.events.autoFixed} auto-corrigido(s) · abertos: ${s.events.openErrors}`,
+    `- **resumo/contexto**: \`RESUMO.md\` (${readJournal(p.slug).length} correção(ões) registrada(s) via \`project_journal\`)`,
+    `- **diário**: \`logs/fixes.jsonl\` (append-only, sobrevive a rebuild e a \`project_status\`)`,
     "",
     "| Fase | Pasta | Conteúdo |",
     "| --- | --- | --- |",

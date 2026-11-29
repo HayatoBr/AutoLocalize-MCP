@@ -4,7 +4,11 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-- **27 tools MCP** (stdio) e **75 testes** locais que rodam **sem GPU**.
+- **28 tools MCP** (stdio) e **77 testes** locais que rodam **sem GPU**.
+- **Memória por projeto** (v0.18.0): `project_journal` grava cada correção em
+  `projects/<slug>/logs/fixes.jsonl` (append-only) e regenera
+  `projects/<slug>/RESUMO.md` com o porquê das decisões, os mapas/listas do
+  projeto e o build atual — o `STATUS.md` só tinha contagens.
 - **Literais do DLL + fontes no pacote** (v0.17.0): as dicas da tela de
   carregamento, o popup de sincronização e os atalhos do tutorial
   (`' Next`/`' End`) não estão em `TextAsset`/tabela: são literais C# em UTF-16
@@ -82,6 +86,14 @@ reaproveita essas traduções e só manda ao Ollama o que ainda não existe.
   resumo e conteúdo do `STATUS.md`.
 - `list_projects()` — ativo, engine, strings extraídas/traduzidas, texturas
   concluídas e itens pendentes em `05_review/`.
+- `project_journal(projectSlug?, action?, problem?, cause?, fix?, files?,
+  verification?, area?, next?)` — `add` grava a correção em
+  `logs/fixes.jsonl` (`ts/project/stage/area/problem/cause/fix/files/
+  verification/next`) e regenera `RESUMO.md` (correções da mais recente para a
+  mais antiga, inventário de `03_translated/*.jsonl` e `05_review/*.json`, build
+  e próximo passo); `list` devolve as últimas e `summary` só reescreve o
+  arquivo. O `STATUS.md` aponta para ele e nunca o apaga — é o que sobrevive a
+  rebuild, a `Steam → Verificar integridade` e a uma sessão nova.
 
 ## Instalação rápida
 
@@ -89,14 +101,14 @@ reaproveita essas traduções e só manda ao Ollama o que ainda não existe.
 npm install
 # dependências Python do pipeline (PIL, OCR, download de modelos)
 tools\env\Scripts\python.exe -m pip install -r requirements.txt
-npm test      # 71 testes, sem GPU e sem ComfyUI ativo
+npm test      # 77 testes, sem GPU e sem ComfyUI ativo
 npm start     # sobe o servidor MCP (stdio: Claude Desktop / app MCP)
 ```
 
 Pré-requisitos: Node ≥ 18, Ollama com `qwen3.5:9b` (e `qwen3-vl:8b` opcional
 para o fallback de OCR) e ComfyUI em `C:\ComfyUI` com `main.py`.
 
-## As 27 tools
+## As 28 tools
 
 ### Texto e engine
 - `detect_engine(gameDir, projectSlug?)` — Unreal / Unity / Godot / RPG Maker /

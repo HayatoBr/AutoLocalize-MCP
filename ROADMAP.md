@@ -5,7 +5,22 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.17.0 · 27 tools · 75/75 testes**.
+> Atual: **v0.18.0 · 28 tools · 77/77 testes**.
+
+## ✅ Memória por projeto: diário de correções + RESUMO.md — feito (v0.18.0, 28 tools, 77 testes)
+
+O teste no jogo mostrou que as correções e o porquê delas se perdiam entre
+sessões/rebuilds: o `STATUS.md` é regerado a cada etapa e só traz contagens, e
+os mapas do projeto (`ui_table_pt.json`, `dll_strings_pt.json`, listas de
+rótulos) não têm histórico. Entrou a tool 28, `project_journal`: `add` grava
+`{ts, project, stage, area, problem, cause, fix, files, verification, next}` em
+`projects/<slug>/logs/fixes.jsonl` (append-only, evento `I_JOURNAL_ENTRY`) e
+regenera `projects/<slug>/RESUMO.md` com as correções (mais recente primeiro),
+inventário de `03_translated/*.jsonl` e `05_review/*.json` (entradas/tamanho),
+build atual (MD5) e próximo passo; `list` devolve as últimas e `summary` só
+reescreve. O `STATUS.md` aponta para o resumo e nunca apaga o diário. AGENTS
+§0.1 torna obrigatório ler o `RESUMO.md` ao abrir o projeto e registrar toda
+correção verificada. `npm test` 77/77.
 
 ## ✅ Literais do DLL, fontes no pacote e UI sem abreviação — feito (v0.17.0, 27 tools, 75 testes)
 

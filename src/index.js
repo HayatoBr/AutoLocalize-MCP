@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** AutoLocalize-MCP v0.14.4 — 26 tools (pipeline estruturado + telemetria events.jsonl, patches declarativos, promote_fix e patch_font). */
+/** AutoLocalize-MCP v0.18.0 — 28 tools (pipeline estruturado + telemetria events.jsonl, patches declarativos, promote_fix, patch_font e project_journal). */
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -25,7 +25,7 @@ import { toolAnalyzeUnknownFormat } from "./rea.js";
 import { toolApplyPatches } from "./patcher.js";
 import { toolPromoteFix } from "./promote.js";
 import { toolSmokeTestGame, parsePlayerLog } from "./smoke.js";
-import { ensureProjectsRoot } from "./project-manager.js";
+import { ensureProjectsRoot, toolProjectJournal } from "./project-manager.js";
 
 // coverageCheck/parsePlayerLog sustentam as tools acima via imports re-exportados
 // para agentes que leem o codigo-fonte como referencia.
@@ -36,7 +36,7 @@ ensureProjectsRoot();
 fs.mkdirSync(CONFIG.workspaceDir, { recursive: true });
 fs.mkdirSync(CONFIG.translatedDir, { recursive: true });
 
-const server = new McpServer({ name: "AutoLocalize-MCP", version: "0.14.4" });
+const server = new McpServer({ name: "AutoLocalize-MCP", version: "0.18.0" });
 const asText = (r) => ({ content: [{ type: "text", text: JSON.stringify(r, null, 2) }] });
 
 // ---- Projetos isolados (3 tools) ----
@@ -54,6 +54,20 @@ server.tool(
 );
 server.tool("select_project", { projectSlug: z.string() }, async ({ projectSlug }) => asText(toolSelectProject(projectSlug)));
 server.tool("list_projects", {}, async () => asText(toolListProjects()));
+server.tool("project_journal", {
+  projectSlug: z.string().optional(),
+  action: z.enum(["add", "list", "summary"]).optional(),
+  stage: z.string().optional(),
+  area: z.string().optional(),
+  problem: z.string().optional(),
+  cause: z.string().optional(),
+  fix: z.string().optional(),
+  files: z.array(z.string()).optional(),
+  verification: z.string().optional(),
+  next: z.string().optional(),
+  entry: z.record(z.any()).optional(),
+  limit: z.number().optional(),
+}, async (a) => asText(toolProjectJournal(a)));
 
 // ---- Texto/engine/extração (projectSlug opcional em todas) ----
 server.tool("extract_archive", { archivePath: z.string(), outputDir: z.string().optional(), projectSlug: z.string().optional() }, async ({ archivePath, outputDir, projectSlug }) => asText(toolExtractArchive(archivePath, outputDir, projectSlug)));
@@ -183,4 +197,4 @@ server.tool("smoke_test_game", { exePath: z.string(), company: z.string().option
 
 const transport = new StdioServerTransport();
 await server.connect(transport);
-console.error("AutoLocalize-MCP online (stdio). 26 tools registradas (pipeline estruturado + telemetria events.jsonl + patches declarativos + promote_fix + patch_font).");
+console.error("AutoLocalize-MCP online (stdio). 28 tools registradas (pipeline estruturado + telemetria events.jsonl + patches declarativos + promote_fix + patch_font + project_journal).");
