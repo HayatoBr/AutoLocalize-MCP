@@ -208,6 +208,17 @@ projects/<slug>/
     filtro `--game`, `--list-games`, escape `--game-dir`/`--steam-root`).
     Substitui distribuir a árvore inteira (~6,4 GB no Bloody Spell → ~208 KB,
     144 arquivos verificados por MD5 contra o build).
+19c. **Tabela de UI do `.assets` (menu/opções/minigames).** Boa parte do que o
+    jogador vê fora do diálogo não é `TextAsset` nem rótulo de cena: é uma
+tabela `MonoBehaviour` serializada no `resources.assets`, com uma string por
+idioma (`zh`/`en`/`ja`; layout `[u32 len][chave][pad4][0][0][count]` + strings
+`u32 len + utf8 + pad4`). Com o jogo em inglês, traduzir só a coluna ZH não
+muda nada na tela. `scripts/unity-l10n-table.py` lê (`dump`) e reescreve
+(`apply --column 1`) essa tabela a partir de
+`05_review/ui_table_pt.json` (chave → PT); o `build_offset_patch` aplica o mapa
+sobre `06_build/patch/<Data>/resources.assets` antes do diff, e a reescrita
+**preserva o tamanho do objeto** (padding) para não deslocar os offsets das
+demais tabelas. Sangue do patch: `Oficina`, `Ajustes`, `Ranking`, `Entrar`.
     O emit **recusa** origem não pristina (sonda de amostras ZH × traduzidas no
     `.assets`; status `ja-traduzido`/`duvidoso`/`irreconhecivel` → exit 3, sem
     manifesto), porque backup de jogo já patchado gera patch inútil para quem tem

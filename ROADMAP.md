@@ -5,9 +5,21 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.15.0 · 27 tools · 72/72 testes**.
+> Atual: **v0.16.0 · 27 tools · 73/73 testes**.
 
-## ✅ Patch de offsets byte-exato + jogo achado sozinho — feito (v0.15.0, 27 tools, 72 testes)
+## ✅ Tabela de UI do `.assets` (menu/opções em PT) — feito (v0.16.0, 27 tools, 73 testes)
+
+O menu principal, as opções e os minigames não saem de `TextAsset` nem de
+rótulo de cena: vêm de uma tabela `MonoBehaviour` `zh/en/ja` no
+`resources.assets`. Com o jogo em inglês, a tradução da coluna ZH ficava
+invisível. `scripts/unity-l10n-table.py` passou a ler e reescrever essa tabela
+(`05_review/ui_table_pt.json`, 319 chaves), preservando o tamanho do objeto
+para não deslocar os outros offsets; o `build_offset_patch` aplica o mapa antes
+do diff. Verificado no jogo: `Oficina`, `Ranking`, `Ajustes`, `Fechar jogo` e
+`Entrar` no lugar de `Workshop`, `Leaderboard`, `Options`, `Quit Game`, `Play`
+— 1578 trechos e 144 arquivos com MD5 igual ao build.
+
+## ✅ Patch de offsets byte-exato + jogo achado sozinho — feito (v0.15.0, 27 tools, 72 testes; ver v0.16.0)
 
 O `emit` passou a aceitar `--build-dir`/`--orig-dir`: diff arquivo a arquivo
 contra o jogo pristino (144 arquivos no Bloody Spell, 1.524 trechos, **208 KB**),

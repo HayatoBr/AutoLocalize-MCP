@@ -479,6 +479,15 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
   const backupTree = path.join(ctx.dirs.baseDir, "06_build", "_backup_jogo_original");
   const origTree = fs.existsSync(backupTree) ? backupTree : meta.gameDir;
   if (hasAssets && origTree && fs.existsSync(patchTree)) {
+    // Menu/opções/minigames vêm de uma tabela zh/en/ja no próprio .assets: sem
+    // esta etapa o jogo em inglês continua em inglês mesmo com tudo traduzido.
+    const uiMap = path.join(ctx.dirs.baseDir, "05_review", "ui_table_pt.json");
+    if (fs.existsSync(uiMap) && fs.existsSync(patchedAssets)) {
+      const ui = spawnSync(pickPython(), [path.join(PROJECT_ROOT, "scripts", "unity-l10n-table.py"),
+        "apply", "--assets", patchedAssets, "--map", uiMap, "--column", "1"],
+      { encoding: "utf8", cwd: PROJECT_ROOT, timeout: 10 * 60 * 1000 });
+      if (ui.status !== 0) throw new Error(`tabela de UI falhou (exit ${ui.status}): ${((ui.stderr || "") + (ui.stdout || "")).slice(-400)}`);
+    }
     args.push("--build-dir", patchTree, "--orig-dir", origTree);
   }
   const r = spawnSync(pickPython(), args, { encoding: "utf8", cwd: PROJECT_ROOT, timeout: 30 * 60 * 1000 });

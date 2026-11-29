@@ -4,7 +4,7 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-- **27 tools MCP** (stdio) e **72 testes** locais que rodam **sem GPU**.
+- **27 tools MCP** (stdio) e **73 testes** locais que rodam **sem GPU**.
 - **Fontes do jogo** (v0.14.1, métricas v0.14.2): `patch_font` injeta os acentos
   PT-BR nas fontes Unity (TTF embutida, `Font` bitmap legado e TMP) gravando só
   em `06_build/`, e alinha `advance`/`vert.x` de cada acento aos da letra base.
@@ -107,10 +107,14 @@ para o fallback de OCR) e ComfyUI em `C:\ComfyUI` com `main.py`.
   reanexado no fim do `.assets`), então o patch reproduz o build exatamente.
   O applier **acha o jogo sozinho** na Steam (registro + `libraryfolders.vdf`,
   `--game` filtra pelo nome, `--list-games` lista, `--game-dir` força).
+  Antes do diff, aplica `05_review/ui_table_pt.json` na tabela de UI do
+  `.assets` (menu, opções e minigames vivem numa tabela `zh/en/ja`; com o jogo
+  em inglês, só traduzir a coluna ZH não muda a tela) via
+  `scripts/unity-l10n-table.py`, preservando o tamanho do objeto.
   O `emit` **recusa** origem que não pareça pristina (texto ZH presente e
   tradução ausente nas tabelas), porque um backup tirado de jogo já patchado
   geraria patch inútil para a comunidade; `--force` ignora. O pacote do Bloody
-  Spell caiu de 6,4 GB para ~208 KB, com 144 arquivos byte-idênticos ao build.
+  Spell caiu de 6,4 GB para ~240 KB, com 144 arquivos byte-idênticos ao build.
 - `build_translation_patch(workDir?, outputPath?, format?, projectSlug?, opts?)` —
   com `03_translated/tables/` (ou JSONL com `table/id/field`) injeta os textos no
   `.assets` via UnityPy (mesmo tamanho, padding com espaços), gera

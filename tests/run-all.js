@@ -1176,7 +1176,8 @@ function runPy(code, args = []) {
     ].join("\n"), [assets]);
     if (!o) ok("Bloody Spell (SKIP: sem python)");
     else {
-      assert(o.tables === 1 && o.ui === 330, JSON.stringify(o));
+      // o jogo pode estar com a tabela já traduzida (330 linhas + a que ganhou texto PT)
+      assert(o.tables === 1 && o.ui >= 330, JSON.stringify(o));
       assert(o.textAssets >= 60, JSON.stringify(o));
       ok(`Bloody Spell: 1 tabela MonoBehaviour (${o.ui} rótulos) + ${o.textAssets} TextAssets`);
     }
@@ -1965,6 +1966,15 @@ function runPy(code, args = []) {
   fs.rmSync(dir, { recursive: true, force: true });
   ok("patch de offsets (localiza o jogo na Steam e reproduz o build com padding)");
 }
+// 73. tabela de UI do .assets (menu/opções) parseia e reescreve a coluna en
+{
+  const { spawnSync } = await import("node:child_process");
+  const py = process.platform === "win32" ? ["py", "-3"] : ["python3"];
+  const r = spawnSync(py[0], [...py.slice(1), path.join(root, "tests", "l10n_table_check.py")],
+    { encoding: "utf8", cwd: root });
+  assert(r.status === 0, (r.stdout || "") + (r.stderr || ""));
+  ok("tabela de UI do assets (parseia zh/en/ja, troca a coluna en e é idempotente)");
+}
 // limpeza dos projetos de teste
 {
   const pmc = await import("../src/project-manager.js");
@@ -1977,6 +1987,6 @@ function runPy(code, args = []) {
   for (const d of ["gameA", "gameB", "fake-unity-proj", "scene-game"]) fs.rmSync(path.join(root, "temp", d), { recursive: true, force: true });
   pmc.clearActive();
 }
-const TOTAL = 72;
+const TOTAL = 73;
 assert.strictEqual(pass, TOTAL, `esperava ${TOTAL} testes, rodei ${pass}`);
 console.log(`\n${pass}/${TOTAL} testes passaram.`);

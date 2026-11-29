@@ -1,6 +1,11 @@
 # AutoLocalize-MCP — STATUS
 
-**Versão:** 0.15.0 · **Tools MCP:** 27 · **Testes:** 72/72 (`npm test`, sem GPU)
+**Versão:** 0.16.0 · **Tools MCP:** 27 · **Testes:** 73/73 (`npm test`, sem GPU)
+**v0.16.0:** tabela de UI do `.assets` (menu/opções/minigames, `zh/en/ja`) passa
+a ser traduzida: `scripts/unity-l10n-table.py` + `05_review/ui_table_pt.json`
+(319 chaves), aplicada pelo `build_offset_patch` antes do diff e com o tamanho
+do objeto preservado. Sem isso o jogo em inglês continuava `Play`/`Options`
+mesmo com o resto em PT-BR.
 **v0.15.0:** patch de offsets byte-exato — `emit --build-dir/--orig-dir` faz diff
 por arquivo contra o jogo pristino (144 arquivos, 1.524 trechos, 208 KB, padding
 do `.assets` reanexado) e o applier acha o jogo sozinho na Steam (`--game`,
