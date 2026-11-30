@@ -5,9 +5,17 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.18.3 · 28 tools · 78/78 testes**.
+> Atual: **v0.18.4 · 28 tools · 79/79 testes**.
 
 ## ✅ Fontes: glifo que existia na tabela mas sumia na tela — feito (v0.18.1, 28 tools, 77 testes)
+
+## ✅ Rótulos de cena injetados pelo build — feito (v0.18.4, 28 tools, 79 testes)
+
+- `build_offset_patch` lê todos os `03_translated/*.jsonl`, filtra `table` de cena
+  (`level*`) e chama `unity-scene-labels.py --all-matches`: o offset é re-derivado
+  pelo texto de origem, então id velho ou frase repetida na cena não impede a
+  aplicação. Fecha o buraco do `scene_labels_extra.jsonl` (91 registros) que só era
+  injetado por script manual.
 
 ## ✅ Métrica de acento auditada no artefato — feito (v0.18.3, 28 tools, 78 testes)
 
@@ -47,7 +55,7 @@ inventário de `03_translated/*.jsonl` e `05_review/*.json` (entradas/tamanho),
 build atual (MD5) e próximo passo; `list` devolve as últimas e `summary` só
 reescreve. O `STATUS.md` aponta para o resumo e nunca apaga o diário. AGENTS
 §0.1 torna obrigatório ler o `RESUMO.md` ao abrir o projeto e registrar toda
-correção verificada. `npm test` 78/78.
+correção verificada. `npm test` 79/79.
 
 ## ✅ Literais do DLL, fontes no pacote e UI sem abreviação — feito (v0.17.0, 27 tools, 75 testes)
 

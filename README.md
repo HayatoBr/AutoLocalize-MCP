@@ -4,7 +4,7 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-- **28 tools MCP** (stdio) e **78 testes** locais que rodam **sem GPU**.
+- **28 tools MCP** (stdio) e **79 testes** locais que rodam **sem GPU**.
 - **Memória por projeto** (v0.18.0): `project_journal` grava cada correção em
   `projects/<slug>/logs/fixes.jsonl` (append-only) e regenera
   `projects/<slug>/RESUMO.md` com o porquê das decisões, os mapas/listas do
@@ -101,7 +101,7 @@ reaproveita essas traduções e só manda ao Ollama o que ainda não existe.
 npm install
 # dependências Python do pipeline (PIL, OCR, download de modelos)
 tools\env\Scripts\python.exe -m pip install -r requirements.txt
-npm test      # 78 testes, sem GPU e sem ComfyUI ativo
+npm test      # 79 testes, sem GPU e sem ComfyUI ativo
 npm start     # sobe o servidor MCP (stdio: Claude Desktop / app MCP)
 ```
 
@@ -313,6 +313,11 @@ Toda string extraída de Unity carrega contexto e volta para o binário:
 - `validate_patch` passa a recomendar `patch_font` (`artifact.fontRecommendation`
   + `suggestedAction` na issue `font-glyph-missing`) quando a fonte do pacote
   não cobre os acentos.
+- **Rótulos de cena no build (v0.18.4)**: o `build_offset_patch` reinjeta todos os
+  registros de `03_translated/*.jsonl` com `table` de cena (`level*`) re-derivando o
+  slot pelo texto de origem (`--all-matches`), então `scene_labels_extra` e qualquer
+  planilha fora do pipeline param de se perder; cada cena reporta
+  `applied`/`unchanged`/`overflow`/`missed` em `artifact.sceneLabels`.
 - **Métrica de acento no `validate_patch` (v0.18.3)**: além de presença, ele mede
   `advance`/`vert.x` de cada acentuado contra a letra base nas fontes bitmap do
   `.assets` empacotado. Acento com célula CJK (o que abre "Ess ê ncia" / "atr ó s")

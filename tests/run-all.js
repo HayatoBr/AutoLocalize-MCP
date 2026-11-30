@@ -2093,6 +2093,48 @@ function runPy(code, args = []) {
     ok("fontMetricDrift (detecta á com avanço CJK e aprova quando drift = 0)");
   }
 }
+// 79. rotulos de cena: o build re-deriva o offset pelo texto (todas as ocorrencias)
+{
+  const { spawnSync } = await import("node:child_process");
+  const dir = path.join(root, "temp", "scene-all-matches");
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  const bloco = (s) => {
+    const t = Buffer.from(s, "utf8");
+    const head = Buffer.alloc(4);
+    head.writeUInt32LE(t.length, 0);
+    return Buffer.concat([head, t, Buffer.alloc(4, 0x20)]);
+  };
+  const src = Buffer.concat([
+    Buffer.alloc(16, 0), bloco("Press P to shoot"), Buffer.alloc(8, 0),
+    bloco("Press P to shoot"), bloco("Other label"), Buffer.alloc(16, 0),
+  ]);
+  const srcPath = path.join(dir, "level199");
+  const outPath = path.join(dir, "level199.out");
+  const valuesPath = path.join(dir, "values.json");
+  const reportPath = path.join(dir, "report.json");
+  fs.writeFileSync(srcPath, src);
+  fs.writeFileSync(valuesPath, JSON.stringify([
+    { id: "0x0000ffff", source: "Press P to shoot", translation: "Aperte P" },
+  ]), "utf8");
+  const py = process.platform === "win32" ? ["py", "-3"] : ["python3"];
+  const r = spawnSync(py[0], [...py.slice(1), path.join(root, "scripts", "unity-scene-labels.py"),
+    "--src", srcPath, "--out", outPath, "--table", "level199",
+    "--values", valuesPath, "--all-matches", "--report", reportPath],
+  { encoding: "utf8", cwd: root });
+  assert(r.status === 0, (r.stdout || "") + (r.stderr || ""));
+  const rep = JSON.parse(fs.readFileSync(reportPath, "utf8"));
+  assert(rep.applied === 2, `deveria aplicar nas 2 ocorrencias: ${JSON.stringify(rep)}`);
+  assert(rep.sizePreserved === true, "tamanho da cena deve ser preservado");
+  const out = fs.readFileSync(outPath);
+  assert(out.length === src.length, "cena nao pode crescer");
+  const conta = (buf, s) => { let n = 0, i = 0; for (;;) { i = buf.indexOf(Buffer.from(s, "utf8"), i); if (i < 0) return n; n += 1; i += 1; } };
+  assert(conta(out, "Aperte P") === 2 && conta(out, "Press P to shoot") === 0,
+    "as duas copias deveriam estar traduzidas (mesmo com id velho no jsonl)");
+  assert(conta(out, "Other label") === 1, "outro rotulo nao pode ser tocado");
+  fs.rmSync(dir, { recursive: true, force: true });
+  ok("rotulos de cena (--all-matches: offset re-derivado aplica em todas as ocorrencias)");
+}
 // limpeza dos projetos de teste
 {
   const pmc = await import("../src/project-manager.js");
@@ -2102,9 +2144,9 @@ function runPy(code, args = []) {
     }
   }
   fs.rmSync(path.join(root, "temp", "mem-test.json"), { force: true });
-      for (const d of ["gameA", "gameB", "fake-unity-proj", "scene-game", "offset-fullfile", "journal-game", "journal-game2"]) fs.rmSync(path.join(root, "temp", d), { recursive: true, force: true });
+      for (const d of ["gameA", "gameB", "fake-unity-proj", "scene-game", "offset-fullfile", "journal-game", "journal-game2", "scene-all-matches"]) fs.rmSync(path.join(root, "temp", d), { recursive: true, force: true });
   pmc.clearActive();
 }
-const TOTAL = 78;
+const TOTAL = 79;
 assert.strictEqual(pass, TOTAL, `esperava ${TOTAL} testes, rodei ${pass}`);
 console.log(`\n${pass}/${TOTAL} testes passaram.`);

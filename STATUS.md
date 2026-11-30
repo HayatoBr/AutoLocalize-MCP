@@ -1,6 +1,10 @@
 # AutoLocalize-MCP — STATUS
 
-**Versão:** 0.18.3 · **Tools MCP:** 28 · **Testes:** 78/78 (`npm test`, sem GPU)
+**Versão:** 0.18.4 · **Tools MCP:** 28 · **Testes:** 79/79 (`npm test`, sem GPU)
+**v0.18.4:** `build_offset_patch` injeta os rótulos de cena de todos os
+`03_translated/*.jsonl` com o slot re-derivado pelo texto de origem
+(`unity-scene-labels.py --all-matches`), inclusive `scene_labels_extra.jsonl`
+(`artifact.sceneLabels` por cena).
 **Correção de rótulos (30/11):** `unity-scene-labels.py` passou a casar o rótulo pelo
 `id` (offset) antes da busca por texto — uma dica repetida 7x no `level193` fazia todas as
 gravações caírem na 1ª ocorrência. Com isso 12 rótulos de `level191`/`level0` foram

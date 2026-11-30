@@ -1,4 +1,4 @@
-# Regras de Execução Autônoma — AutoLocalize-MCP (v0.18.3+)
+# Regras de Execução Autônoma — AutoLocalize-MCP (v0.18.4+)
 
 O usuário **não** fará revisão manual de glossário nem edição de strings: ele só
 roda o teste final dentro do jogo. Execute o pipeline abaixo do início ao fim,
@@ -238,6 +238,15 @@ corrigido".
     fim do `.assets`; o applier reescreve o arquivo inteiro nesse caso. O
     applier localiza o jogo sozinho (registro da Steam + `libraryfolders.vdf`,
     filtro `--game`, `--list-games`, escape `--game-dir`/`--steam-root`).
+    **Rótulos de cena no build (v0.18.4):** o `build_offset_patch` reinjeta ele
+    mesmo todo registro de `03_translated/*.jsonl` cuja `table` casa
+    `^level\d+$` (rótulos de UI, `scene_labels_extra`, dicas) chamando
+    `unity-scene-labels.py --all-matches`: o slot é **re-derivado pelo texto de
+    origem** a cada build, então registro cujo `id`/offset envelheceu — ou cuja
+    frase aparece várias vezes na cena — continua sendo aplicado, e planilha
+    mantida fora do pipeline não se perde no próximo build. `records`,
+    `applied`, `unchanged`, `overflow` e `missed` por cena saem em
+    `artifact.sceneLabels` (e `scene_labels` no relatório do emit).
     Substitui distribuir a árvore inteira (~6,4 GB no Bloody Spell → ~208 KB,
     144 arquivos verificados por MD5 contra o build). Arquivo que o diff não
     representa (cresce de tamanho) sai como entrada `replace_file`, com

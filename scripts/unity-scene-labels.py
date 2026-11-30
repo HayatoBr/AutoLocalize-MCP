@@ -328,7 +328,37 @@ def find_slot(data: bytes, item: dict):
         start = i + 1
 
 
-def apply_labels(data: bytearray, values: list) -> dict:
+def find_slots(data: bytes, item: dict) -> list:
+    """Todas as ocorrencias validas do rotulo (offset, slot) pelo texto de origem.
+
+    Usado por ``--all-matches``: o mesmo texto pode aparecer varias vezes na cena
+    (dica repetida, prefab duplicado) e o id salvo no jsonl pode estar velho, entao
+    o offset e re-derivado aqui a cada build.
+    """
+    source = item.get("source")
+    if not source:
+        return []
+    raw = str(source).encode("utf-8")
+    want = item.get("length")
+    found, start = [], 0
+    while True:
+        i = data.find(raw, start)
+        if i < 0:
+            return found
+        start = i + 1
+        if i < 4:
+            continue
+        slot = _u32(data, i - 4)
+        if not (len(raw) <= slot <= len(raw) + 8):
+            continue
+        if isinstance(want, int) and want > 0 and slot != want:
+            continue
+        if data[i + len(raw):i + slot].strip(b" ") != b"":
+            continue
+        found.append((i, slot))
+
+
+def apply_labels(data: bytearray, values: list, all_matches: bool = False) -> dict:
     """Reescreve cada rotulo no mesmo numero de bytes (padding com espaco)."""
     applied, overflow, missed, unchanged = [], [], [], []
     for item in values:
@@ -336,22 +366,26 @@ def apply_labels(data: bytearray, values: list) -> dict:
         translation = item.get("translation")
         if translation is None:
             continue
-        slot = find_slot(bytes(data), item)
-        if slot is None:
+        if all_matches:
+            slots = find_slots(bytes(data), item)
+        else:
+            slot = find_slot(bytes(data), item)
+            slots = [slot] if slot else []
+        if not slots:
             missed.append({"id": item.get("id"), "source": source})
             continue
-        offset, length = slot
         payload = str(translation).encode("utf-8")
-        if len(payload) > length:
-            overflow.append({"id": item.get("id"), "source": source, "slot": length, "bytes": len(payload)})
-            continue
-        current = bytes(data[offset:offset + length])
-        if current == payload + b" " * (length - len(payload)):
-            unchanged.append({"id": item.get("id"), "source": source})
-            continue
-        data[offset:offset + length] = payload + b" " * (length - len(payload))
-        applied.append({"id": item.get("id"), "source": source, "translation": str(translation),
-                        "offset": offset, "slot": length})
+        for offset, length in slots:
+            if len(payload) > length:
+                overflow.append({"id": item.get("id"), "source": source, "slot": length, "bytes": len(payload)})
+                break
+            current = bytes(data[offset:offset + length])
+            if current == payload + b" " * (length - len(payload)):
+                unchanged.append({"id": item.get("id"), "source": source})
+                continue
+            data[offset:offset + length] = payload + b" " * (length - len(payload))
+            applied.append({"id": item.get("id"), "source": source, "translation": str(translation),
+                            "offset": offset, "slot": length})
     return {"applied": applied, "overflow": overflow, "missed": missed, "unchanged": unchanged}
 
 
@@ -366,6 +400,8 @@ def main(argv=None) -> int:
     ap.add_argument("--json", default="")
     ap.add_argument("--no-tips", action="store_true",
                     help="nao extrai as dicas de carregamento (prefixo 提示), so os rotulos de UI")
+    ap.add_argument("--all-matches", action="store_true",
+                    help="reaplica em TODAS as ocorrencias do texto de origem (offset re-derivado)")
     a = ap.parse_args(argv)
 
     table = a.table or os.path.basename(a.src)
@@ -379,7 +415,7 @@ def main(argv=None) -> int:
         if isinstance(values, dict):
             values = values.get("values") or []
         buf = bytearray(data)
-        outcome = apply_labels(buf, values)
+        outcome = apply_labels(buf, values, all_matches=a.all_matches)
         result.update({
             "applied": len(outcome["applied"]),
             "unchanged": len(outcome["unchanged"]),

@@ -472,6 +472,10 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
   const reportPath = path.join(outDir, "patch_offsets_report.json");
   const args = [path.join(PROJECT_ROOT, "scripts", "unity-offset-patch.py"), "emit",
     "--project", ctx.dirs.baseDir, "--out", manifestPath, "--report", reportPath, "--rel", dataDir];
+  // Rótulos serializados de cena (level*): o emit só faz diff da árvore, então a
+  // injeção acontece aqui — e o slot é re-derivado do texto de origem a cada build
+  // (`--all-matches`), nunca do offset salvo no jsonl (que envelhece).
+  const sceneLabels = [];
   const hasAssets = fs.existsSync(origAssets) && fs.existsSync(patchedAssets);
   if (hasAssets) args.push("--assets-orig", origAssets, "--assets-patched", patchedAssets);
   // Diff direto contra a arvore empacotada: garante resultado byte-exato.
@@ -592,6 +596,60 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
       args.push("--full-file", rel.split(path.sep).join("/"));
       extraFontFiles.push(String(nome));
     }
+    // Rótulos de cena de TODOS os 03_translated/*.jsonl (scene_ui_labels,
+    // scene_labels_extra, loading_tips…): planilha fora do pipeline virava
+    // tradução perdida no próximo build.
+    const translDir = path.join(ctx.dirs.baseDir, "03_translated");
+    const grupos = new Map();
+    if (fs.existsSync(translDir)) {
+      for (const nome of fs.readdirSync(translDir)) {
+        if (!nome.endsWith(".jsonl")) continue;
+        const linhas = fs.readFileSync(path.join(translDir, nome), "utf8").split(/\r?\n/).filter(Boolean);
+        for (const linha of linhas) {
+          let rec = null;
+          try { rec = JSON.parse(linha); } catch { continue; }
+          const tabela = String(rec?.table || "");
+          if (!/^level\d+$/.test(tabela)) continue;
+          if (rec.source == null || rec.translation == null) continue;
+          if (String(rec.translation) === String(rec.source)) continue;
+          const grupo = grupos.get(tabela) || [];
+          grupo.push({ id: rec.id, source: rec.source, translation: rec.translation, origin: nome });
+          grupos.set(tabela, grupo);
+        }
+      }
+    }
+    for (const [tabela, valores] of [...grupos.entries()].sort()) {
+      const rel = path.join(dataDir, tabela);
+      const srcFile = path.join(origTree, rel);
+      const outFile = path.join(patchTree, rel);
+      if (!fs.existsSync(srcFile)) {
+        sceneLabels.push({ table: tabela, ok: false, error: "cena nao encontrada na origem" });
+        continue;
+      }
+      fs.mkdirSync(path.dirname(outFile), { recursive: true });
+      const valuesFile = path.join(outDir, `scene_values_${tabela}.json`);
+      fs.writeFileSync(valuesFile, JSON.stringify(valores.map((v) => ({
+        id: v.id, source: v.source, translation: v.translation,
+      })), null, 1), "utf8");
+      const sceneReportPath = path.join(outDir, `scene_report_${tabela}.json`);
+      fs.rmSync(sceneReportPath, { force: true });
+      const scene = spawnSync(pickPython(), [path.join(PROJECT_ROOT, "scripts", "unity-scene-labels.py"),
+        "--src", srcFile, "--out", outFile, "--table", tabela,
+        "--values", valuesFile, "--all-matches", "--report", sceneReportPath,
+      ], { encoding: "utf8", cwd: PROJECT_ROOT, timeout: 30 * 60 * 1000 });
+      let rep = null;
+      try { rep = JSON.parse(fs.readFileSync(sceneReportPath, "utf8")); } catch { rep = null; }
+      if (!rep) {
+        const detalhe = ((scene.stderr || "") + (scene.stdout || "")).slice(-400);
+        throw new Error(`rotulos de cena de ${tabela} falharam (exit ${scene.status}): ${detalhe}`);
+      }
+      sceneLabels.push({
+        table: tabela, ok: rep.ok !== false, records: valores.length,
+        applied: rep.applied || 0, unchanged: rep.unchanged || 0,
+        overflow: (rep.overflow || []).length, missed: (rep.missed || []).length,
+        sizePreserved: rep.sizePreserved, sources: [...new Set(valores.map((v) => v.origin))],
+      });
+    }
     args.push("--build-dir", patchTree, "--orig-dir", origTree);
   }
   const fullFiles = args.includes("--full-file")
@@ -613,6 +671,10 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
     throw err;
   }
   if (!report) throw new Error(`offset patch falhou (exit ${r.status}): ${((r.stderr || "") + (r.stdout || "")).slice(-400)}`);
+  if (sceneLabels.length) {
+    report.scene_labels = sceneLabels;
+    try { fs.writeFileSync(reportPath, JSON.stringify(report, null, 1), "utf8"); } catch { /* relatorio opcional */ }
+  }
   // Arquivos que o diff nao representa viajam no pacote (files/<caminho>).
   for (const rel of report.full_files || fullFiles) {
     const src = path.join(patchTree, rel.split("/").join(path.sep));
@@ -692,6 +754,8 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
     applier: path.join(outDir, "aplicar_patch.py"), bat: path.join(outDir, "aplicar_patch.bat"),
     zip: zip || null, zipBytes, zipMd5,
     entries: report.entries, scenes: report.scenes, assets: report.assets,
+    sceneLabels: sceneLabels.map((s) => ({ table: s.table, ok: s.ok, applied: s.applied,
+      unchanged: s.unchanged, overflow: s.overflow, missed: s.missed, records: s.records })),
     payloadBytes: report.payload_bytes, files: (report.files || []).length, assetsDiff: hasAssets,
     fullFiles: report.full_files || [],
     message: `Patch de offsets: ${report.entries} entrada(s) em ${(report.files || []).length} arquivo(s), payload ${(report.payload_bytes / 1024).toFixed(0)} KB${(report.full_files || []).length ? ` + ${(report.full_bytes / 1048576).toFixed(0)} MB de arquivo completo (fonte)` : ""}.`,
