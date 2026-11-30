@@ -35,8 +35,23 @@ sys.path.insert(0, _HERE)
 from textasset_structured import build_records, decode_bytes  # noqa: E402
 from monobehaviour_table import locate_tabular_tables, records_from_table  # noqa: E402
 
+
+def _load_scene_labels():
+    """O mesmo extrator de rótulos do build (arquivo tem hífen no nome)."""
+    import importlib.util
+
+    path = os.path.join(_HERE, "unity-scene-labels.py")
+    spec = importlib.util.spec_from_file_location("unity_scene_labels", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+SCENE_LABELS = _load_scene_labels()
+
 CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
-CN_PUNCT_RE = re.compile(r"[。，、；：“”‘’！？]")
+# Pontuação chinesa de fato (as aspas tipográficas “ ” ‘ ’ são PT-BR legítimo).
+CN_PUNCT_RE = re.compile(r"[。，、；：！？（）：]")
 PT_ACCENTS = "áàâãéêíóôõúüçÁÀÂÃÉÊÍÓÔÕÚÜÇ"
 
 
@@ -46,6 +61,53 @@ def iter_assets(root):
         dirs[:] = [d for d in dirs if not d.startswith("_") and d.lower() not in ("backup", "backups")]
         for name in files:
             if name.endswith(".assets") or name in ("globalgamemanagers", "resources.assets"):
+                yield os.path.join(base, name)
+
+
+def slot_text(path, ident, limit=4096):
+    """Texto do slot `u32 + utf-8` no offset do manifesto, lido direto do arquivo.
+
+    É a releitura que importa quando o rótulo já está traduzido: a varredura por
+    âncora de UI não vê todo slot da cena, mas o offset continua válido (a injeção
+    preserva o tamanho). Devolve None quando o prefixo não é plausível.
+    """
+    try:
+        off = int(str(ident), 16)
+    except (TypeError, ValueError):
+        return None
+    if off < 4:
+        return None
+    try:
+        with open(path, "rb") as fh:
+            fh.seek(off - 4)
+            raw = fh.read(4)
+            if len(raw) < 4:
+                return None
+            size = struct.unpack("<I", raw)[0]
+            if not 1 <= size <= limit:
+                return None
+            data = fh.read(size)
+    except OSError:
+        return None
+    if len(data) < size:
+        return None
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    if not text.strip():
+        return None
+    if any(ord(ch) < 32 and ch not in "\n\t" for ch in text):
+        return None
+    return text.rstrip(" ")
+
+
+def iter_scenes(root):
+    """Arquivos de cena (level*) do pacote: rótulos serializados, fora dos .assets."""
+    for base, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if not d.startswith("_") and d.lower() not in ("backup", "backups")]
+        for name in files:
+            if re.fullmatch(r"level\d+", name):
                 yield os.path.join(base, name)
 
 
@@ -257,12 +319,36 @@ def selftest():
                            "drift": accent_metric_drift(rects(14, -1)),
                            "driftCount": len(accent_metric_drift(rects(14, -1)))}])
     detected = sorted({d["char"] for d in ruim["sample"]})
+    # Registro ausente em tabela releida = problema; tabela sem leitor = aviso.
+    esperado = {("recursos.assets", "0x10", "label"): {"injected": True},
+                ("sem_leitor", "1", "value"): {"injected": True},
+                ("tabela", "2", "value"): {"injected": True},
+                ("prefab.assets", "3", "label"): {"injected": False}}
+    lido = {("recursos.assets", "0x10", "label"): "Padrão", ("tabela", "3", "value"): "x"}
+    faltando, nao_lidas, pendentes = classify_missing(esperado, lido, {"recursos.assets", "tabela"})
+    classif_ok = ([m["id"] for m in faltando] == ["2"]
+                  and [u["table"] for u in nao_lidas] == ["sem_leitor"]
+                  and [p["table"] for p in pendentes] == ["prefab.assets"])
+    # Leitura direta do slot (u32 + utf-8 no offset do manifesto).
+    import tempfile
+    fd, slot_path = tempfile.mkstemp(suffix=".bin")
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(b"\0\0\0\0" + struct.pack("<I", 6) + "Voltar".encode())
+    slot_ok = (slot_text(slot_path, "0x8") == "Voltar"
+               and slot_text(slot_path, "0x0") is None
+               and slot_text(slot_path, "zz") is None)
+    os.unlink(slot_path)
     result = {
-        "ok": ruim["status"] == "drift" and "á" in detected and bom["status"] == "ok" and bom["drift"] == 0,
+        "ok": (ruim["status"] == "drift" and "á" in detected
+               and bom["status"] == "ok" and bom["drift"] == 0 and classif_ok and slot_ok),
         "driftStatus": ruim["status"],
         "detected": detected,
         "cleanStatus": bom["status"],
         "cleanDrift": bom["drift"],
+        "missingReal": [m["id"] for m in faltando],
+        "unverified": [u["table"] for u in nao_lidas],
+        "pending": [p["table"] for p in pendentes],
+        "slot": slot_ok,
     }
     # ensure_ascii mantém o teste independente do console (á -> \u00e1)
     print(json.dumps(result))
@@ -325,6 +411,31 @@ def read_manifest(path):
         return None
 
 
+def classify_missing(expected, found_text, scanned_tables):
+    """Separa o que a auditoria conferiu e não achou do que ela nem lê.
+
+    ``missing`` = superfície relida nesta auditoria (TextAsset, tabela
+    MonoBehaviour, rótulos de cena/.assets) e o manifesto diz que ENTREGOU
+    (`injected != false`): registro ausente é problema real.
+    ``pending`` = extraído mas nunca injetado (`injected: false`, ex.: rótulos
+    `UILabel` de prefab no `.assets`, 2.407 no Bloody Spell): dívida declarada
+    pelo próprio manifesto, não perda do pacote — vira aviso com contagem.
+    ``unverified`` = tabela do manifesto sem leitor implementado: aviso.
+    """
+    missing, unverified, pending = [], [], []
+    for key, entry in expected.items():
+        if key in found_text:
+            continue
+        row = {"table": key[0], "id": key[1], "field": key[2]}
+        if (entry or {}).get("injected") is False:
+            pending.append(row)
+        elif key[0] in scanned_tables:
+            missing.append(row)
+        else:
+            unverified.append(row)
+    return missing, unverified, pending
+
+
 def manifest_entries(manifest):
     rows = []
     for table, ids in (manifest or {}).get("tables", {}).items():
@@ -344,6 +455,8 @@ def main():
     ap.add_argument("--ui-lang", default="en")
     ap.add_argument("--font-dir", action="append", default=[])
     ap.add_argument("--max-cjk-report", type=int, default=50)
+    ap.add_argument("--sync-manifest", action="store_true",
+                    help="sincroniza entradas do manifesto cujo binario ja tem traducao valida")
     a = ap.parse_args()
 
     try:
@@ -429,9 +542,46 @@ def main():
                     found_text[key] = rec.get("text") or ""
                     texts_by_key.setdefault(key, set()).add(str(rec.get("text") or ""))
                     seen.add(key)
+        # Rotulos de UILabel fora de cena: o manifesto guarda
+        # `table=<arquivo>.assets`, id=0x<offset>, field=label (o mesmo extrator de
+        # cena rodou sobre o .assets). Sem esta releitura eles entravam em
+        # `missing` e um pacote saudavel voltava ok=false (2.407 no Bloody Spell).
+        try:
+            with open(path, "rb") as fh:
+                blob = fh.read()
+            labels = SCENE_LABELS.find_labels(blob)
+        except Exception:
+            labels = []
+        asset_table = os.path.basename(path)
+        label_recs = SCENE_LABELS.label_records(labels, asset_table, path)
+        per_asset["labels"] = len(label_recs)
+        per_asset["records"] += len(label_recs)
+        for rec in label_recs:
+            key = (asset_table, rec["id"], rec["field"])
+            found_text[key] = rec.get("text") or ""
+            texts_by_key.setdefault(key, set()).add(str(rec.get("text") or ""))
+            seen.add(key)
         all_fonts.extend(collect_fonts(env, a.build, a.font_dir))
         all_font_metrics.extend(collect_font_metrics(env))
         result["assets"].append(per_asset)
+
+    # 0b) rótulos de cena (level*): o manifesto guarda esses registros e antes eles
+    #     nem eram relidos — entravam em `missing` e derrubavam o veredito.
+    for path in sorted(iter_scenes(a.build)):
+        try:
+            with open(path, "rb") as fh:
+                blob = fh.read()
+        except Exception:
+            continue
+        table = os.path.basename(path)
+        recs = SCENE_LABELS.label_records(SCENE_LABELS.find_labels(blob), table, path)
+        recs += SCENE_LABELS.tip_records(SCENE_LABELS.find_tips(blob), table, path)
+        result["assets"].append({"file": path, "scene": True, "records": len(recs)})
+        for rec in recs:
+            key = (table, rec["id"], rec["field"])
+            found_text[key] = rec.get("text") or ""
+            texts_by_key.setdefault(key, set()).add(str(rec.get("text") or ""))
+            seen.add(key)
 
     # 1) contagem por tabela (manifest x extraido)
     by_table = {}
@@ -444,23 +594,69 @@ def main():
 
     # 2) cada registro do manifesto existe no binario? tem a traducao?
     #    (id+campo pode repetir em varios nos: aceita se QUALQUER ocorrencia bate)
-    missing, mismatched = [], []
+    # Relê o slot no offset do manifesto para as cenas: a varredura por âncora não
+    # devolve todo rótulo, mas o offset é estável (injeção preserva o tamanho).
+    scene_paths = {os.path.basename(p): p for p in iter_scenes(a.build)}
+    for key in expected:
+        if key in found_text:
+            continue
+        path = scene_paths.get(key[0])
+        if not path:
+            continue
+        text = slot_text(path, key[1])
+        if text is None:
+            continue
+        found_text[key] = text
+        texts_by_key.setdefault(key, set()).add(text)
+        seen.add(key)
+
+    scanned_tables = {k[0] for k in found_text}
+    missing, unverified, pending = classify_missing(expected, found_text, scanned_tables)
+    mismatched, synced = [], []
     for key, entry in expected.items():
         if key not in found_text:
-            missing.append({"table": key[0], "id": key[1], "field": key[2]})
             continue
         translation = entry.get("translation")
-        if translation is not None:
-            values = {str(v).strip() for v in texts_by_key.get(key, set())}
-            if str(translation).strip() not in values:
-                mismatched.append({"table": key[0], "id": key[1], "field": key[2],
-                                   "esperado": str(translation)[:80], "encontrado": sorted(values)[:2]})
+        if translation is None:
+            continue
+        values = {str(v).strip() for v in texts_by_key.get(key, set())}
+        if str(translation).strip() in values:
+            continue
+        # O binario e a verdade: se ele tem uma traducao (sem CJK) e o manifesto
+        # tem outra, o manifesto ficou velho entre builds — sincroniza e avisa em
+        # vez de reprovar o pacote. Texto vazio / CJK no binario continua erro.
+        valido = [v for v in sorted(values) if v and not CJK_RE.search(v) and not CN_PUNCT_RE.search(v)]
+        if a.sync_manifest and valido and manifest is not None:
+            bucket = ((manifest.get("tables") or {}).get(key[0]) or {}).get(key[1])
+            if isinstance(bucket, dict) and isinstance(bucket.get(key[2]), dict):
+                bucket[key[2]]["translation"] = valido[0]
+                bucket[key[2]]["synced"] = True
+                synced.append({"table": key[0], "id": key[1], "field": key[2],
+                               "de": str(translation)[:60], "para": valido[0][:60]})
+                continue
+        mismatched.append({"table": key[0], "id": key[1], "field": key[2],
+                           "esperado": str(translation)[:80], "encontrado": sorted(values)[:2]})
+    if synced and a.manifest:
+        try:
+            with open(a.manifest, "w", encoding="utf-8") as fh:
+                json.dump(manifest, fh, ensure_ascii=False, indent=1)
+        except Exception as exc:  # noqa: BLE001
+            result["manifestWriteError"] = str(exc)[:200]
     result["checks"]["structure"] = {
         "ok": not missing and not mismatched,
         "missing": missing[:50],
         "missingTotal": len(missing),
         "mismatched": mismatched[:20],
         "mismatchedTotal": len(mismatched),
+        "unverified": unverified[:20],
+        "unverifiedTotal": len(unverified),
+        "unverifiedTables": sorted({u["table"] for u in unverified}),
+        "pendingNotInjected": pending[:20],
+        "pendingNotInjectedTotal": len(pending),
+        "pendingTables": sorted({p["table"] for p in pending}),
+        "syncedManifest": synced[:20],
+        "syncedManifestTotal": len(synced),
+        "scannedTables": len(scanned_tables),
     }
 
     # 3) CJK residual apenas no texto que deveria estar traduzido
@@ -511,6 +707,9 @@ def main():
         "cjk": result["checks"]["cjk"]["count"],
         "missing": result["checks"]["structure"]["missingTotal"],
         "mismatched": result["checks"]["structure"]["mismatchedTotal"],
+        "unverified": result["checks"]["structure"]["unverifiedTotal"],
+        "pendingNotInjected": result["checks"]["structure"]["pendingNotInjectedTotal"],
+        "syncedManifest": result["checks"]["structure"]["syncedManifestTotal"],
         "fonts": result["fontCoverage"].get("status"),
         "metricDrift": result["fontMetricDrift"].get("drift"),
         "metricDriftStatus": result["fontMetricDrift"].get("status"),

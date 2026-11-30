@@ -5,7 +5,21 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.18.4 · 28 tools · 79/79 testes**.
+> Atual: **v0.18.5 · 28 tools · 79/79 testes**.
+
+## ✅ `validate_patch` relê rótulos de `.assets` e de cena — feito (v0.18.5, 28 tools, 79 testes)
+
+- A auditoria do artefato passou a abrir os `level*` do build e a ler o slot direto
+  no offset do manifesto (`slot_text`: `u32` + UTF-8) quando a varredura por âncora
+  não devolve o rótulo. Um pacote saudável do Bloody Spell volta a `ok:true` (era
+  `ok:false` por 2.407 registros `label` já traduzidos no binário).
+- Veredito separado por causa, sem esconder nada: `missing`/`mismatched` bloqueiam;
+  `injected: false` → `structure.pendingNotInjected` + `manifest-pending`
+  (`W_MANIFEST_PENDING`); tabela sem leitor → `manifest-unverified`
+  (`W_MANIFEST_UNVERIFIED`). `--sync-manifest` alinha o manifesto ao binário
+  (`structure.syncedManifest`) e aspas tipográficas não contam mais como CJK.
+- Próximo passo conhecido: injetar os 285 rótulos `UILabel` de prefab
+  (`resources.assets`, `injected: false`) para zerar `pendingNotInjected`.
 
 ## ✅ Fontes: glifo que existia na tabela mas sumia na tela — feito (v0.18.1, 28 tools, 77 testes)
 

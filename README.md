@@ -318,6 +318,16 @@ Toda string extraída de Unity carrega contexto e volta para o binário:
   slot pelo texto de origem (`--all-matches`), então `scene_labels_extra` e qualquer
   planilha fora do pipeline param de se perder; cada cena reporta
   `applied`/`unchanged`/`overflow`/`missed` em `artifact.sceneLabels`.
+- **Auditoria relê rótulos de `.assets` e de cena (v0.18.5)**: `validate_patch`
+  reextrai também os `level*` do build e, quando a varredura por âncora não
+  devolve o registro, lê o slot direto no offset do manifesto (`u32` + UTF-8).
+  Registro já traduzido no binário deixa de aparecer como `missing` (eram 2.407
+  no Bloody Spell e o pacote saudável voltava `ok:false`). O que o manifesto diz
+  que **não** entregou (`injected: false`) vira `structure.pendingNotInjected` +
+  issue `manifest-pending` (`W_MANIFEST_PENDING`); tabela sem leitor vira
+  `manifest-unverified` (`W_MANIFEST_UNVERIFIED`) — avisos com contagem, nunca
+  erro. `--sync-manifest` alinha o manifesto ao binário quando a tradução já está
+  lá (`structure.syncedManifest`), e aspas tipográficas não contam mais como CJK.
 - **Métrica de acento no `validate_patch` (v0.18.3)**: além de presença, ele mede
   `advance`/`vert.x` de cada acentuado contra a letra base nas fontes bitmap do
   `.assets` empacotado. Acento com célula CJK (o que abre "Ess ê ncia" / "atr ó s")

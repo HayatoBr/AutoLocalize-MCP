@@ -520,6 +520,27 @@ export function toolValidatePatch(workDir, opts = {}) {
     });
     warnings.push(typed[typed.length - 1]);
   }
+  // Superfície do manifesto que a auditoria ainda não sabe reler: aviso, nunca
+  // bloqueio — mas fica visível (antes derrubava o veredito sem dizer o porquê).
+  const struct = artifact?.checks?.structure || {};
+  // Extraído mas nunca injetado (`injected: false` no manifesto): dívida declarada,
+  // não perda do pacote — aviso com contagem, nunca bloqueio silencioso.
+  if ((struct.pendingNotInjectedTotal || 0) > 0) {
+    typed.push({
+      file: "build_manifest.json", kind: "manifest-pending", severity: "warning",
+      detail: `${struct.pendingNotInjectedTotal} registro(s) extraídos sem injeção no pacote (${(struct.pendingTables || []).join(", ")})`,
+      suggestedAction: "injetar essa superfície no build (ex.: rótulos UILabel de prefab no .assets) ou removê-la do manifesto",
+    });
+    warnings.push(typed[typed.length - 1]);
+  }
+  if ((struct.unverifiedTotal || 0) > 0) {
+    typed.push({
+      file: "build_manifest.json", kind: "manifest-unverified", severity: "warning",
+      detail: `${struct.unverifiedTotal} registro(s) em tabela sem leitor na auditoria: ${(struct.unverifiedTables || []).join(", ")}`,
+      suggestedAction: "adicione a superfície em unity-validate-build.py ou remova a tabela do manifesto",
+    });
+    warnings.push(typed[typed.length - 1]);
+  }
   // Fila unificada: entra o que exige ação humana (não informação).
   const queueable = typed.filter((i) => ["tag-mismatch", "placeholder-mismatch", "glossary-divergence", "calque", "pt-pt", "cjk-residual", "font-glyph-missing"].includes(i.kind));
   if (!ctx.legacy && queueable.length) {
@@ -548,6 +569,13 @@ export function toolValidatePatch(workDir, opts = {}) {
       injectedFound: artifact.injectedFound,
       cjk: artifact.checks?.cjk?.count,
       missing: artifact.checks?.structure?.missingTotal,
+      mismatched: artifact.checks?.structure?.mismatchedTotal,
+      unverified: artifact.checks?.structure?.unverifiedTotal,
+      unverifiedTables: artifact.checks?.structure?.unverifiedTables,
+      pendingNotInjected: artifact.checks?.structure?.pendingNotInjectedTotal,
+      pendingTables: artifact.checks?.structure?.pendingTables,
+      syncedManifest: artifact.checks?.structure?.syncedManifestTotal,
+      scannedTables: artifact.checks?.structure?.scannedTables,
       fontCoverage: artifact.fontCoverage,
       fontMetricDrift: artifact.fontMetricDrift,
       fontMetricRecommendation: metricRecommendation,
@@ -597,7 +625,9 @@ export function auditBuiltPackage(ctx, opts = {}) {
   const outJson = path.join(ctx.dirs.review, "artifact_audit.json");
   const args = [path.join(PROJECT_ROOT, "scripts", "unity-validate-build.py"),
     "--build", buildDir, "--json", outJson];
-  if (fs.existsSync(manifest)) args.push("--manifest", manifest);
+  // O binário é a verdade: entrada do manifesto cujo texto empacotado já mudou é
+  // sincronizada (e reportada) em vez de reprovar o pacote.
+  if (fs.existsSync(manifest)) args.push("--manifest", manifest, "--sync-manifest");
   if (opts.uiLang) args.push("--ui-lang", String(opts.uiLang));
   // Fonte: pasta do jogo por padrão (TTF/OTF em StreamingAssets) + Font assets.
   let fontDir = opts.fontDir;

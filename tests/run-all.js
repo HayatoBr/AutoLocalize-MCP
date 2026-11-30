@@ -2090,7 +2090,11 @@ function runPy(code, args = []) {
     assert(o.ok === true, JSON.stringify(o));
     assert(o.driftStatus === "drift" && o.detected.includes("á"), JSON.stringify(o));
     assert(o.cleanStatus === "ok" && o.cleanDrift === 0, JSON.stringify(o));
-    ok("fontMetricDrift (detecta á com avanço CJK e aprova quando drift = 0)");
+    assert(JSON.stringify(o.missingReal) === '["2"]', JSON.stringify(o));
+    assert(JSON.stringify(o.unverified) === '["sem_leitor"]', JSON.stringify(o));
+    assert(JSON.stringify(o.pending) === '["prefab.assets"]', JSON.stringify(o));
+    assert(o.slot === true, JSON.stringify(o));
+    ok("fontMetricDrift (acento CJK) + auditoria (faltando real x tabela sem leitor x extraido sem injecao)");
   }
 }
 // 79. rotulos de cena: o build re-deriva o offset pelo texto (todas as ocorrencias)

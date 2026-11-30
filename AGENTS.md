@@ -1,4 +1,4 @@
-# Regras de Execução Autônoma — AutoLocalize-MCP (v0.18.4+)
+# Regras de Execução Autônoma — AutoLocalize-MCP (v0.18.5+)
 
 O usuário **não** fará revisão manual de glossário nem edição de strings: ele só
 roda o teste final dentro do jogo. Execute o pipeline abaixo do início ao fim,
@@ -252,6 +252,26 @@ corrigido".
     representa (cresce de tamanho) sai como entrada `replace_file`, com
     `orig_md5`/`md5`, e viaja inteiro em `files/<caminho>`; o applier confere o
     MD5 do original antes de copiar e é idempotente.
+19b-bis. **`validate_patch` relê os rótulos de `.assets` e de cena (v0.18.5).**
+    A auditoria do artefato passou a abrir também cada `level*` do build (fora dos
+    `.assets`) com o mesmo extrator de cena (`find_labels`/`find_tips`) e, para
+    registro que a varredura por âncora não devolve, lê o **slot direto no offset
+    do manifesto** (`u32` + UTF-8, `slot_text`). Sem isso 2.407 registros do
+    Bloody Spell (`table=resources.assets`/`level*`, campo `label` já traduzido no
+    binário) entravam em `missing` e um pacote saudável voltava `ok:false`.
+    O veredito agora separa, sem esconder nada:
+    - `missing`/`mismatched` — superfície **reliada** e o manifesto diz que
+      entregou (`injected != false`): continua bloqueando;
+    - `pendingNotInjected` — `injected: false` (extraído, nunca injetado, ex.:
+      rótulos `UILabel` de prefab no `resources.assets`): dívida declarada, vira a
+      issue `manifest-pending` (`W_MANIFEST_PENDING`), nunca erro;
+    - `unverified` — tabela do manifesto sem leitor: issue `manifest-unverified`
+      (`W_MANIFEST_UNVERIFIED`), nunca erro.
+    `--sync-manifest` (usado pelo `validate_patch`) atualiza a entrada do manifesto
+    quando o binário já tem tradução válida (sem CJK) e o manifesto ficou para trás
+    — cada caso sai em `structure.syncedManifest`; texto vazio ou CJK no binário
+    continua sendo `mismatched`. Aspas tipográficas (`“ ” ‘ ’`) deixaram de contar
+    como pontuação chinesa no `cjk`.
 19c. **Tabela de UI do `.assets` (menu/opções/minigames).** Boa parte do que o
     jogador vê fora do diálogo não é `TextAsset` nem rótulo de cena: é uma
 tabela `MonoBehaviour` serializada no `resources.assets`, com uma string por

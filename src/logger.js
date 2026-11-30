@@ -42,6 +42,8 @@ export const CODES = {
   STALE_PATCH: "W_STALE_PATCH",
   FONT_MISSING_GLYPH: "W_FONT_MISSING_GLYPH",
   FONT_METRIC_DRIFT: "W_FONT_METRIC_DRIFT",
+  MANIFEST_UNVERIFIED: "W_MANIFEST_UNVERIFIED",
+  MANIFEST_PENDING: "W_MANIFEST_PENDING",
   FONT_PATCHED: "I_FONT_PATCHED",
   FIX_PROMOTED: "I_FIX_PROMOTED",
   OFFSET_PATCH: "I_OFFSET_PATCH",
@@ -62,6 +64,8 @@ const KIND_CODES = {
   "stale-patch": "W_STALE_PATCH",
   "font-glyph-missing": "W_FONT_MISSING_GLYPH",
   "font-metric-drift": "W_FONT_METRIC_DRIFT",
+  "manifest-unverified": "W_MANIFEST_UNVERIFIED",
+  "manifest-pending": "W_MANIFEST_PENDING",
 };
 
 export function codeForIssue(kind, severity = "warning") {

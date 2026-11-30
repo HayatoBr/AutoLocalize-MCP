@@ -1,6 +1,18 @@
 # AutoLocalize-MCP — STATUS
 
-**Versão:** 0.18.4 · **Tools MCP:** 28 · **Testes:** 79/79 (`npm test`, sem GPU)
+**Versão:** 0.18.5 · **Tools MCP:** 28 · **Testes:** 79/79 (`npm test`, sem GPU)
+**v0.18.5:** `validate_patch` relê os rótulos de `.assets` e dos arquivos de cena
+(`level*`) e, quando a varredura por âncora não acha o registro, lê o slot direto no
+offset do manifesto (`u32` + UTF-8). Um pacote saudável do Bloody Spell volta a
+`ok:true` (era `ok:false` por 2.407 registros `label` que já estavam traduzidos no
+binário): `missing`/`mismatched` continuam bloqueando, o que o manifesto declara como
+não injetado vai para `structure.pendingNotInjected` (issue `manifest-pending`,
+`W_MANIFEST_PENDING`, 285 no BS) e tabela sem leitor para `manifest-unverified`
+(`W_MANIFEST_UNVERIFIED`) — avisos com contagem. `--sync-manifest` alinha o manifesto
+ao binário quando a tradução já está lá (`structure.syncedManifest`; 17 no BS, todos
+rótulos de cena corrigidos antes) e aspas tipográficas deixam de contar como CJK.
+Bloody Spell: `ok:true`, `missing` 0, `mismatched` 0, `unverified` 0, `cjk` 0,
+`pendingNotInjected` 285, `syncedManifest` 17, `metricDrift` 0, fontes `ok`.
 **v0.18.4:** `build_offset_patch` injeta os rótulos de cena de todos os
 `03_translated/*.jsonl` com o slot re-derivado pelo texto de origem
 (`unity-scene-labels.py --all-matches`), inclusive `scene_labels_extra.jsonl`
