@@ -294,6 +294,24 @@ def find_slot(data: bytes, item: dict):
                 fits = data[offset + len(raw):offset + length].strip(b" ") == b""
         if fits:
             return offset, length
+    # id hex = offset do texto: necessario quando a mesma frase aparece varias
+    # vezes na tabela (dica repetida), senao toda gravacao cai na 1a ocorrencia.
+    ident = item.get("id")
+    if isinstance(ident, str) and ident.lower().startswith("0x"):
+        try:
+            off = int(ident, 16)
+        except ValueError:
+            off = -1
+        if 4 <= off < len(data):
+            length = _u32(data, off - 4)
+            source = item.get("source")
+            ok = 0 < length <= 4096
+            if ok and source:
+                raw = str(source).encode("utf-8")
+                ok = (data[off:off + len(raw)] == raw
+                      and data[off + len(raw):off + length].strip(b" ") == b"")
+            if ok:
+                return off, length
     source = item.get("source")
     if not source:
         return None

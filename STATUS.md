@@ -1,6 +1,12 @@
 # AutoLocalize-MCP — STATUS
 
 **Versão:** 0.18.3 · **Tools MCP:** 28 · **Testes:** 78/78 (`npm test`, sem GPU)
+**Correção de rótulos (30/11):** `unity-scene-labels.py` passou a casar o rótulo pelo
+`id` (offset) antes da busca por texto — uma dica repetida 7x no `level193` fazia todas as
+gravações caírem na 1ª ocorrência. Com isso 12 rótulos de `level191`/`level0` foram
+refeitos (Contr.→Teclas, Inter.→Usar, Hal. dup.→Alabarda, Ataque bás.→Ataque comum,
+Zoom câm.→Zoom câmera, Menu sist.→Menu sistema, Equip. e hab.→Equip. e habil.,
+Sensib. câm.→Sensib. câmera) e a auditoria no jogo fecha em **1.194/1.194 (100%)**.
 **v0.18.3:** `validate_patch` mede a métrica dos acentuados (`fontMetricDrift`:
 `advance`/`vert.x` vs letra base nas fontes bitmap do `.assets` empacotado) e emite
 `W_FONT_METRIC_DRIFT` (issue `font-metric-drift`, aviso + receita de `patch_font`).
