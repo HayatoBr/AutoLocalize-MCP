@@ -1,4 +1,4 @@
-# Regras de Execução Autônoma — AutoLocalize-MCP (v0.18.2+)
+# Regras de Execução Autônoma — AutoLocalize-MCP (v0.18.3+)
 
 O usuário **não** fará revisão manual de glossário nem edição de strings: ele só
 roda o teste final dentro do jogo. Execute o pipeline abaixo do início ao fim,
@@ -304,6 +304,15 @@ demais tabelas. Chave sem tradução no mapa continua em inglês; não abrevie
     glifos (`ç ã õ á é …`) nos arquivos de fonte do jogo
     (`W_FONT_MISSING_GLYPH` quando faltar, com `suggestedAction` recomendando a
     tool de correção).
+    **Métrica dos acentuados (v0.18.3):** o mesmo `validate_patch` mede
+    `advance`/`vert.x` de cada acentuado contra a letra base nas fontes bitmap
+    do `.assets` empacotado (`accent_metric_drift`, a mesma regra do
+    `patch_font`) e devolve `artifact.fontMetricDrift`
+    (`status`, `fonts`, `drift`, `sample`, `suggestedAction`). Acento com
+    célula CJK vira a issue `font-metric-drift` → evento
+    `W_FONT_METRIC_DRIFT` (aviso: o texto está certo, o desenho não —
+    "Ess ê ncia"), com receita de `patch_font`; glifo presente mas métrica
+    errada deixava de ser pego porque `fontCoverage` só olhava presença.
 21. **Glifo ausente = `patch_font` imediato, sem pausar.** Desde a v0.17.0 o
     `build_offset_patch` já roda `patch_font` sobre o `.assets` do build (é o que
     põe `â ã ç ô õ` e a métrica da letra base no pacote entregue); rode a tool
@@ -341,6 +350,7 @@ auto_fixed, suggested_action}` e `stage` ∈ `01_extract | 02_glossary |
 | `E_INJECT_SIZE_MISMATCH` | tradução maior que o slot do `.assets` |
 | `W_STALE_PATCH` | regra declarativa sem ocorrências (obsoleta) |
 | `W_FONT_MISSING_GLYPH` | fonte do jogo não cobre acento usado |
+| `W_FONT_METRIC_DRIFT` | acento presente com `advance`/`vert.x` de célula CJK (espaço no meio da palavra) |
 | `I_FIX_PROMOTED` | correção promovida para glossary/patch/qa_rule/adapter |
 | `I_FONT_PATCHED` | `patch_font` injetou glifos nas fontes (com `stillMissing` vazio) |
 

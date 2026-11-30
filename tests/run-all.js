@@ -2073,6 +2073,26 @@ function runPy(code, args = []) {
   fs.rmSync(dir, { recursive: true, force: true });
   ok("RESUMO.md (ordem inversa das correções + inventário dos mapas do projeto)");
 }
+// 78. validate_patch detecta acento com métrica de célula CJK (W_FONT_METRIC_DRIFT)
+{
+  const { spawnSync } = await import("node:child_process");
+  const { codeForIssue } = await import("../src/logger.js");
+  assert(codeForIssue("font-metric-drift", "warning") === "W_FONT_METRIC_DRIFT",
+    "kind font-metric-drift deveria virar W_FONT_METRIC_DRIFT");
+  const py = process.platform === "win32" ? ["py", "-3"] : ["python3"];
+  const r = spawnSync(py[0], [...py.slice(1), path.join(root, "scripts", "unity-validate-build.py"), "--selftest"],
+    { encoding: "utf8", cwd: root });
+  if (r.status === 127 || /No module named 'UnityPy'/.test((r.stderr || "") + (r.stdout || ""))) {
+    ok("fontMetricDrift (SKIP: sem UnityPy)");
+  } else {
+    assert(r.status === 0, (r.stdout || "") + (r.stderr || ""));
+    const o = JSON.parse((r.stdout || "").trim().split("\n").pop());
+    assert(o.ok === true, JSON.stringify(o));
+    assert(o.driftStatus === "drift" && o.detected.includes("á"), JSON.stringify(o));
+    assert(o.cleanStatus === "ok" && o.cleanDrift === 0, JSON.stringify(o));
+    ok("fontMetricDrift (detecta á com avanço CJK e aprova quando drift = 0)");
+  }
+}
 // limpeza dos projetos de teste
 {
   const pmc = await import("../src/project-manager.js");
@@ -2085,6 +2105,6 @@ function runPy(code, args = []) {
       for (const d of ["gameA", "gameB", "fake-unity-proj", "scene-game", "offset-fullfile", "journal-game", "journal-game2"]) fs.rmSync(path.join(root, "temp", d), { recursive: true, force: true });
   pmc.clearActive();
 }
-const TOTAL = 77;
+const TOTAL = 78;
 assert.strictEqual(pass, TOTAL, `esperava ${TOTAL} testes, rodei ${pass}`);
 console.log(`\n${pass}/${TOTAL} testes passaram.`);

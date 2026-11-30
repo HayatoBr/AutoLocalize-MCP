@@ -5,9 +5,17 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.18.2 · 28 tools · 77/77 testes**.
+> Atual: **v0.18.3 · 28 tools · 78/78 testes**.
 
 ## ✅ Fontes: glifo que existia na tabela mas sumia na tela — feito (v0.18.1, 28 tools, 77 testes)
+
+## ✅ Métrica de acento auditada no artefato — feito (v0.18.3, 28 tools, 78 testes)
+
+- `validate_patch` mede `advance`/`vert.x` de cada acentuado contra a letra base nas fontes
+  bitmap do `.assets` empacotado (`artifact.fontMetricDrift`) e emite `W_FONT_METRIC_DRIFT`
+  (issue `font-metric-drift`) com receita de `patch_font`. Antes só a presença do glifo era
+  conferida, então acento com métrica CJK ("Ess ê ncia") passava como aprovado.
+  Bloody Spell no build atual: 28 fontes, `drift` 0.
 
 ## ✅ Fontes fora do resources.assets (`sharedassets1/2`) — feito (v0.18.2, 28 tools, 77 testes)
 
@@ -39,7 +47,7 @@ inventário de `03_translated/*.jsonl` e `05_review/*.json` (entradas/tamanho),
 build atual (MD5) e próximo passo; `list` devolve as últimas e `summary` só
 reescreve. O `STATUS.md` aponta para o resumo e nunca apaga o diário. AGENTS
 §0.1 torna obrigatório ler o `RESUMO.md` ao abrir o projeto e registrar toda
-correção verificada. `npm test` 77/77.
+correção verificada. `npm test` 78/78.
 
 ## ✅ Literais do DLL, fontes no pacote e UI sem abreviação — feito (v0.17.0, 27 tools, 75 testes)
 

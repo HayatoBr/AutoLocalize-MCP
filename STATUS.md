@@ -1,6 +1,9 @@
 # AutoLocalize-MCP — STATUS
 
-**Versão:** 0.18.2 · **Tools MCP:** 28 · **Testes:** 77/77 (`npm test`, sem GPU)
+**Versão:** 0.18.3 · **Tools MCP:** 28 · **Testes:** 78/78 (`npm test`, sem GPU)
+**v0.18.3:** `validate_patch` mede a métrica dos acentuados (`fontMetricDrift`:
+`advance`/`vert.x` vs letra base nas fontes bitmap do `.assets` empacotado) e emite
+`W_FONT_METRIC_DRIFT` (issue `font-metric-drift`, aviso + receita de `patch_font`).
 **v0.18.2:** `fontExtraAssets` — o build também roda `patch_font` nas `Font` bitmap de
 `sharedassets1/2.assets` (menus `LUBIANJIANTI_big26`, carregamento `load`) e as entrega
 inteiras (`--full-file`); antes só o `resources.assets` era tratado.

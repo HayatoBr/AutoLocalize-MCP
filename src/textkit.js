@@ -504,6 +504,22 @@ export function toolValidatePatch(workDir, opts = {}) {
     });
     errors.push(typed[typed.length - 1]);
   }
+  // Métrica de acento: o glifo existe, mas com avanço/bearing de célula CJK — é
+  // o que abre espaço no meio da palavra ("Ess ê ncia", "atr ó s"). Aviso com
+  // receita: o texto está certo, o desenho não.
+  let metricRecommendation = null;
+  if (artifact?.fontMetricDrift?.status === "drift") {
+    const md = artifact.fontMetricDrift;
+    metricRecommendation = md.suggestedAction || "rode patch_font (rebuildAccents)";
+    const amostra = (md.sample || []).map((s) => `${s.char} ${s.advance}/${s.baseAdvance}`).join(", ");
+    typed.push({
+      file: "fonte-do-jogo", kind: "font-metric-drift", severity: "warning",
+      detail: `Acento com métrica de célula CJK: ${md.drift} glifo(s) em ${md.fonts} fonte(s)`
+        + (amostra ? ` (${amostra})` : ""),
+      suggestedAction: metricRecommendation,
+    });
+    warnings.push(typed[typed.length - 1]);
+  }
   // Fila unificada: entra o que exige ação humana (não informação).
   const queueable = typed.filter((i) => ["tag-mismatch", "placeholder-mismatch", "glossary-divergence", "calque", "pt-pt", "cjk-residual", "font-glyph-missing"].includes(i.kind));
   if (!ctx.legacy && queueable.length) {
@@ -533,6 +549,8 @@ export function toolValidatePatch(workDir, opts = {}) {
       cjk: artifact.checks?.cjk?.count,
       missing: artifact.checks?.structure?.missingTotal,
       fontCoverage: artifact.fontCoverage,
+      fontMetricDrift: artifact.fontMetricDrift,
+      fontMetricRecommendation: metricRecommendation,
       fontRecommendation,
       auditFile: artifact.auditFile,
     } : null,

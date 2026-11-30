@@ -24,6 +24,11 @@ import re
 import struct
 import sys
 
+try:  # console do Windows não é UTF-8: o JSON sai com acentos
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:  # noqa: BLE001
+    pass
+
 _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _HERE)
 
@@ -152,6 +157,118 @@ def font_coverage(fonts, chars=PT_ACCENTS):
     return best
 
 
+# ---------- métricas dos acentuados (célula CJK) ----------
+ACCENT_BASE = {}
+for _acc, _base in (("á", "a"), ("à", "a"), ("â", "a"), ("ã", "a"), ("é", "e"), ("ê", "e"),
+                    ("í", "i"), ("ó", "o"), ("ô", "o"), ("õ", "o"), ("ú", "u"), ("ü", "u"),
+                    ("ç", "c"), ("ñ", "n")):
+    ACCENT_BASE[_acc] = _base
+    ACCENT_BASE[_acc.upper()] = _base.upper()
+
+
+def accent_metric_drift(rects):
+    """Acentos cujo advance/vert.x difere da letra base (célula CJK).
+
+    Mesma regra de ``unity-patch-font.py``: avanço maior e bearing positivo são o
+    que abre o espaço em "Ess ê ncia" / "atr ó s".
+    """
+    idx = {}
+    for r in rects or []:
+        index = getattr(r, "index", None)
+        if isinstance(index, int):
+            idx[index] = r
+    drift = []
+    for acc, base in ACCENT_BASE.items():
+        ra, rb = idx.get(ord(acc)), idx.get(ord(base))
+        if ra is None or rb is None:
+            continue
+        try:
+            adv_a, adv_b = float(ra.advance), float(rb.advance)
+            xa, xb = float(ra.vert.x), float(rb.vert.x)
+        except Exception:
+            continue
+        if abs(adv_a - adv_b) >= 0.5 or abs(xa - xb) >= 0.5:
+            drift.append({"char": acc, "advance": adv_a, "baseAdvance": adv_b,
+                          "bearingX": xa, "baseBearingX": xb})
+    return drift
+
+
+def collect_font_metrics(env):
+    """Font bitmap do .assets com o drift de métrica de cada acentuado."""
+    out = []
+    objects = [obj for sf in serialized_files(env) for obj in sf.objects.values()]
+    for obj in objects:
+        if obj.type.name != "Font":
+            continue
+        try:
+            data = obj.read()
+        except Exception:
+            continue
+        rects = list(getattr(data, "m_CharacterRects", None) or [])
+        if not rects:
+            continue
+        drift = accent_metric_drift(rects)
+        out.append({"font": str(getattr(data, "m_Name", "") or f"path_id {obj.path_id}"),
+                    "glyphs": len(rects), "drift": drift, "driftCount": len(drift)})
+    return out
+
+
+def metric_summary(fonts):
+    """Status agregado: ok quando nenhum acentuado tem avanço/bearing de célula CJK."""
+    fonts = [f for f in (fonts or []) if f.get("glyphs")]
+    total = sum(int(f.get("driftCount") or 0) for f in fonts)
+    worst = [f for f in fonts if f.get("driftCount")]
+    sample = []
+    for f in worst:
+        for d in (f.get("drift") or [])[:3]:
+            sample.append({"font": f["font"], **d})
+        if len(sample) >= 6:
+            break
+    if not fonts:
+        status = "unknown"
+    else:
+        status = "drift" if total else "ok"
+    return {
+        "status": status,
+        "fonts": len(fonts),
+        "drift": total,
+        "sample": sample[:6],
+        "detail": (f"{total} acentuado(s) com avanço/bearing de célula CJK em {len(worst)} fonte(s)"
+                   if total else "todos os acentuados com a métrica da letra base"),
+        "suggestedAction": ("rode patch_font (com rebuildAccents) para realinhar os acentuados à letra base"
+                            if total else None),
+    }
+
+
+def selftest():
+    """Testa a detecção sem precisar de um .assets real (usado por tests/run-all.js)."""
+    from types import SimpleNamespace as NS
+
+    def rects(adv, bearing):
+        return [NS(index=ord("a"), advance=14.0, vert=NS(x=-1.0)),
+                NS(index=ord("e"), advance=14.0, vert=NS(x=-1.0)),
+                NS(index=ord("ã"), advance=14.0, vert=NS(x=-1.0)),
+                NS(index=ord("á"), advance=float(adv), vert=NS(x=float(bearing)))]
+
+    ruim = metric_summary([{"font": "teste", "glyphs": 4,
+                            "drift": accent_metric_drift(rects(26, 6)),
+                            "driftCount": len(accent_metric_drift(rects(26, 6)))}])
+    bom = metric_summary([{"font": "teste", "glyphs": 4,
+                           "drift": accent_metric_drift(rects(14, -1)),
+                           "driftCount": len(accent_metric_drift(rects(14, -1)))}])
+    detected = sorted({d["char"] for d in ruim["sample"]})
+    result = {
+        "ok": ruim["status"] == "drift" and "á" in detected and bom["status"] == "ok" and bom["drift"] == 0,
+        "driftStatus": ruim["status"],
+        "detected": detected,
+        "cleanStatus": bom["status"],
+        "cleanDrift": bom["drift"],
+    }
+    # ensure_ascii mantém o teste independente do console (á -> \u00e1)
+    print(json.dumps(result))
+    return 0 if result["ok"] else 1
+
+
 def serialized_files(env):
     return [x for x in env.files.values() if hasattr(x, "objects")]
 
@@ -218,6 +335,8 @@ def manifest_entries(manifest):
 
 
 def main():
+    if "--selftest" in sys.argv[1:]:
+        raise SystemExit(selftest())
     ap = argparse.ArgumentParser()
     ap.add_argument("--build", required=True)
     ap.add_argument("--manifest", default="")
@@ -251,6 +370,7 @@ def main():
             "accents": {"translated": 0, "withAccents": 0},
         },
         "fontCoverage": {"status": "unknown"},
+        "fontMetricDrift": {"status": "unknown"},
     }
     if not assets:
         result["ok"] = False
@@ -261,6 +381,7 @@ def main():
     seen = set()
     found_text = {}
     all_fonts = []
+    all_font_metrics = []
     # Texto extraido por chave (tabela pode repetir id+campo em varios nos).
     texts_by_key = {}
     for path in assets:
@@ -309,6 +430,7 @@ def main():
                     texts_by_key.setdefault(key, set()).add(str(rec.get("text") or ""))
                     seen.add(key)
         all_fonts.extend(collect_fonts(env, a.build, a.font_dir))
+        all_font_metrics.extend(collect_font_metrics(env))
         result["assets"].append(per_asset)
 
     # 1) contagem por tabela (manifest x extraido)
@@ -368,6 +490,9 @@ def main():
         uniq[font["name"]] = font
     if uniq:
         result["fontCoverage"] = font_coverage(list(uniq.values()))
+    # 5) métrica dos acentuados: célula CJK = avanço/bearing fora da letra base
+    #    ("Ess ê ncia"). É aviso, não bloqueio: o texto está certo, o desenho não.
+    result["fontMetricDrift"] = metric_summary(all_font_metrics)
 
     if expected and (missing or mismatched) or cjk_count:
         result["ok"] = False
@@ -387,6 +512,8 @@ def main():
         "missing": result["checks"]["structure"]["missingTotal"],
         "mismatched": result["checks"]["structure"]["mismatchedTotal"],
         "fonts": result["fontCoverage"].get("status"),
+        "metricDrift": result["fontMetricDrift"].get("drift"),
+        "metricDriftStatus": result["fontMetricDrift"].get("status"),
         "json": a.json or None,
     }, ensure_ascii=False))
     if not result["ok"]:
