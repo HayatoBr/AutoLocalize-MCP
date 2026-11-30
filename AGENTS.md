@@ -1,4 +1,4 @@
-# Regras de Execução Autônoma — AutoLocalize-MCP (v0.18.6+)
+# Regras de Execução Autônoma — AutoLocalize-MCP (v0.18.7+)
 
 O usuário **não** fará revisão manual de glossário nem edição de strings: ele só
 roda o teste final dentro do jogo. Execute o pipeline abaixo do início ao fim,
@@ -295,6 +295,26 @@ corrigido".
     - **`missed` separado por causa.** `alreadyTranslated` = origem fora da cena e
       tradução já no slot (build repetido sobre cena traduzida); `missed` fica só
       com `notFound`, que é perda de verdade.
+19b-quater. **Rótulos UILabel de prefab no `.assets` (v0.18.7).** Os rótulos
+    `UILabel` que não moram em cena (`level*`) e sim dentro de um `.assets`
+    (`kind=assets-ui`, 106 no Bloody Spell/Modo Foto) ficavam `injected: false`
+    no manifesto para sempre. Agora o `build_offset_patch` os injeta também:
+    - lê os `03_translated/*.jsonl` cuja `table` termina em `.assets` e injeta por
+      **`id`** (offset da extração), não por texto — `--all-matches` num `.assets`
+      de 767 MB atingiria textos iguais em tabelas de outro idioma;
+    - roda **antes** do `patch_font`, porque o atlas embutido muda o tamanho do
+      objeto de fonte e desloca todos os offsets seguintes;
+    - exige `sizePreserved` e `overflow == 0`; no fim marca os registros no
+      `build_manifest.json` (`injected: true`, `injectedBy: offset_patch`) e emite
+      `I_ASSETS_LABELS`.
+    A auditoria acompanha: lê as **listas de opções** (`photo_option_lists`) dos
+    `path_id` citados no manifesto, procura slot de `.assets` pelo texto da
+    tradução (`slot_by_text`) quando o offset do manifesto envelheceu (`file_paths`
+    cobre `.assets` e `level*`) e, com `--sync-manifest`, promove
+    `injected: false` → `true` quando o binário comprova o texto
+    (`structure.syncedInjected`). Isso zera `pendingNotInjected` sem fingir
+    injeção: as opções do Modo Foto têm PT igual à origem e nunca tiveram o que
+    reescrever — a auditoria é que não relia a superfície.
 19c. **Tabela de UI do `.assets` (menu/opções/minigames).** Boa parte do que o
     jogador vê fora do diálogo não é `TextAsset` nem rótulo de cena: é uma
 tabela `MonoBehaviour` serializada no `resources.assets`, com uma string por

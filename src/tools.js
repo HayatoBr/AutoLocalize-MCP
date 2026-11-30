@@ -518,8 +518,10 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
   // injeção acontece aqui — e o slot é re-derivado do texto de origem a cada build
   // (`--all-matches`), nunca do offset salvo no jsonl (que envelhece).
   const sceneLabels = [];
+  const assetsLabels = [];
   const conflitos = [];
   let idsSynced = [];
+  let assetsManifestSynced = 0;
   const hasAssets = fs.existsSync(origAssets) && fs.existsSync(patchedAssets);
   if (hasAssets) args.push("--assets-orig", origAssets, "--assets-patched", patchedAssets);
   // Diff direto contra a arvore empacotada: garante resultado byte-exato.
@@ -535,6 +537,126 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
         "apply", "--assets", patchedAssets, "--map", uiMap, "--column", "1"],
       { encoding: "utf8", cwd: PROJECT_ROOT, timeout: 10 * 60 * 1000 });
       if (ui.status !== 0) throw new Error(`tabela de UI falhou (exit ${ui.status}): ${((ui.stderr || "") + (ui.stdout || "")).slice(-400)}`);
+    }
+    // Rótulos UILabel de PREFAB dentro dos .assets (kind=assets-ui): mesmo layout
+    // `u32 + UTF-8` dos rótulos de cena, mas fora dos `level*`. Ficavam
+    // `injected: false` no manifesto (106 no Bloody Spell, Modo Foto) e a auditoria
+    // os reportava como pendência. A injeção roda AQUI, antes do patch de fonte:
+    // o atlas embutido desloca offsets, então o `id` do jsonl (offset da extração)
+    // só é válido neste ponto do build.
+    const idsPorAssets = new Map();
+    const porTabelaAsset = new Map();
+    {
+      const dir = path.join(ctx.dirs.baseDir, "03_translated");
+      if (fs.existsSync(dir)) {
+        for (const nome of fs.readdirSync(dir).sort()) {
+          if (!nome.endsWith(".jsonl") || nome === "qa_history.jsonl") continue;
+          const linhas = fs.readFileSync(path.join(dir, nome), "utf8").split(/\r?\n/).filter(Boolean);
+          for (const linha of linhas) {
+            let rec = null;
+            try { rec = JSON.parse(linha); } catch { continue; }
+            const tabela = String(rec?.table ?? "");
+            if (!/\.assets$/.test(tabela)) continue;
+            if (rec.source == null || rec.translation == null || rec.id == null) continue;
+            if (String(rec.translation) === String(rec.source)) continue;
+            const mapa = porTabelaAsset.get(tabela) || new Map();
+            porTabelaAsset.set(tabela, mapa);
+            const chave = String(rec.id);
+            const anterior = mapa.get(chave);
+            if (!anterior) {
+              mapa.set(chave, { id: rec.id, source: rec.source, translation: rec.translation, origin: nome });
+            } else if (String(anterior.translation) !== String(rec.translation)) {
+              conflitos.push({ table: tabela, source: String(rec.source).slice(0, 80),
+                kept: String(anterior.translation).slice(0, 80), keptFrom: anterior.origin,
+                ignored: String(rec.translation).slice(0, 80), ignoredFrom: nome });
+            }
+          }
+        }
+      }
+    }
+    for (const [tabela, mapa] of [...porTabelaAsset.entries()].sort()) {
+      const rel = path.join(dataDir, tabela);
+      const alvo = path.join(patchTree, rel);
+      if (!fs.existsSync(alvo)) {
+        assetsLabels.push({ table: tabela, ok: false, error: "assets nao encontrado no build" });
+        continue;
+      }
+      const slug = tabela.replace(/[^A-Za-z0-9_.-]+/g, "_");
+      const valuesFile = path.join(outDir, `assets_values_${slug}.json`);
+      fs.writeFileSync(valuesFile, JSON.stringify([...mapa.values()].map((v) => ({
+        id: v.id, source: v.source, translation: v.translation,
+      })), null, 1), "utf8");
+      const repFile = path.join(outDir, `assets_report_${slug}.json`);
+      const tmp = path.join(outDir, `assets_patched_${slug}`);
+      fs.rmSync(repFile, { force: true });
+      const runAssets = spawnSync(pickPython(), [path.join(PROJECT_ROOT, "scripts", "unity-scene-labels.py"),
+        "--src", alvo, "--out", tmp, "--table", tabela,
+        "--values", valuesFile, "--report", repFile,
+      ], { encoding: "utf8", cwd: PROJECT_ROOT, timeout: 30 * 60 * 1000 });
+      let rep = null;
+      try { rep = JSON.parse(fs.readFileSync(repFile, "utf8")); } catch { rep = null; }
+      if (!rep) {
+        fs.rmSync(tmp, { force: true });
+        const detalhe = ((runAssets.stderr || "") + (runAssets.stdout || "")).slice(-400);
+        throw new Error(`rotulos de ${tabela} falharam (exit ${runAssets.status}): ${detalhe}`);
+      }
+      const overflow = (rep.overflow || []).length;
+      if (overflow || rep.sizePreserved === false) {
+        fs.rmSync(tmp, { force: true });
+        assetsLabels.push({ table: tabela, ok: false, records: mapa.size, overflow,
+          error: overflow ? `${overflow} rotulo(s) maior(es) que o slot` : "tamanho do .assets mudou" });
+        continue;
+      }
+      fs.copyFileSync(tmp, alvo);
+      fs.rmSync(tmp, { force: true });
+      const ids = new Set([...(rep.appliedIds || []), ...(rep.unchangedIds || [])].map((i) => String(i)));
+      if (ids.size) idsPorAssets.set(tabela, ids);
+      assetsLabels.push({ table: tabela, ok: true, records: mapa.size,
+        applied: rep.applied || 0, unchanged: rep.unchanged || 0,
+        alreadyTranslated: (rep.alreadyTranslated || []).length,
+        missed: (rep.missed || []).length, ids: ids.size });
+    }
+    // Manifesto: o que o build acabou de pôr no .assets deixa de ser pendência.
+    if (idsPorAssets.size) {
+      const manifestFile = path.join(buildDir, "build_manifest.json");
+      let bm = null;
+      try { bm = JSON.parse(fs.readFileSync(manifestFile, "utf8")); } catch { bm = null; }
+      if (bm?.tables) {
+        for (const [tabela, ids] of idsPorAssets) {
+          const bucket = bm.tables[tabela];
+          if (!bucket) continue;
+          for (const id of ids) {
+            for (const entry of Object.values(bucket[id] || {})) {
+              if (!entry || entry.injected === true) continue;
+              entry.injected = true;
+              entry.injectedBy = "offset_patch";
+              assetsManifestSynced += 1;
+            }
+          }
+        }
+        if (assetsManifestSynced) {
+          let inj = 0;
+          for (const porId of Object.values(bm.tables)) {
+            for (const fields of Object.values(porId)) {
+              for (const e of Object.values(fields)) if (e?.injected) inj += (e.occurrences || 1);
+            }
+          }
+          bm.counts = { ...(bm.counts || {}), injected: inj };
+          fs.writeFileSync(manifestFile, JSON.stringify(bm, null, 1), "utf8");
+        }
+      }
+    }
+    if (assetsLabels.length) {
+      const inj = assetsLabels.reduce((s, a) => s + (a.applied || 0), 0);
+      logEvent(ctx.slug, {
+        stage: "06_build", severity: assetsLabels.every((a) => a.ok) ? "info" : "warning",
+        code: assetsLabels.every((a) => a.ok) ? CODES.ASSETS_LABELS : CODES.INJECT_SIZE_MISMATCH,
+        target: { file: patchTree },
+        message: `rótulos UILabel de prefab no .assets: ${inj} aplicado(s) em ${assetsLabels.length} arquivo(s)`
+          + ` · manifesto sincronizado em ${assetsManifestSynced} registro(s)`
+          + `${assetsLabels.some((a) => !a.ok) ? ` · falhas: ${assetsLabels.filter((a) => !a.ok).map((a) => `${a.table} (${a.error})`).join(", ")}` : ""}`,
+        auto_fixed: inj > 0,
+      });
     }
     // Literais C# do assembly: as dicas de carregamento, o popup de sincroniza-
     // ção e os atalhos do tutorial (' Next / ' End) estão em UTF-16 no heap #US
@@ -853,6 +975,10 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
       alreadyTranslated: s.alreadyTranslated || 0, records: s.records })),
     sceneLabelsConflicts: conflitos.length,
     sceneLabelIdsSynced: idsSynced.length,
+    assetsLabels: assetsLabels.map((a) => ({ table: a.table, ok: a.ok, records: a.records,
+      applied: a.applied || 0, unchanged: a.unchanged || 0, missed: a.missed || 0,
+      alreadyTranslated: a.alreadyTranslated || 0, ids: a.ids || 0, error: a.error })),
+    assetsLabelsManifestSynced: assetsManifestSynced,
     payloadBytes: report.payload_bytes, files: (report.files || []).length, assetsDiff: hasAssets,
     fullFiles: report.full_files || [],
     message: `Patch de offsets: ${report.entries} entrada(s) em ${(report.files || []).length} arquivo(s), payload ${(report.payload_bytes / 1024).toFixed(0)} KB${(report.full_files || []).length ? ` + ${(report.full_bytes / 1048576).toFixed(0)} MB de arquivo completo (fonte)` : ""}.`,

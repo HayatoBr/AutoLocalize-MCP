@@ -328,6 +328,15 @@ Toda string extraída de Unity carrega contexto e volta para o binário:
   `manifest-unverified` (`W_MANIFEST_UNVERIFIED`) — avisos com contagem, nunca
   erro. `--sync-manifest` alinha o manifesto ao binário quando a tradução já está
   lá (`structure.syncedManifest`), e aspas tipográficas não contam mais como CJK.
+- **Rótulo UILabel de prefab no `.assets` (v0.18.7)**: o `build_offset_patch`
+  injeta também os registros de `03_translated/*.jsonl` cuja `table` termina em
+  `.assets` (rótulos de prefab, Modo Foto) — por `id`, antes do patch de fonte
+  (o atlas embutido desloca offsets) — e marca o manifesto (`I_ASSETS_LABELS`).
+  A auditoria passou a ler as listas de opções do Modo Foto
+  (`photo_option_lists`) e a achar slot de `.assets` pelo texto quando o offset
+  envelhece; `--sync-manifest` também promove `injected: false` → `true` quando o
+  binário comprova o texto (`structure.syncedInjected`). No Bloody Spell
+  `pendingNotInjected` foi de 285 para **0**.
 - **Rótulo de cena com fonte única (v0.18.6)**: o build deduplica
   `(cena, texto de origem)` entre todos os `03_translated/*.jsonl` antes de injetar
   — o mesmo rótulo em dois arquivos era aplicado duas vezes e a segunda passada

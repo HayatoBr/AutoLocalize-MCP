@@ -5,7 +5,25 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.18.6 · 28 tools · 79/79 testes**.
+> Atual: **v0.18.7 · 28 tools · 79/79 testes**.
+
+## ✅ Rótulos UILabel de prefab no `.assets` + auditoria lê as opções do Modo Foto — feito (v0.18.7, 28 tools, 79 testes)
+
+- **Build**: `build_offset_patch` injeta os registros de `03_translated/*.jsonl`
+  cuja `table` termina em `.assets` (rótulos `UILabel` de prefab, `kind=assets-ui`)
+  direto no `resources.assets` do build, por `id`, **antes** do `patch_font` — o
+  atlas embutido muda offsets, então o offset da extração só vale naquele ponto.
+  O manifesto passa a declarar esses registros `injected: true`
+  (`assetsLabelsManifestSynced`, evento `I_ASSETS_LABELS`). No Bloody Spell: 106
+  registros do Modo Foto, 0 overflow, tamanho do `.assets` preservado.
+- **Auditoria**: passou a ler as listas de opções (`photo_option_lists`) dos
+  `path_id` citados no manifesto e a procurar o slot nos `.assets` (e não só nos
+  `level*`) quando o offset do manifesto envelhece; `--sync-manifest` também
+  promove `injected: false` → `true` para o que o binário comprova
+  (`structure.syncedInjected`).
+- Resultado: `pendingNotInjected` **285 → 0** no Bloody Spell. As 179 opções do
+  Modo Foto nunca estiveram faltando: `translation == source` e o texto já estava
+  no binário — a auditoria é que não relia essa superfície.
 
 ## ✅ Rótulo de cena: fonte única, `id` re-derivado e `missed` por causa — feito (v0.18.6, 28 tools, 79 testes)
 

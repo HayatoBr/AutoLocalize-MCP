@@ -34,6 +34,7 @@ sys.path.insert(0, _HERE)
 
 from textasset_structured import build_records, decode_bytes  # noqa: E402
 from monobehaviour_table import locate_tabular_tables, records_from_table  # noqa: E402
+from photo_option_lists import list_records as photo_option_records  # noqa: E402
 
 
 def _load_scene_labels():
@@ -506,6 +507,10 @@ def main():
     manifest = read_manifest(a.manifest)
     entries = manifest_entries(manifest)
     expected = {(e["table"], e["id"], e["field"]): e for e in entries}
+    # path_id dos objetos cujo manifesto guarda lista de opcoes (Modo Foto): so
+    # esses MonoBehaviour precisam ser varridos com find_lists.
+    option_paths = {k[1].split(":", 1)[0] for k in expected
+                    if k[0] == "PhotoMode" and ":" in k[1]}
     assets = sorted(iter_assets(a.build))
     result = {
         "ok": True,
@@ -565,6 +570,16 @@ def main():
                     seen.add(key)
             elif obj.type.name == "MonoBehaviour":
                 raw = obj.get_raw_data()
+                if str(obj.path_id) in option_paths:
+                    # Listas de opcoes no mesmo layout dos rotulos (u32+utf8), mas
+                    # dentro do MonoBehaviour. Sem esta leitura a auditoria nunca
+                    # conferia os `photo-option` e o manifesto os reportava como
+                    # nao injetados (179 no Bloody Spell) mesmo ja estando em PT.
+                    for rec in photo_option_records(raw, "PhotoMode", path, path_id=obj.path_id):
+                        key = ("PhotoMode", rec["id"], rec["field"])
+                        found_text[key] = rec.get("text") or ""
+                        texts_by_key.setdefault(key, set()).add(str(rec.get("text") or ""))
+                        seen.add(key)
                 parsed = locate_tabular_tables(raw)
                 if parsed is None:
                     continue
@@ -634,11 +649,14 @@ def main():
     #    (id+campo pode repetir em varios nos: aceita se QUALQUER ocorrencia bate)
     # Relê o slot no offset do manifesto para as cenas: a varredura por âncora não
     # devolve todo rótulo, mas o offset é estável (injeção preserva o tamanho).
-    scene_paths = {os.path.basename(p): p for p in iter_scenes(a.build)}
+    # `.assets` e `level*` por nome de tabela: o id do manifesto vale para os dois
+    # (rótulos de prefab no resources.assets, rótulos de cena).
+    file_paths = {os.path.basename(p): p for p in iter_assets(a.build)}
+    file_paths.update({os.path.basename(p): p for p in iter_scenes(a.build)})
     for key in expected:
         if key in found_text:
             continue
-        path = scene_paths.get(key[0])
+        path = file_paths.get(key[0])
         if not path:
             continue
         text = slot_text(path, key[1])
@@ -679,7 +697,21 @@ def main():
                 continue
         mismatched.append({"table": key[0], "id": key[1], "field": key[2],
                            "esperado": str(translation)[:80], "encontrado": sorted(values)[:2]})
-    if synced and a.manifest:
+    # Binario lido e texto confere = o registro FOI entregue, mesmo que o manifesto
+    # tenha ficado com `injected: false` (extraido nunca injetado). Sem isso um
+    # pacote saudavel tinha pendencia eterna: 179 opcoes do Modo Foto, cujo PT e
+    # identico a origem e por isso nunca teve o que reescrever.
+    injected_synced = []
+    if a.sync_manifest and manifest is not None:
+        for key, entry in expected.items():
+            if key not in found_text or (entry or {}).get("injected") is not False:
+                continue
+            bucket = ((manifest.get("tables") or {}).get(key[0]) or {}).get(key[1])
+            if isinstance(bucket, dict) and isinstance(bucket.get(key[2]), dict):
+                bucket[key[2]]["injected"] = True
+                bucket[key[2]]["injectedBy"] = "audit"
+                injected_synced.append({"table": key[0], "id": key[1], "field": key[2]})
+    if (synced or injected_synced) and a.manifest:
         try:
             with open(a.manifest, "w", encoding="utf-8") as fh:
                 json.dump(manifest, fh, ensure_ascii=False, indent=1)
@@ -699,6 +731,8 @@ def main():
         "pendingTables": sorted({p["table"] for p in pending}),
         "syncedManifest": synced[:20],
         "syncedManifestTotal": len(synced),
+        "syncedInjected": injected_synced[:20],
+        "syncedInjectedTotal": len(injected_synced),
         "scannedTables": len(scanned_tables),
     }
 
@@ -753,6 +787,7 @@ def main():
         "unverified": result["checks"]["structure"]["unverifiedTotal"],
         "pendingNotInjected": result["checks"]["structure"]["pendingNotInjectedTotal"],
         "syncedManifest": result["checks"]["structure"]["syncedManifestTotal"],
+        "syncedInjected": result["checks"]["structure"]["syncedInjectedTotal"],
         "fonts": result["fontCoverage"].get("status"),
         "metricDrift": result["fontMetricDrift"].get("drift"),
         "metricDriftStatus": result["fontMetricDrift"].get("status"),

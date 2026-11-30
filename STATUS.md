@@ -1,6 +1,20 @@
 # AutoLocalize-MCP — STATUS
 
-**Versão:** 0.18.6 · **Tools MCP:** 28 · **Testes:** 79/79 (`npm test`, sem GPU)
+**Versão:** 0.18.7 · **Tools MCP:** 28 · **Testes:** 79/79 (`npm test`, sem GPU)
+**v0.18.7:** rótulos UILabel de **prefab dentro dos `.assets`** entram no build de
+offsets. Eram 106 registros `table=resources.assets / field=label` que ficavam
+`injected: false` no manifesto (Modo Foto): o build agora injeta os
+`03_translated/*.jsonl` cuja `table` termina em `.assets`, por `id`, **antes** do
+patch de fonte (o atlas embutido desloca offsets) e marca o manifesto
+(`I_ASSETS_LABELS`). A auditoria passou a ler as **listas de opções** do Modo Foto
+(`photo_option_lists.list_records`, só nos `path_id` que o manifesto cita) e a
+achar o slot de `.assets` pelo texto quando o offset envelhece (`file_paths`
+inclui os `.assets`, não só os `level*`); `--sync-manifest` também vira
+`injected: true` quando o binário já tem o texto (`structure.syncedInjected`).
+Com isso `pendingNotInjected` 285 → **0** (as 179 opções sempre estiveram em PT —
+`translation == source` — a auditoria é que não relia essa superfície).
+Bloody Spell: `ok:true`, `missing` 0, `mismatched` 0, `unverified` 0, `cjk` 0,
+`pendingNotInjected` 0, `metricDrift` 0.
 **v0.18.6:** rótulo de cena com **fonte única**. O build deduplica `(cena, texto de
 origem)` entre todos os `03_translated/*.jsonl`: o mesmo rótulo em
 `tutorial_labels.jsonl` e `scene_labels_extra.jsonl` era aplicado duas vezes pelo
