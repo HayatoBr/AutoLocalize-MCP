@@ -536,9 +536,13 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
       const copied = !fs.existsSync(resPatched + ".resS");
       if (copied) fs.copyFileSync(resS, resPatched + ".resS");
       const fontJson = path.join(outDir, "font_report.json");
-      const font = spawnSync(pickPython(), [path.join(PROJECT_ROOT, "scripts", "unity-patch-font.py"),
+      const fontArgs = [path.join(PROJECT_ROOT, "scripts", "unity-patch-font.py"),
         "--project-slug", ctx.slug, "--game-dir", origTree, "--assets", resPatched,
-        "--out-dir", path.dirname(resPatched), "--apply", "--json", fontJson, "--quiet"],
+        "--out-dir", path.dirname(resPatched), "--apply", "--json", fontJson, "--quiet"];
+      // Projeto que sofreu com acentuado vindo da célula CJK liga o redesenho
+      // dos acentos existentes (project.json: fontRebuildAccents).
+      if (meta.fontRebuildAccents === true) fontArgs.push("--rebuild-accents");
+      const font = spawnSync(pickPython(), fontArgs,
       { encoding: "utf8", cwd: PROJECT_ROOT, timeout: 30 * 60 * 1000 });
       if (copied) fs.rmSync(resPatched + ".resS", { force: true });
       for (const ext of [".bak", ".resS.bak"]) fs.rmSync(resPatched + ext, { force: true });
@@ -713,6 +717,7 @@ export function toolPatchFont(input = {}) {
   if (input.donorFont) args.push("--donor-font", input.donorFont);
   if (Array.isArray(input.fontNames) && input.fontNames.length) args.push("--font-names", ...input.fontNames.map(String));
   if (input.includeTmp === true) args.push("--include-tmp");
+  if (input.rebuildAccents === true) args.push("--rebuild-accents");
   if (dryRun) args.push("--dry-run"); else args.push("--apply");
   fs.mkdirSync(outDir, { recursive: true });
   const r = run(pickPython(), args, { timeout: 60 * 60 * 1000 });

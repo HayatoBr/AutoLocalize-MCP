@@ -1,4 +1,4 @@
-# Regras de Execução Autônoma — AutoLocalize-MCP (v0.18.0+)
+# Regras de Execução Autônoma — AutoLocalize-MCP (v0.18.1+)
 
 O usuário **não** fará revisão manual de glossário nem edição de strings: ele só
 roda o teste final dentro do jogo. Execute o pipeline abaixo do início ao fim,
@@ -277,6 +277,20 @@ demais tabelas. Chave sem tradução no mapa continua em inglês; não abrevie
     `.assets`; status `ja-traduzido`/`duvidoso`/`irreconhecivel` → exit 3, sem
     manifesto), porque backup de jogo já patchado gera patch inútil para quem tem
     o original. `--force` gera mesmo assim e marca `forced: true` no relatório.
+    **Atlas (v0.18.1) — três defeitos que faziam o acento sumir em jogo**
+    ("Dem nio", "Essê ncia"): (1) `CharacterInfo` existente com **célula vazia**
+    no atlas contava como glifo presente; agora toda célula é medida pela tinta e
+    vazia entra na injeção (`blank` no relatório); (2) `uv.y` era gravado
+    espelhado (`H - (y + h)`) e o glifo caía fora da célula — o correto é
+    `H - y` com altura negativa; (3) atlas estreito (256 px) recebia todos os
+    glifos numa linha e `uv.x` passava de 1 — o empacotador quebra linha
+    (`layout_rows`). O atlas modificado é **embutido** no `.assets`
+    (`inline_texture` zera `m_StreamData`), porque ele mora no
+    `resources.assets.resS` (3,8 GB), que não viaja no pacote: injetar no
+    `.resS` copiado e apagá-lo no fim era o que deixava o glifo sem pixel.
+    `--rebuild-accents` (ou `project.json: fontRebuildAccents`) redesenha os
+    acentuados já existentes que vieram da célula CJK; o build do projeto lê
+    essa flag sozinho.
 20. **`validate_patch(projectSlug)` depois do build** — reextrai o `.assets`
     empacotado e confirma contagem/estrutura, ausência de CJK e cobertura de
     glifos (`ç ã õ á é …`) nos arquivos de fonte do jogo

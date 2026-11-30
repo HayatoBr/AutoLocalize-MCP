@@ -5,7 +5,19 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.18.0 · 28 tools · 77/77 testes**.
+> Atual: **v0.18.1 · 28 tools · 77/77 testes**.
+
+## ✅ Fontes: glifo que existia na tabela mas sumia na tela — feito (v0.18.1, 28 tools, 77 testes)
+
+Sintoma: "4.Pequeno Dem nio" (ô vazio) e "3.Essê ncia" (ê fora do estilo) nos
+rótulos de cena. Causa: o atlas das fontes mora no `resources.assets.resS`
+(3,8 GB, fora do pacote), então o glifo escrito no `.resS` copiado desaparecia
+quando o build apagava a cópia; o `CharacterInfo` continuava existindo, com
+célula vazia. Somavam-se dois defeitos de injeção: `uv.y` espelhado e
+empacotamento sem quebra de linha (atlas 256 px gerava `uv.x` > 1). Correção:
+medir a tinta de cada célula, gravar `uv.y = H - y`, quebrar linha no atlas,
+embutir o atlas no `.assets` (`m_StreamData` zerado) e `--rebuild-accents` para
+redesenhar os acentuados que vieram da célula CJK.
 
 ## ✅ Memória por projeto: diário de correções + RESUMO.md — feito (v0.18.0, 28 tools, 77 testes)
 

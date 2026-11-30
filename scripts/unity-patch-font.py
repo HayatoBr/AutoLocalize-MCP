@@ -387,14 +387,37 @@ def find_free_band(alpha_bytes: bytes, W: int, H: int, need_h: int, need_w: int,
     return None
 
 
+def layout_rows(glyphs: list, usable_w: int, margin: int) -> list:
+    """Distribui os glifos em linhas que caibam na largura do atlas.
+
+    Sem isso, atlas estreito (ex.: 256 px) recebia todos os glifos numa linha só
+    e o placement passava da largura — uv.x > 1, célula inexistente e o acento
+    aparecia vazio no jogo.
+    """
+    rows, cur, cur_w, cur_h = [], [], 0, 0
+    for g in glyphs:
+        w = int(g["width"]) + margin
+        h = int(g["height"])
+        if cur and cur_w + w > usable_w:
+            rows.append((cur, cur_h))
+            cur, cur_w, cur_h = [], 0, 0
+        cur.append(g)
+        cur_w += w
+        cur_h = max(cur_h, h)
+    if cur:
+        rows.append((cur, cur_h))
+    return rows
+
+
 def pack_glyphs(img, glyphs: list, margin: int = 2, max_side: int = 8192) -> dict:
-    """Desenha todos os glifos numa faixa livre (ou expande o atlas uma vez)."""
+    """Desenha os glifos numa faixa livre (quebrando linha) ou expande o atlas."""
     if not glyphs:
         return {"image": img, "placements": [], "resized": False, "scale": 1.0}
     W, H = img.size
-    need_w = sum(int(g["width"]) + margin for g in glyphs) + margin
-    need_h = max(int(g["height"]) for g in glyphs)
-    max_side = max(max_side, need_w + 2 * margin, W)
+    max_side = max(max_side, W + 2 * margin)
+    need_w = max(1, W - 2 * margin)
+    rows = layout_rows(glyphs, need_w, margin)
+    need_h = sum(h for _, h in rows) + margin * (len(rows) + 1)
     alpha = _alpha_bytes(img)
     spot = find_free_band(alpha, W, H, need_h, need_w, margin)
     old_h = H
@@ -409,16 +432,21 @@ def pack_glyphs(img, glyphs: list, margin: int = 2, max_side: int = 8192) -> dic
         H = new_h
         resized = True
         spot = (margin, old_h + margin)
-        alpha = _alpha_bytes(img)
-    x, y = spot
+    x = margin
+    y = spot[1]
     placements = []
-    for g in glyphs:
-        w, h = int(g["width"]), int(g["height"])
-        layer = Image.new("RGBA", (w, h), (255, 255, 255, 0))
-        layer.putalpha(g["image"])
-        img.paste(layer, (x, y), layer)
-        placements.append({**{k: v for k, v in g.items() if k != "image"}, "x": x, "y": y, "w": w, "h": h})
-        x += w + margin
+    for row, _row_h in rows:
+        row_x = x
+        row_bottom = 0
+        for g in row:
+            w, h = int(g["width"]), int(g["height"])
+            layer = Image.new("RGBA", (w, h), (255, 255, 255, 0))
+            layer.putalpha(g["image"])
+            img.paste(layer, (row_x, y), layer)
+            placements.append({**{k: v for k, v in g.items() if k != "image"}, "x": row_x, "y": y, "w": w, "h": h})
+            row_x += w + margin
+            row_bottom = max(row_bottom, h)
+        y += row_bottom + margin
     return {"image": img, "placements": placements, "resized": resized, "scale": old_h / H}
 
 
@@ -470,26 +498,94 @@ def normalize_bitmap_metrics(rects) -> list:
     return drift
 
 
+def inline_texture(tex) -> bool:
+    """Embuti o atlas no .assets em vez de deixar no .resS.
+
+    O .resS do jogo tem 3,8 GB e não viaja no pacote: glifo escrito nele some
+    quando o build apaga a cópia (era a causa de "Dem nio" e do acento vazio).
+    Com m_StreamData zerado, o Unity lê os pixels do próprio .assets, que já
+    viaja inteiro como `replace_file`.
+    """
+    sd = getattr(tex, "m_StreamData", None)
+    if sd is None:
+        return False
+    path = getattr(sd, "path", "") or ""
+    if not path and not getattr(sd, "size", 0):
+        return False
+    try:
+        sd.path = ""
+        sd.offset = 0
+        sd.size = 0
+    except Exception:
+        return False
+    return True
+
+
+def cell_has_ink(img, rect) -> bool:
+    """Diz se a célula do atlas apontada pelo CharacterInfo tem pixels.
+
+    Fonte asiática registra o acentuado com uma célula vazia (ou CJK larga): o
+    registro existe, o glifo não. Sem esta checagem o injetor considerava o
+    caractere "presente" e o jogo mostrava buraco ("Dem nio") ou letra fora do
+    estilo ("Essê ncia").
+    """
+    W, H = img.size
+    u = rect.uv
+    x0 = int(round(u.x * W))
+    y0 = int(round((1 - max(u.y, u.y + u.height)) * H))
+    w = int(round(abs(u.width) * W))
+    h = int(round(abs(u.height) * H))
+    if w <= 0 or h <= 0 or x0 < 0 or y0 < 0 or x0 + w > W or y0 + h > H:
+        return False
+    cell = img.crop((x0, y0, x0 + w, y0 + h))
+    alpha = cell.split()[3] if cell.mode == "RGBA" else cell.convert("L")
+    return alpha.point(lambda a: 255 if a > INK_THRESHOLD else 0).getbbox() is not None
+
+
 def patch_bitmap_font(font, tex, chars: list, donor_path: str = "", apply: bool = True,
-                      margin: int = 2, max_side: int = 8192) -> dict:
+                      margin: int = 2, max_side: int = 8192, rebuild: bool = False) -> dict:
     """Injeta glifos no atlas de um Font legado (m_CharacterRects + Texture2D).
 
     Antes de injetar, alinha advance/vert.x de todo acentuado já presente ao da
     letra base (o build não regride o ajuste) e os glifos novos nascem com essa
     mesma métrica em vez da métrica do doador.
+
+    Três casos contam como "precisa injetar": (1) sem CharacterInfo; (2) com
+    CharacterInfo mas célula vazia no atlas; (3) `rebuild` — acentuado existente
+    que veio da célula CJK (traço/afastamento diferente) e deve ser redesenhado
+    com a métrica da letra base.
     """
     rects = list(getattr(font, "m_CharacterRects", None) or [])
     present = {int(r.index) for r in rects}
+    by_index = {int(r.index): r for r in rects}
+    try:
+        atlas = tex.image if tex is not None else None
+    except Exception:
+        atlas = None
     missing = [c for c in chars if ord(c) not in present]
+    blank = [c for c in chars if ord(c) in present and atlas is not None
+             and not cell_has_ink(atlas, by_index[ord(c)])]
+    rebuilt = [c for c in chars if rebuild and ord(c) in present and c in ACCENT_BASE]
+    todo: list = []
+    for c in missing + blank + rebuilt:
+        if c not in todo:
+            todo.append(c)
+    # O diagnóstico de métrica olha o estado ANTERIOR à injeção: um acentuado que
+    # vai ser redesenhado ainda aparece no relatório (era "á" com avanço CJK).
+    drift_all = accent_metric_drift(rects)
+    drop: set = set()
+    if todo:
+        drop = {ord(c) for c in todo if ord(c) in present}
+        rects = [r for r in rects if int(r.index) not in drop]
     result = {"type": "bitmap-font", "glyphs": len(rects), "present": len(present),
-              "missing": missing, "injected": 0, "fixedMetrics": 0, "metricDrift": [],
-              "stillMissing": missing, "resized": False,
+              "missing": missing, "blank": blank, "rebuilt": rebuilt,
+              "injected": 0, "fixedMetrics": 0, "metricDrift": [],
+              "stillMissing": [c for c in chars if ord(c) not in present], "resized": False,
               "atlas": None, "strategy": "atlas-glyphs"}
-    drift = accent_metric_drift(rects)
-    result["metricDrift"] = [d["char"] for d in drift]
-    if apply and drift:
+    result["metricDrift"] = [d["char"] for d in drift_all]
+    if apply and drift_all:
         result["fixedMetrics"] = len(normalize_bitmap_metrics(rects))
-    if not missing or not apply:
+    if not todo or not apply:
         return result
     if tex is None:
         result["error"] = "font sem Texture2D vinculada"
@@ -503,7 +599,7 @@ def patch_bitmap_font(font, tex, chars: list, donor_path: str = "", apply: bool 
         return result
     metrics = font_line_metrics(rects)
     font_pil = fit_font(donor, metrics["ascent"])
-    glyphs = [render_glyph(c, font_pil) for c in missing]
+    glyphs = [render_glyph(c, font_pil) for c in todo]
     img = tex.image
     if img is None:  # pragma: no cover
         result["error"] = "não foi possível ler o atlas"
@@ -529,7 +625,11 @@ def patch_bitmap_font(font, tex, chars: list, donor_path: str = "", apply: bool 
         entry = copy.deepcopy(template)
         entry.index = ord(p["char"])
         entry.uv.x = p["x"] / W
-        entry.uv.y = (H - (p["y"] + p["h"])) / H
+        # Unity guarda uv.y como a borda de BAIXO do glifo com altura negativa:
+        # o topo em coordenadas de imagem é `p.y`, então V = (H - p.y)/H. Com
+        # `H - (p.y + h)` o glifo ficava espelhado e a célula saía vazia no jogo
+        # (era o `ô` sumido em "Dem nio" e o acento fora de estilo).
+        entry.uv.y = (H - p["y"]) / H
         entry.uv.width = p["w"] / W
         entry.uv.height = -p["h"] / H
         base = base_idx.get(ord(base_letter(p["char"]))) if base_letter(p["char"]) else None
@@ -549,6 +649,7 @@ def patch_bitmap_font(font, tex, chars: list, donor_path: str = "", apply: bool 
     rects.sort(key=lambda r: int(r.index))
     font.m_CharacterRects = rects
     tex.image = new_img
+    inline_texture(tex)
     if hasattr(tex, "m_Width"):
         tex.m_Width = W
     if hasattr(tex, "m_Height"):
@@ -697,6 +798,7 @@ def patch_tmp_font(mb, tex, chars: list, donor_path: str = "", apply: bool = Tru
         added += 1
         present.add(ord(p["char"]))
     tex.image = new_img
+    inline_texture(tex)
     if hasattr(tex, "m_Width"):
         tex.m_Width = W
     if hasattr(tex, "m_Height"):
@@ -831,7 +933,8 @@ def process_assets(path: str, charset: list, args) -> dict:
                 info = patch_ttf_font(data, charset, args.donor, apply=args.apply)
             else:
                 info = patch_bitmap_font(data, tex, charset, args.donor, apply=args.apply,
-                                         margin=args.margin, max_side=args.max_side)
+                                         margin=args.margin, max_side=args.max_side,
+                                         rebuild=args.rebuild_accents)
         except Exception as exc:
             info = {"type": "bitmap-font" if len(fd) <= 100 else "ttf-embedded",
                     "name": name, "pathId": obj.path_id, "error": str(exc),
@@ -900,6 +1003,9 @@ def main(argv=None) -> int:
     parser.add_argument("--tmp-limit", type=int, default=2000)
     parser.add_argument("--margin", type=int, default=2)
     parser.add_argument("--max-side", type=int, default=8192)
+    parser.add_argument("--rebuild-accents", action="store_true",
+                        help="redesenha os acentuados existentes que vieram da célula CJK "
+                             "(traço/afastamento diferente), além dos de célula vazia")
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--json", default="")
     parser.add_argument("--quiet", action="store_true")

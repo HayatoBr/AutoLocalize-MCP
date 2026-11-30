@@ -1401,8 +1401,10 @@ function runPy(code, args = []) {
     "    if int(r.index) == ord('a'):",
     "        continue",
     "    x = int(round(r.uv.x * W)); w = max(1, int(round(r.uv.width * W)))",
+    // Unity: uv.y é a borda de baixo e altura negativa desce; (1 - uv.y) é a
+    // PRIMEIRA linha do glifo na imagem (mesma convenção dos glifos originais).
     "    y = int(round((1 - r.uv.y) * H)); h = max(1, int(round(abs(r.uv.height) * H)))",
-    "    inks.append(sum(1 for p in alpha.crop((x, y - h, x + w, y)).getdata() if p > 8))",
+    "    inks.append(sum(1 for p in alpha.crop((x, y, x + w, y + h)).getdata() if p > 8))",
     "full = NS(image=Image.new('RGBA', (32, 32), (255, 255, 255, 255)), m_Width=32, m_Height=32)",
     "f2 = NS(m_CharacterRects=[NS(index=97, uv=NS(x=0.0, y=0.0, width=0.5, height=-0.5), vert=NS(x=0.0, y=14.0, width=8.0, height=-8.0), advance=8.0, flipped=False)], m_Name='full')",
     "r2 = pf.patch_bitmap_font(f2, full, list('ç'), donor, apply=True)",
@@ -1481,7 +1483,10 @@ function runPy(code, args = []) {
   else {
     assert(o.donor === true, "sem fonte doadora no sistema para o teste");
     assert(o.dryDrift.join("") === "á" && o.dryFixed === 0 && Math.abs(o.dryAdv - 21) < 0.01, JSON.stringify(o));
-    assert(o.fixed === 1 && o.injected === 0, JSON.stringify(o));
+    // 'á' tem métrica CJK e a célula do atlas sintético é vazia: o glifo é
+    // redesenhado já com a métrica da letra base (fixedMetrics=0: não há
+    // ajuste in-place porque o registro antigo é substituído).
+    assert(o.injected === 1 && o.fixed === 0, JSON.stringify(o));
     assert(Math.abs(o.adv - 12) < 0.01 && Math.abs(o.bearingX - 1) < 0.01, JSON.stringify(o));
     assert(Math.abs(o.newAdv - o.baseAdv) < 0.01 && Math.abs(o.newX - o.baseX) < 0.01, JSON.stringify(o));
     assert(o.newInjected === 1 && o.idempotentFixed === 0 && o.idempotentInjected === 0, JSON.stringify(o));

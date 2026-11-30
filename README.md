@@ -274,7 +274,7 @@ Toda string extraída de Unity carrega contexto e volta para o binário:
 ### Fontes: glifos PT-BR e métricas de acento (v0.14.1–v0.14.2)
 
 - `patch_font(projectSlug?, gameDir?, donorFont?, fontNames?, charset?,
-  includeTmp?, dryRun?)` — roda `scripts/unity-patch-font.py` (UnityPy +
+  includeTmp?, rebuildAccents?, dryRun?)` — roda `scripts/unity-patch-font.py` (UnityPy +
   Pillow) e injeta o que falta do conjunto
   `áàâãéêíóôõúüçÁÀÂÃÉÊÍÓÔÕÚÜÇºª«»—–…` mais todo caractere não-ASCII usado em
   `03_translated/*.jsonl`. Sem `dryRun`, grava o `.assets` patchado espelhando a
@@ -294,6 +294,16 @@ Toda string extraída de Unity carrega contexto e volta para o binário:
   `m_CharacterRects`, TTF `hmtx`, TMP `m_Metrics`) e o glifo novo nasce com
   essa métrica em vez da do doador; o relatório traz `fixedMetrics` e a
   operação é idempotente.
+- **Atlas de verdade (v0.18.1)**: três defeitos faziam o acento sumir em jogo
+  ("Dem nio", "Essê ncia"). (1) célula registrada mas **vazia** contava como
+  glifo presente — agora o injetor mede a tinta do atlas e trata como ausente;
+  (2) o `uv.y` era gravado espelhado (`H - (y + h)`), então o glifo caía fora
+  da célula — agora é `H - y`, com altura negativa; (3) atlas estreito recebia
+  todos os glifos numa linha só e `uv.x` passava de 1 — o empacotador quebra
+  linha. E o atlas é **embutido** no `.assets` (`m_StreamData` zerado), porque
+  ele mora no `resources.assets.resS` de 3,8 GB, que não viaja no pacote.
+  `rebuildAccents` (ou `project.json: fontRebuildAccents`) redesenha os
+  acentuados que vieram da célula CJK, com a métrica da letra base.
 - `validate_patch` passa a recomendar `patch_font` (`artifact.fontRecommendation`
   + `suggestedAction` na issue `font-glyph-missing`) quando a fonte do pacote
   não cobre os acentos.
