@@ -102,6 +102,39 @@ def slot_text(path, ident, limit=4096):
     return text.rstrip(" ")
 
 
+def slot_by_text(path, text, limit=4096):
+    """Offset do slot que JA contem `text` (u32 + utf-8 + padding), ou None.
+
+    Fallback da auditoria quando o offset do manifesto nao aponta mais para o
+    rotulo (id fossil: um build que mudou o layout da cena deixou o `0x...` do
+    jsonl velho). Procura o texto da traducao com o mesmo layout de slot que a
+    injecao escreve — o registro nao pode entrar em `missing` so porque o id
+    envelheceu.
+    """
+    raw = str(text or "").encode("utf-8")
+    if not raw or len(raw) > limit:
+        return None
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read()
+    except OSError:
+        return None
+    start = 0
+    while True:
+        i = data.find(raw, start)
+        if i < 0:
+            return None
+        start = i + 1
+        if i < 4:
+            continue
+        size = struct.unpack_from("<I", data, i - 4)[0]
+        if not (len(raw) <= size <= limit):
+            continue
+        if data[i + len(raw):i + size].strip(b" ") != b"":
+            continue
+        return i
+
+
 def iter_scenes(root):
     """Arquivos de cena (level*) do pacote: rótulos serializados, fora dos .assets."""
     for base, dirs, files in os.walk(root):
@@ -337,10 +370,14 @@ def selftest():
     slot_ok = (slot_text(slot_path, "0x8") == "Voltar"
                and slot_text(slot_path, "0x0") is None
                and slot_text(slot_path, "zz") is None)
+    # Fallback por texto: o id fossil nao acha o slot, o texto da traducao acha.
+    fallback_ok = (slot_by_text(slot_path, "Voltar") == 8
+                   and slot_by_text(slot_path, "Nao existe") is None)
     os.unlink(slot_path)
     result = {
         "ok": (ruim["status"] == "drift" and "á" in detected
-               and bom["status"] == "ok" and bom["drift"] == 0 and classif_ok and slot_ok),
+               and bom["status"] == "ok" and bom["drift"] == 0 and classif_ok and slot_ok
+               and fallback_ok),
         "driftStatus": ruim["status"],
         "detected": detected,
         "cleanStatus": bom["status"],
@@ -349,6 +386,7 @@ def selftest():
         "unverified": [u["table"] for u in nao_lidas],
         "pending": [p["table"] for p in pendentes],
         "slot": slot_ok,
+        "textFallback": fallback_ok,
     }
     # ensure_ascii mantém o teste independente do console (á -> \u00e1)
     print(json.dumps(result))
@@ -604,6 +642,11 @@ def main():
         if not path:
             continue
         text = slot_text(path, key[1])
+        if text is None:
+            # id fossil: o slot e achado pelo texto da traducao, nao pelo offset.
+            alvo = (expected.get(key) or {}).get("translation")
+            off = slot_by_text(path, alvo) if alvo else None
+            text = slot_text(path, "0x%08x" % off) if off is not None else None
         if text is None:
             continue
         found_text[key] = text

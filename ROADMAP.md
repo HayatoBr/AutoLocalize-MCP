@@ -5,7 +5,28 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.18.5 · 28 tools · 79/79 testes**.
+> Atual: **v0.18.6 · 28 tools · 79/79 testes**.
+
+## ✅ Rótulo de cena: fonte única, `id` re-derivado e `missed` por causa — feito (v0.18.6, 28 tools, 79 testes)
+
+- **Fonte única por `(cena, texto de origem)`**: o build deduplica os registros de
+  todos os `03_translated/*.jsonl` antes de chamar `unity-scene-labels.py`. O mesmo
+  rótulo em `tutorial_labels.jsonl` e `scene_labels_extra.jsonl` era aplicado duas
+  vezes pelo `--all-matches`; a segunda passada não achava mais o EN e entrava em
+  `missed` (30 dos 32 de `level4`). Duplicata com tradução **diferente** não passa
+  calada: vale a primeira (arquivos em ordem alfabética) e o build emite
+  `W_SCENE_LABEL_CONFLICT`. Dados do Bloody Spell já limpos:
+  `scene_labels_extra.jsonl` 91 → 27 (as 64 chaves de `level4`/`level48` ficam só em
+  `tutorial_labels.jsonl`, zero conflito de texto).
+- **`id` re-derivado gravado de volta**: o relatório da cena devolve o offset de
+  cada rótulo aplicado/inalterado (`offsets`) e o build reescreve só o token `id`
+  da linha correspondente (`table` + `source`) nos `.jsonl` — evento
+  `I_SCENE_IDS_SYNCED`. Sem isso o `0x...` salvo envelhecia a cada build.
+- **Auditoria com fallback por texto**: quando o offset do manifesto não aponta
+  mais para o rótulo, `slot_by_text` acha o slot pelo texto da tradução
+  (`u32` + UTF-8 + padding) em vez de reprovar o registro como `missing`.
+- **`missed` por causa**: `alreadyTranslated` (origem fora da cena e tradução já no
+  slot — build repetido sobre cena traduzida) ≠ `notFound` (o dado se perdeu).
 
 ## ✅ `validate_patch` relê rótulos de `.assets` e de cena — feito (v0.18.5, 28 tools, 79 testes)
 

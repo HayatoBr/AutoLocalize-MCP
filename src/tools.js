@@ -79,6 +79,46 @@ export const md5File = (file) => {
 };
 const shortHash = (value) => crypto.createHash("sha1").update(String(value), "utf8").digest("hex").slice(0, 16);
 
+/**
+ * Grava de volta no 03_translated o `id` (offset) que o build re-derivou para o
+ * rotulo de cena. Sem isso o id do jsonl envelhece a cada build, o `--all-matches`
+ * continua achando o texto mas a auditoria perde a leitura direta do slot e o
+ * registro entra em `missing`.
+ *
+ * Reescreve so o token `"id"` da linha que casa `table` + `source`, para o arquivo
+ * manter formato e diff minimo (o resto do registro continua identico).
+ */
+function syncSceneLabelIds(dir, idsByTable) {
+  const updated = [];
+  if (!idsByTable.size || !dir || !fs.existsSync(dir)) return updated;
+  for (const name of fs.readdirSync(dir).sort()) {
+    if (!name.endsWith(".jsonl") || name === "qa_history.jsonl") continue;
+    const file = path.join(dir, name);
+    let raw = "";
+    try { raw = fs.readFileSync(file, "utf8"); } catch { continue; }
+    const nl = raw.includes("\r\n") ? "\r\n" : "\n";
+    let changed = 0;
+    const lines = raw.split(/\r?\n/).map((line) => {
+      const s = line.trim();
+      if (!s) return line;
+      let rec = null;
+      try { rec = JSON.parse(s); } catch { return line; }
+      const ids = idsByTable.get(String(rec?.table ?? ""));
+      if (!ids) return line;
+      const novo = ids.get(String(rec?.source ?? ""));
+      if (!novo || novo === rec.id) return line;
+      const token = `"id": ${JSON.stringify(String(rec.id ?? ""))}`;
+      if (!line.includes(token)) return line;
+      changed += 1;
+      updated.push({ file: name, table: String(rec.table), from: rec.id, to: novo,
+        source: String(rec.source).slice(0, 60) });
+      return line.replace(token, `"id": ${JSON.stringify(novo)}`);
+    });
+    if (changed) fs.writeFileSync(file, lines.join(nl), "utf8");
+  }
+  return updated;
+}
+
 function projectMeta(ctx) {
   try { return JSON.parse(fs.readFileSync(ctx.dirs.projectJson, "utf8")); } catch { return {}; }
 }
@@ -344,7 +384,9 @@ function buildStructuredPackage(ctx, values, opts = {}) {
       scenes.push({
         table, ok: rep.ok !== false, file: outFile, md5: rep.md5, bytes: rep.size,
         applied: rep.applied || 0, unchanged: rep.unchanged || 0,
-        overflow, missed: (rep.missed || []).length, sizePreserved: rep.sizePreserved,
+        overflow, missed: (rep.missed || []).length,
+        alreadyTranslated: (rep.alreadyTranslated || []).length,
+        sizePreserved: rep.sizePreserved,
       });
     }
     injection.scenes = scenes;
@@ -476,6 +518,8 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
   // injeção acontece aqui — e o slot é re-derivado do texto de origem a cada build
   // (`--all-matches`), nunca do offset salvo no jsonl (que envelhece).
   const sceneLabels = [];
+  const conflitos = [];
+  let idsSynced = [];
   const hasAssets = fs.existsSync(origAssets) && fs.existsSync(patchedAssets);
   if (hasAssets) args.push("--assets-orig", origAssets, "--assets-patched", patchedAssets);
   // Diff direto contra a arvore empacotada: garante resultado byte-exato.
@@ -600,9 +644,12 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
     // scene_labels_extra, loading_tips…): planilha fora do pipeline virava
     // tradução perdida no próximo build.
     const translDir = path.join(ctx.dirs.baseDir, "03_translated");
+    // Fonte unica por (cena, texto de origem): o mesmo rotulo em dois jsonl
+    // (tutorial_labels x scene_labels_extra) era aplicado duas vezes pelo
+    // `--all-matches` — a segunda nao achava mais o EN e virava `missed`.
     const grupos = new Map();
     if (fs.existsSync(translDir)) {
-      for (const nome of fs.readdirSync(translDir)) {
+      for (const nome of fs.readdirSync(translDir).sort()) {
         if (!nome.endsWith(".jsonl")) continue;
         const linhas = fs.readFileSync(path.join(translDir, nome), "utf8").split(/\r?\n/).filter(Boolean);
         for (const linha of linhas) {
@@ -612,13 +659,26 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
           if (!/^level\d+$/.test(tabela)) continue;
           if (rec.source == null || rec.translation == null) continue;
           if (String(rec.translation) === String(rec.source)) continue;
-          const grupo = grupos.get(tabela) || [];
-          grupo.push({ id: rec.id, source: rec.source, translation: rec.translation, origin: nome });
-          grupos.set(tabela, grupo);
+          const porTexto = grupos.get(tabela) || new Map();
+          grupos.set(tabela, porTexto);
+          const chave = String(rec.source);
+          const anterior = porTexto.get(chave);
+          if (anterior) {
+            // Duplicata identica e ruido; com traducao diferente e conflito: vale
+            // a primeira (arquivos em ordem alfabetica) e o build avisa.
+            if (String(anterior.translation) !== String(rec.translation)) {
+              conflitos.push({ table: tabela, source: chave.slice(0, 80),
+                kept: String(anterior.translation).slice(0, 80), keptFrom: anterior.origin,
+                ignored: String(rec.translation).slice(0, 80), ignoredFrom: nome });
+            }
+            continue;
+          }
+          porTexto.set(chave, { id: rec.id, source: rec.source, translation: rec.translation, origin: nome });
         }
       }
     }
-    for (const [tabela, valores] of [...grupos.entries()].sort()) {
+    for (const [tabela, porTexto] of [...grupos.entries()].sort()) {
+      const valores = [...porTexto.values()];
       const rel = path.join(dataDir, tabela);
       const srcFile = path.join(origTree, rel);
       const outFile = path.join(patchTree, rel);
@@ -643,11 +703,45 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
         const detalhe = ((scene.stderr || "") + (scene.stdout || "")).slice(-400);
         throw new Error(`rotulos de cena de ${tabela} falharam (exit ${scene.status}): ${detalhe}`);
       }
+      const ids = new Map();
+      for (const item of rep.offsets || []) {
+        const off = Number(item?.offset);
+        if (!Number.isInteger(off) || off < 0) continue;
+        const chave = String(item.source ?? "");
+        if (!chave || ids.has(chave)) continue;
+        ids.set(chave, `0x${off.toString(16).padStart(8, "0")}`);
+      }
       sceneLabels.push({
         table: tabela, ok: rep.ok !== false, records: valores.length,
         applied: rep.applied || 0, unchanged: rep.unchanged || 0,
         overflow: (rep.overflow || []).length, missed: (rep.missed || []).length,
+        alreadyTranslated: (rep.alreadyTranslated || []).length,
         sizePreserved: rep.sizePreserved, sources: [...new Set(valores.map((v) => v.origin))],
+        ids,
+      });
+    }
+    // ids re-derivados: o offset aplicado no build volta para o 03_translated.
+    const idsPorTabela = new Map();
+    for (const s of sceneLabels) if (s.ids?.size) idsPorTabela.set(s.table, s.ids);
+    idsSynced = syncSceneLabelIds(translDir, idsPorTabela);
+    for (const s of sceneLabels) delete s.ids;
+    if (idsSynced.length) {
+      logEvent(ctx.slug, {
+        stage: "06_build", severity: "info", code: CODES.SCENE_IDS_SYNCED,
+        target: { file: translDir },
+        message: `${idsSynced.length} id(s) de rótulo de cena re-derivado(s) gravado(s) de volta no 03_translated`
+          + ` (ex.: ${idsSynced[0].table} ${idsSynced[0].from} → ${idsSynced[0].to}).`,
+        auto_fixed: true,
+      });
+    }
+    if (conflitos.length) {
+      logEvent(ctx.slug, {
+        stage: "06_build", severity: "warning", code: CODES.SCENE_LABEL_CONFLICT,
+        target: { file: translDir },
+        message: `${conflitos.length} rótulo(s) de cena com duas traduções para o mesmo texto de origem —`
+          + ` vale ${conflitos[0].keptFrom}, ignorado ${[...new Set(conflitos.map((c) => c.ignoredFrom))].join(", ")}`
+          + ` (ex.: ${conflitos[0].table} \"${conflitos[0].source.substring(0, 40)}\").`,
+        suggested_action: "Deixar uma fonte única por (cena, texto de origem) no 03_translated.",
       });
     }
     args.push("--build-dir", patchTree, "--orig-dir", origTree);
@@ -755,7 +849,10 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
     zip: zip || null, zipBytes, zipMd5,
     entries: report.entries, scenes: report.scenes, assets: report.assets,
     sceneLabels: sceneLabels.map((s) => ({ table: s.table, ok: s.ok, applied: s.applied,
-      unchanged: s.unchanged, overflow: s.overflow, missed: s.missed, records: s.records })),
+      unchanged: s.unchanged, overflow: s.overflow, missed: s.missed,
+      alreadyTranslated: s.alreadyTranslated || 0, records: s.records })),
+    sceneLabelsConflicts: conflitos.length,
+    sceneLabelIdsSynced: idsSynced.length,
     payloadBytes: report.payload_bytes, files: (report.files || []).length, assetsDiff: hasAssets,
     fullFiles: report.full_files || [],
     message: `Patch de offsets: ${report.entries} entrada(s) em ${(report.files || []).length} arquivo(s), payload ${(report.payload_bytes / 1024).toFixed(0)} KB${(report.full_files || []).length ? ` + ${(report.full_bytes / 1048576).toFixed(0)} MB de arquivo completo (fonte)` : ""}.`,

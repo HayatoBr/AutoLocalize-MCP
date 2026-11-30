@@ -358,9 +358,34 @@ def find_slots(data: bytes, item: dict) -> list:
         found.append((i, slot))
 
 
+def has_text_slot(data: bytes, text: str, limit: int = 4096) -> bool:
+    """O arquivo ja tem `text` num slot u32+utf-8 (padding de espacos)?"""
+    raw = str(text or "").encode("utf-8")
+    if not raw or len(raw) > limit:
+        return False
+    start = 0
+    while True:
+        i = data.find(raw, start)
+        if i < 0:
+            return False
+        start = i + 1
+        if i < 4:
+            continue
+        slot = _u32(data, i - 4)
+        if not (len(raw) <= slot <= limit):
+            continue
+        if data[i + len(raw):i + slot].strip(b" ") == b"":
+            return True
+
+
 def apply_labels(data: bytearray, values: list, all_matches: bool = False) -> dict:
-    """Reescreve cada rotulo no mesmo numero de bytes (padding com espaco)."""
-    applied, overflow, missed, unchanged = [], [], [], []
+    """Reescreve cada rotulo no mesmo numero de bytes (padding com espaco).
+
+    `missed` e separado em duas causas: o texto de origem nao esta na cena
+    (`not_found`, problema) e o texto de origem nao esta mas a TRADUCAO ja esta
+    no slot (`already_translated`, build repetido sobre uma cena ja traduzida).
+    """
+    applied, overflow, missed, unchanged, already_translated = [], [], [], [], []
     for item in values:
         source = item.get("source") or ""
         translation = item.get("translation")
@@ -372,7 +397,11 @@ def apply_labels(data: bytearray, values: list, all_matches: bool = False) -> di
             slot = find_slot(bytes(data), item)
             slots = [slot] if slot else []
         if not slots:
-            missed.append({"id": item.get("id"), "source": source})
+            # Origem fora da cena mas traducao no lugar: nada a fazer, e nao e perda.
+            if has_text_slot(bytes(data), str(translation)):
+                already_translated.append({"id": item.get("id"), "source": source})
+            else:
+                missed.append({"id": item.get("id"), "source": source})
             continue
         payload = str(translation).encode("utf-8")
         for offset, length in slots:
@@ -381,12 +410,14 @@ def apply_labels(data: bytearray, values: list, all_matches: bool = False) -> di
                 break
             current = bytes(data[offset:offset + length])
             if current == payload + b" " * (length - len(payload)):
-                unchanged.append({"id": item.get("id"), "source": source})
+                unchanged.append({"id": item.get("id"), "source": source,
+                                  "offset": offset, "slot": length})
                 continue
             data[offset:offset + length] = payload + b" " * (length - len(payload))
             applied.append({"id": item.get("id"), "source": source, "translation": str(translation),
                             "offset": offset, "slot": length})
-    return {"applied": applied, "overflow": overflow, "missed": missed, "unchanged": unchanged}
+    return {"applied": applied, "overflow": overflow, "missed": missed,
+            "unchanged": unchanged, "already_translated": already_translated}
 
 
 def main(argv=None) -> int:
@@ -423,6 +454,13 @@ def main(argv=None) -> int:
             "unchangedIds": [u["id"] for u in outcome["unchanged"]],
             "overflow": outcome["overflow"],
             "missed": outcome["missed"],
+            "alreadyTranslated": outcome["already_translated"],
+            "missedIds": [m["id"] for m in outcome["missed"]],
+            # Offset final de cada rotulo aplicado/inalterado: o build grava isso de
+            # volta no 03_translated, entao o `id` do jsonl deixa de envelhecer.
+            "offsets": [{"source": it["source"], "id": it["id"], "offset": it["offset"]}
+                        for it in outcome["applied"] + outcome["unchanged"]
+                        if isinstance(it.get("offset"), int)],
             "size": len(buf),
             "sizePreserved": len(buf) == len(data),
             "md5": hashlib.md5(bytes(buf)).hexdigest(),

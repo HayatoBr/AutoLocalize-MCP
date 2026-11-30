@@ -1,4 +1,4 @@
-# Regras de Execução Autônoma — AutoLocalize-MCP (v0.18.5+)
+# Regras de Execução Autônoma — AutoLocalize-MCP (v0.18.6+)
 
 O usuário **não** fará revisão manual de glossário nem edição de strings: ele só
 roda o teste final dentro do jogo. Execute o pipeline abaixo do início ao fim,
@@ -272,6 +272,29 @@ corrigido".
     — cada caso sai em `structure.syncedManifest`; texto vazio ou CJK no binário
     continua sendo `mismatched`. Aspas tipográficas (`“ ” ‘ ’`) deixaram de contar
     como pontuação chinesa no `cjk`.
+19b-ter. **Rótulo de cena: fonte única, `id` re-derivado, `missed` por causa
+    (v0.18.6).** Quatro regras que o build de offsets e a auditoria passaram a
+    seguir, para o texto de cena não se perder nem se duplicar:
+    - **Fonte única por `(cena, texto de origem)`.** Os registros de todos os
+      `03_translated/*.jsonl` são deduplicados antes de chamar
+      `unity-scene-labels.py`. O mesmo rótulo em `tutorial_labels.jsonl` e
+      `scene_labels_extra.jsonl` era aplicado duas vezes pelo `--all-matches`; a
+      segunda passada já não achava o EN e entrava em `missed` (30 dos 32 de
+      `level4`). Duplicata com tradução **diferente** vira
+      `W_SCENE_LABEL_CONFLICT` (vale a primeira, em ordem alfabética de arquivo, e
+      a mensagem diz qual foi ignorada) — não basta deduplicar em silêncio.
+    - **`id` re-derivado gravado de volta.** O relatório de `--all-matches`
+      devolve `offsets` (`source` → offset final de cada rótulo aplicado ou já
+      igual) e o build reescreve só o token `id` da linha que casa `table` +
+      `source` no `.jsonl` (evento `I_SCENE_IDS_SYNCED`). Sem isso o `0x...`
+      salvo envelhece a cada build e a auditoria perde a leitura direta do slot.
+    - **Fallback por texto na auditoria.** Se o offset do manifesto não aponta
+      mais para o rótulo, `slot_by_text` procura o texto da **tradução** no mesmo
+      layout de slot (`u32` + UTF-8 + padding) antes de classificar como
+      `missing`.
+    - **`missed` separado por causa.** `alreadyTranslated` = origem fora da cena e
+      tradução já no slot (build repetido sobre cena traduzida); `missed` fica só
+      com `notFound`, que é perda de verdade.
 19c. **Tabela de UI do `.assets` (menu/opções/minigames).** Boa parte do que o
     jogador vê fora do diálogo não é `TextAsset` nem rótulo de cena: é uma
 tabela `MonoBehaviour` serializada no `resources.assets`, com uma string por

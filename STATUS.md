@@ -1,6 +1,21 @@
 # AutoLocalize-MCP — STATUS
 
-**Versão:** 0.18.5 · **Tools MCP:** 28 · **Testes:** 79/79 (`npm test`, sem GPU)
+**Versão:** 0.18.6 · **Tools MCP:** 28 · **Testes:** 79/79 (`npm test`, sem GPU)
+**v0.18.6:** rótulo de cena com **fonte única**. O build deduplica `(cena, texto de
+origem)` entre todos os `03_translated/*.jsonl`: o mesmo rótulo em
+`tutorial_labels.jsonl` e `scene_labels_extra.jsonl` era aplicado duas vezes pelo
+`--all-matches`, e a segunda não achava mais o EN — virava `missed` (em `level4`
+30 dos 32). Duplicata com tradução divergente vira `W_SCENE_LABEL_CONFLICT` (vale a
+primeira em ordem alfabética de arquivo, a ignorada sai na mensagem).
+`scene_labels_extra.jsonl` perdeu as 64 chaves de `level4`/`level48` que já vivem em
+`tutorial_labels.jsonl` (91 → 27 registros, zero conflito de texto). O `id` de cada
+rótulo é re-derivado no build e **gravado de volta** no `.jsonl`
+(`I_SCENE_IDS_SYNCED`, só o token `id` da linha que casa `table` + `source`), então
+o offset salvo deixa de envelhecer. Na auditoria, quando o offset do manifesto não
+aponta mais para o rótulo, o slot é achado pelo texto da tradução
+(`slot_by_text`, fallback do `slot_text`). O relatório de cena separa
+`alreadyTranslated` (origem fora e tradução já no slot — build repetido sobre cena
+traduzida) de `missed` (`notFound`, problema real).
 **v0.18.5:** `validate_patch` relê os rótulos de `.assets` e dos arquivos de cena
 (`level*`) e, quando a varredura por âncora não acha o registro, lê o slot direto no
 offset do manifesto (`u32` + UTF-8). Um pacote saudável do Bloody Spell volta a

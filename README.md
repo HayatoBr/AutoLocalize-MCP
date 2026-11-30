@@ -328,6 +328,18 @@ Toda string extraída de Unity carrega contexto e volta para o binário:
   `manifest-unverified` (`W_MANIFEST_UNVERIFIED`) — avisos com contagem, nunca
   erro. `--sync-manifest` alinha o manifesto ao binário quando a tradução já está
   lá (`structure.syncedManifest`), e aspas tipográficas não contam mais como CJK.
+- **Rótulo de cena com fonte única (v0.18.6)**: o build deduplica
+  `(cena, texto de origem)` entre todos os `03_translated/*.jsonl` antes de injetar
+  — o mesmo rótulo em dois arquivos era aplicado duas vezes e a segunda passada
+  entrava em `missed`. Duplicata com tradução diferente vira
+  `W_SCENE_LABEL_CONFLICT` (vale a primeira em ordem alfabética de arquivo). O `id`
+  de cada rótulo é re-derivado no build e gravado de volta no `.jsonl`
+  (`I_SCENE_IDS_SYNCED`), então o offset salvo não envelhece; `unity-scene-labels.py`
+  devolve `offsets` no relatório. Na auditoria, offset de manifesto que não aponta
+  mais para o rótulo cai no fallback por texto (`slot_by_text`), e o relatório de
+  cena separa `alreadyTranslated` (origem fora + tradução no slot) de `missed`
+  (`notFound`). Bloody Spell: `scene_labels_extra.jsonl` 91 → 27 registros (as 64
+  chaves de `level4`/`level48` ficam em `tutorial_labels.jsonl`).
 - **Métrica de acento no `validate_patch` (v0.18.3)**: além de presença, ele mede
   `advance`/`vert.x` de cada acentuado contra a letra base nas fontes bitmap do
   `.assets` empacotado. Acento com célula CJK (o que abre "Ess ê ncia" / "atr ó s")

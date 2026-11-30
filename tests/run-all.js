@@ -2094,6 +2094,7 @@ function runPy(code, args = []) {
     assert(JSON.stringify(o.unverified) === '["sem_leitor"]', JSON.stringify(o));
     assert(JSON.stringify(o.pending) === '["prefab.assets"]', JSON.stringify(o));
     assert(o.slot === true, JSON.stringify(o));
+    assert(o.textFallback === true, `fallback por texto (id fóssil): ${JSON.stringify(o)}`);
     ok("fontMetricDrift (acento CJK) + auditoria (faltando real x tabela sem leitor x extraido sem injecao)");
   }
 }
@@ -2112,6 +2113,8 @@ function runPy(code, args = []) {
   const src = Buffer.concat([
     Buffer.alloc(16, 0), bloco("Press P to shoot"), Buffer.alloc(8, 0),
     bloco("Press P to shoot"), bloco("Other label"), Buffer.alloc(16, 0),
+    // rotulo ja traduzido num build anterior: a origem nao existe mais na cena
+    bloco("Aperte L"), Buffer.alloc(8, 0),
   ]);
   const srcPath = path.join(dir, "level199");
   const outPath = path.join(dir, "level199.out");
@@ -2120,6 +2123,7 @@ function runPy(code, args = []) {
   fs.writeFileSync(srcPath, src);
   fs.writeFileSync(valuesPath, JSON.stringify([
     { id: "0x0000ffff", source: "Press P to shoot", translation: "Aperte P" },
+    { id: "0x0000aaaa", source: "Press L to jump", translation: "Aperte L" },
   ]), "utf8");
   const py = process.platform === "win32" ? ["py", "-3"] : ["python3"];
   const r = spawnSync(py[0], [...py.slice(1), path.join(root, "scripts", "unity-scene-labels.py"),
@@ -2136,8 +2140,15 @@ function runPy(code, args = []) {
   assert(conta(out, "Aperte P") === 2 && conta(out, "Press P to shoot") === 0,
     "as duas copias deveriam estar traduzidas (mesmo com id velho no jsonl)");
   assert(conta(out, "Other label") === 1, "outro rotulo nao pode ser tocado");
+  // Ja traduzido nao e "nao encontrado": origem ausente + traducao no lugar.
+  assert(rep.alreadyTranslated.length === 1, `esperava 1 ja traduzido: ${JSON.stringify(rep.alreadyTranslated)}`);
+  assert(rep.alreadyTranslated[0].source === "Press L to jump", JSON.stringify(rep.alreadyTranslated));
+  assert(rep.missed.length === 0, `nada deveria faltar: ${JSON.stringify(rep.missed)}`);
+  // Offset final de cada rotulo aplicado (o build grava de volta como `id`).
+  assert(rep.offsets.length === 2 && rep.offsets.every((o) => Number.isInteger(o.offset)),
+    `offsets re-derivados: ${JSON.stringify(rep.offsets)}`);
   fs.rmSync(dir, { recursive: true, force: true });
-  ok("rotulos de cena (--all-matches: offset re-derivado aplica em todas as ocorrencias)");
+  ok("rotulos de cena (--all-matches: offset re-derivado, ja traduzido x nao encontrado, offsets devolvidos)");
 }
 // limpeza dos projetos de teste
 {
