@@ -556,6 +556,42 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
     // atlas inline: os offsets do .assets andam, então ele sempre viaja inteiro
     // (`replace_file`) — um diff por trecho não representaria a mudança.
     if (fs.existsSync(resPatched)) args.push("--full-file", resRel.split(path.sep).join("/"));
+    // Nem toda fonte do jogo mora no resources.assets: sharedassets1/2 carregam
+    // Font bitmap usadas nos menus e na tela de carregamento (LUBIANJIANTI_big26,
+    // `load`) e sofrem o mesmo defeito de célula CJK (á com avanço 26 vs 14, ã
+    // inexistente). project.json: `fontExtraAssets` lista esses arquivos.
+    const extraFontFiles = [];
+    const extraFontAssets = Array.isArray(meta.fontExtraAssets) ? meta.fontExtraAssets : [];
+    for (const nome of extraFontAssets) {
+      const rel = path.join(dataDir, String(nome));
+      const patchedFile = path.join(patchTree, rel);
+      const origFile = path.join(origTree, rel);
+      const gameFile = meta.gameDir ? path.join(meta.gameDir, rel) : "";
+      if (!fs.existsSync(origFile) && gameFile && fs.existsSync(gameFile)) {
+        fs.mkdirSync(path.dirname(origFile), { recursive: true });
+        fs.copyFileSync(gameFile, origFile);
+      }
+      if (!fs.existsSync(origFile)) continue;
+      fs.mkdirSync(path.dirname(patchedFile), { recursive: true });
+      if (!fs.existsSync(patchedFile)) fs.copyFileSync(origFile, patchedFile);
+      const sideS = fs.existsSync(origFile + ".resS") ? origFile + ".resS"
+        : (gameFile && fs.existsSync(gameFile + ".resS") ? gameFile + ".resS" : "");
+      const copiedS = sideS && !fs.existsSync(patchedFile + ".resS");
+      if (copiedS) fs.copyFileSync(sideS, patchedFile + ".resS");
+      const extraArgs = [path.join(PROJECT_ROOT, "scripts", "unity-patch-font.py"),
+        "--assets", patchedFile, "--out-dir", path.dirname(patchedFile), "--apply", "--quiet"];
+      if (meta.fontRebuildAccents === true) extraArgs.push("--rebuild-accents");
+      const extraRun = spawnSync(pickPython(), extraArgs,
+      { encoding: "utf8", cwd: PROJECT_ROOT, timeout: 30 * 60 * 1000 });
+      if (copiedS) fs.rmSync(patchedFile + ".resS", { force: true });
+      for (const ext of [".bak", ".resS.bak"]) fs.rmSync(patchedFile + ext, { force: true });
+      if (extraRun.status !== 0) {
+        const detail = ((extraRun.stderr || "") + (extraRun.stdout || "")).slice(-300);
+        throw new Error(`patch de fonte falhou em ${rel} (exit ${extraRun.status}): ${detail}`);
+      }
+      args.push("--full-file", rel.split(path.sep).join("/"));
+      extraFontFiles.push(String(nome));
+    }
     args.push("--build-dir", patchTree, "--orig-dir", origTree);
   }
   const fullFiles = args.includes("--full-file")

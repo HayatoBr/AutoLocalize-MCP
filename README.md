@@ -304,6 +304,12 @@ Toda string extraída de Unity carrega contexto e volta para o binário:
   ele mora no `resources.assets.resS` de 3,8 GB, que não viaja no pacote.
   `rebuildAccents` (ou `project.json: fontRebuildAccents`) redesenha os
   acentuados que vieram da célula CJK, com a métrica da letra base.
+- **Fontes fora do `resources.assets` (v0.18.2)**: `project.json:
+  fontExtraAssets` lista `.assets` adicionais cujas `Font` bitmap também
+  precisam do patch (Bloody Spell: `sharedassets1/2.assets` com
+  `LUBIANJIANTI_big26` dos menus e `load` da tela de carregamento — á com
+  avanço 26 vs 14 e sem ã). O `build_offset_patch` roda `patch_font` neles e os
+  entrega inteiros (`--full-file`).
 - `validate_patch` passa a recomendar `patch_font` (`artifact.fontRecommendation`
   + `suggestedAction` na issue `font-glyph-missing`) quando a fonte do pacote
   não cobre os acentos.

@@ -1,6 +1,9 @@
 # AutoLocalize-MCP — STATUS
 
-**Versão:** 0.18.1 · **Tools MCP:** 28 · **Testes:** 77/77 (`npm test`, sem GPU)
+**Versão:** 0.18.2 · **Tools MCP:** 28 · **Testes:** 77/77 (`npm test`, sem GPU)
+**v0.18.2:** `fontExtraAssets` — o build também roda `patch_font` nas `Font` bitmap de
+`sharedassets1/2.assets` (menus `LUBIANJIANTI_big26`, carregamento `load`) e as entrega
+inteiras (`--full-file`); antes só o `resources.assets` era tratado.
 **v0.18.1:** atlas de fonte de verdade — célula vazia conta como glifo ausente,
 `uv.y` deixa de sair espelhado, empacotador quebra linha em atlas estreito e o
 atlas modificado é embutido no `.assets` (o `.resS` de 3,8 GB não viaja).

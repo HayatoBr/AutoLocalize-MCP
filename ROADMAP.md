@@ -5,9 +5,16 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.18.1 · 28 tools · 77/77 testes**.
+> Atual: **v0.18.2 · 28 tools · 77/77 testes**.
 
 ## ✅ Fontes: glifo que existia na tabela mas sumia na tela — feito (v0.18.1, 28 tools, 77 testes)
+
+## ✅ Fontes fora do resources.assets (`sharedassets1/2`) — feito (v0.18.2, 28 tools, 77 testes)
+
+- Menus (`LUBIANJIANTI_big26`) e tela de carregamento (`load`) usam `Font` bitmap que mora em
+  `sharedassets1/2.assets`, não no `resources.assets`: á com avanço 26 vs 14, bearing +6 e **ã
+  inexistente** ("Ess ê ncia", "Dem nio", "andar n o"). O `build_offset_patch` agora roda
+  `patch_font` nesses arquivos (`project.json: fontExtraAssets`) e os entrega inteiros.
 
 Sintoma: "4.Pequeno Dem nio" (ô vazio) e "3.Essê ncia" (ê fora do estilo) nos
 rótulos de cena. Causa: o atlas das fontes mora no `resources.assets.resS`

@@ -1,4 +1,4 @@
-# Regras de Execução Autônoma — AutoLocalize-MCP (v0.18.1+)
+# Regras de Execução Autônoma — AutoLocalize-MCP (v0.18.2+)
 
 O usuário **não** fará revisão manual de glossário nem edição de strings: ele só
 roda o teste final dentro do jogo. Execute o pipeline abaixo do início ao fim,
@@ -291,6 +291,14 @@ demais tabelas. Chave sem tradução no mapa continua em inglês; não abrevie
     `--rebuild-accents` (ou `project.json: fontRebuildAccents`) redesenha os
     acentuados já existentes que vieram da célula CJK; o build do projeto lê
     essa flag sozinho.
+    **Outros `.assets` com fonte (v0.18.2):** nem toda `Font` mora no
+    `resources.assets`. Bloody Spell tem `LUBIANJIANTI_big26` (menus) e `load`
+    (tela de carregamento) em `sharedassets1/2.assets`, com á de avanço 26 vs 14
+    e **ã inexistente** — era o que ainda abria "Ess ê ncia" / "Dem nio" depois
+    do conserto do `resources.assets`. `project.json: fontExtraAssets` lista
+    esses arquivos: o `build_offset_patch` copia o pristino, roda `patch_font`
+    (com `--rebuild-accents`) e entrega o `.assets` inteiro (`--full-file`),
+    porque o atlas embutido muda o tamanho do arquivo.
 20. **`validate_patch(projectSlug)` depois do build** — reextrai o `.assets`
     empacotado e confirma contagem/estrutura, ausência de CJK e cobertura de
     glifos (`ç ã õ á é …`) nos arquivos de fonte do jogo
