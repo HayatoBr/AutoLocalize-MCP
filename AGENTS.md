@@ -403,7 +403,7 @@ corrigido".
 21b. **Texto dentro de imagem = textura, não string.** "Hold down [E] to pick
     up", "[Q] End", "to sell/revive": nenhum deles existe em `.assets`, DLL,
     `TextAsset`, UITable, StreamingAssets ou `level*` como texto — são `Texture2D`
-    (`jianqi*`, `qiehuan*`, `fuhuo*`, `jieshu*`) com as palavras assadas na
+    (`jianqi*`, `qiehuan*`, `fuhuo*`, `jieshu*`, `zhongjieji*`) com as palavras assadas na
     imagem, então a tradução nunca chega lá. `04_textures/ui/<NomeDaTexture2D>.png`
     (mesma resolução, ícone da tecla recortado com folga e preservado) substitui a
     textura no build: o `build_offset_patch` roda

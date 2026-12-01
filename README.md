@@ -60,7 +60,8 @@ mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta exter
   `glyphSources`/`emptyGlyphs`; `validate_patch` acusa `fontCoverage.blankGlyphs`.
 - **Texto dentro de imagem** (v0.20.0): os prompts ao lado da tecla ("Hold down
   [E] to pick up", "Hold down [E] to end the enemy", "[Q] End") não estão em
-  string nenhuma — são `Texture2D` (`jianqi*`, `qiehuan*`, `fuhuo*`, `jieshu*`) com
+  string nenhuma — são `Texture2D` (`jianqi*`, `qiehuan*`, `fuhuo*`, `jieshu*`,
+  `zhongjieji*`) com
   o texto desenhado. `04_textures/ui/<NomeDaTexture2D>.png` (mesma resolução,
   ícone da tecla preservado) substitui a textura no `resources.assets` do build via
   `scripts/unity-texture-override.py`, já chamado pelo `build_offset_patch`

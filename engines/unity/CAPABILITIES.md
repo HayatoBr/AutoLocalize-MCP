@@ -159,7 +159,8 @@ desloca offsets) → 3. texturas de prompt (`04_textures/ui`, atlas inline) →
 
 ### 5.5 Texto desenhado na textura (prompts de interação)
 
-- `jianqi*`/`qiehuan*`/`fuhuo*` (700×180) e `jieshu*` (137×46) em
+- `jianqi*`/`qiehuan*`/`fuhuo*` (700×180), `jieshu*` (137×46) e
+  `zhongjieji*`/`zhongjiejipc_en`/`zhongjieji_en` (999×338) em
   `resources.assets` são os avisos ao lado da tecla: "Hold down [E] to pick up",
   "Hold down [E] to end the enemy", "to sell/revive", "[Q] End". Varrer `.assets`,
   DLL, `TextAsset`, UITable, StreamingAssets e `level*` não acha nada: o texto está

@@ -6,6 +6,26 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.26.2:** **aviso de finalização em textura.** O `Hold down [E] to end the
+enemy` continuava em inglês no jogo: não é string (varredura em `.assets`, DLL,
+`TextAsset` e `level*` não acha nada), é a `Texture2D` `zhongjiejipc_en` (teclado)
+e `zhongjieji_en` (botão do controle) em `resources.assets`, 999×338, com o texto
+**assado na imagem** — família que estava fora do override já existente de
+`jianqi*`/`qiehuan*`/`fuhuo*`/`jieshu*`. `04_textures/ui/zhongjiejipc_en.png` e
+`zhongjieji_en.png` foram gerados na resolução original com o ícone recortado
+e preservado (teclado nas colunas densas 302–404; controle pela caixa dos pixels
+azuis) e o PT redesenhado em Segoe UI Light branca com sombra, 26 px de respiro
+por lado. O `build_offset_patch` passou a devolver **23 texturas** em `uiTextures`
+(`zhongjiejipc_en` e `zhongjieji_en` incluídas) e o build seguiu com 1.405
+entradas em 149 arquivos, `validate_patch` exit 0. Instalador **25.350.440 B**,
+MD5 `022f9c778939ed44b54ca32054548057`. Ciclo em cópia: 149/149 em 211 s,
+backup 149/149, desinstalação 149/149, DLL do editor corrompido → exit 2 com
+rollback 148/148 e 0 traduzidos sobrando. 91 testes. No mesmo ciclo ficou
+confirmado, objeto por objeto (typetree das DLLs), que os rótulos do **Modo Foto**
+já estão traduzidos no pacote (`Modo foto`, `Filtro`, `Brilho`…): o `Text` 118491 é
+branco, 36 px, material e fonte originais — a tela vazia é contraste
+(branco no fundo claro do estúdio), não string faltando.
+
 **v0.26.1:** **rótulo de som colado no editor da Oficina.** O `音效` do DLL do
 jogo (`05_review/dll_strings_pt.json`) era `"Áudio"` e o código concatena
 `<n>.<monstro>` + `音效` sem separador, então a lista de sons mostrava

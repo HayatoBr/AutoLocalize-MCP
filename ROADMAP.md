@@ -155,7 +155,7 @@ acusar `fontCoverage.blankGlyphs` (issue `font-glyph-missing`).
 **Causa:** não são texto. Varredura em `resources.assets`, `sharedassets*`,
 `level*`, `TextAsset`, UITable, StreamingAssets e DLL: zero ocorrências. As frases
 estão **assadas na imagem** das `Texture2D` `jianqi`/`jianqi_en`/`jianqipc*`/
-`qiehuan*`/`fuhuo*` (700×180) e `jieshu*` (137×46).
+`qiehuan*`/`fuhuo*` (700×180), `jieshu*` (137×46) e `zhongjieji*` (999×338).
 
 **Correção:** `04_textures/ui/<NomeDaTexture2D>.png` redesenha a textura na
 resolução original preservando o ícone da tecla (recorte com folga de 6 px,
