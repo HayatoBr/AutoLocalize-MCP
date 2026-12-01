@@ -6,6 +6,16 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.22.0:** **textura de tela inteira fora do `resources.assets`.** A tela de
+créditos é a `Texture2D` `credits_en` (2048×857, nomes assados) em
+`sharedassets0.assets`, e o override só varria o `resources.assets`. Agora
+`project.json` → `textureExtraAssets` lista os `.assets` extras e
+`unity-texture-override.py --assets` é repetível; o `build_offset_patch` roda o
+override nesses arquivos **depois** do `patch_font` (a fonte inline reescreve o
+arquivo, sobrescrever antes perderia a troca) e marca cada um como
+`replace_file`. Foi assim que a tela de créditos ganhou a linha da tradução
+PT-BR.
+
 **v0.21.0:** **literal do DLL maior que o original.** O menu Cenas da Oficina
 mostrava "1.试炼场": o nome é o literal `'.试炼场'` (4 caracteres) do
 `Assembly-CSharp.dll`, e o applier recusava traduções maiores porque o heap `#US`

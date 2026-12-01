@@ -70,51 +70,14 @@ def save_assets(sf, out_path: str) -> dict:
             "md5": hashlib.md5(data).hexdigest(), "backup": backup}
 
 
-def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="Troca Texture2D por PNG do projeto (prompts de UI).")
-    ap.add_argument("--assets", required=True)
-    ap.add_argument("--out-dir", default="")
-    ap.add_argument("--dir", required=True, help="pasta com <NomeDaTexture2D>.png")
-    ap.add_argument("--apply", action="store_true")
-    ap.add_argument("--json", default="")
-    args = ap.parse_args(argv)
-
-    report = {"ok": True, "tool": "texture_override", "assets": args.assets, "dir": args.dir,
-              "apply": bool(args.apply), "textures": [], "applied": [], "missing": [],
-              "unused": [], "warnings": []}
-    if UnityPy is None or Image is None:
-        report["ok"] = False
-        report["warnings"].append("UnityPy/Pillow indisponível")
-        if args.json:
-            with open(args.json, "w", encoding="utf-8") as fh:
-                json.dump(report, fh, indent=1, ensure_ascii=False)
-        print(json.dumps(report, ensure_ascii=False))
-        return 2
-    if not os.path.isdir(args.dir):
-        report["ok"] = False
-        report["warnings"].append("pasta de texturas ausente")
-        print(json.dumps(report, ensure_ascii=False))
-        return 1
-
-    overrides = {}
-    for name in sorted(os.listdir(args.dir)):
-        if name.lower().endswith(".png"):
-            overrides[os.path.splitext(name)[0]] = os.path.join(args.dir, name)
-    if not overrides:
-        report["ok"] = False
-        report["warnings"].append("nenhum PNG em " + args.dir)
-        print(json.dumps(report, ensure_ascii=False))
-        return 1
-
-    env = load_env(args.assets)
+def process_asset(assets_path: str, overrides: dict, report: dict, apply: bool) -> bool:
+    """Aplica os overrides existentes neste .assets; devolve True se gravou."""
+    env = load_env(assets_path)
     files = [f for f in env.files.values() if hasattr(f, "objects")]
     if not files:
-        report["ok"] = False
-        report["warnings"].append("sem SerializedFile")
-        print(json.dumps(report, ensure_ascii=False))
-        return 1
+        report["warnings"].append(f"{os.path.basename(assets_path)}: sem SerializedFile")
+        return False
     sf = files[0]
-    found = set()
     changed = False
     for obj in list(sf.objects.values()):
         if obj.type.name not in TEXTURE_TYPES:
@@ -141,10 +104,10 @@ def main(argv=None) -> int:
                 f"{name}: tamanho {img.size} difere do original {tuple(old)}")
             continue
         entry = {"name": name, "pathId": obj.path_id, "size": list(img.size),
-                 "file": os.path.basename(path)}
+                 "file": os.path.basename(path), "asset": os.path.basename(assets_path)}
         report["textures"].append(entry)
-        found.add(name)
-        if not args.apply:
+        report["found"].add(name)
+        if not apply:
             continue
         try:
             tex.image = img
@@ -154,15 +117,57 @@ def main(argv=None) -> int:
             report["applied"].append(entry)
         except Exception as exc:
             report["warnings"].append(f"{name}: falha ao gravar ({exc})")
-
-    report["missing"] = sorted(set(overrides) - found)
-    report["unused"] = sorted(set(overrides) - found)
-    report["files"] = []
     if changed:
-        out_path = args.assets
-        if args.out_dir:
-            out_path = os.path.join(args.out_dir, os.path.basename(args.assets))
-        report["files"].append(save_assets(sf, out_path))
+        report["files"].append(save_assets(sf, assets_path))
+    return changed
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description="Troca Texture2D por PNG do projeto (prompts de UI e telas de imagem).")
+    ap.add_argument("--assets", required=True, action="append",
+                    help=".assets alvo; repita a opção para varrer mais de um arquivo")
+    ap.add_argument("--out-dir", default="")
+    ap.add_argument("--dir", required=True, help="pasta com <NomeDaTexture2D>.png")
+    ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--json", default="")
+    args = ap.parse_args(argv)
+
+    report = {"ok": True, "tool": "texture_override", "assets": list(args.assets), "dir": args.dir,
+              "apply": bool(args.apply), "textures": [], "applied": [], "missing": [],
+              "unused": [], "warnings": [], "found": set(), "files": []}
+    if UnityPy is None or Image is None:
+        report["ok"] = False
+        report["warnings"].append("UnityPy/Pillow indisponível")
+        if args.json:
+            with open(args.json, "w", encoding="utf-8") as fh:
+                json.dump(report, fh, indent=1, ensure_ascii=False, default=list)
+        print(json.dumps(report, ensure_ascii=False, default=list))
+        return 2
+    if not os.path.isdir(args.dir):
+        report["ok"] = False
+        report["warnings"].append("pasta de texturas ausente")
+        print(json.dumps(report, ensure_ascii=False, default=list))
+        return 1
+
+    overrides = {}
+    for name in sorted(os.listdir(args.dir)):
+        if name.lower().endswith(".png"):
+            overrides[os.path.splitext(name)[0]] = os.path.join(args.dir, name)
+    if not overrides:
+        report["ok"] = False
+        report["warnings"].append("nenhum PNG em " + args.dir)
+        print(json.dumps(report, ensure_ascii=False, default=list))
+        return 1
+
+    for assets_path in args.assets:
+        if not os.path.exists(assets_path):
+            report["warnings"].append(f"{os.path.basename(assets_path)}: arquivo ausente")
+            continue
+        process_asset(assets_path, overrides, report, bool(args.apply))
+
+    encontrados = report.pop("found")
+    report["missing"] = sorted(set(overrides) - encontrados)
+    report["unused"] = list(report["missing"])
     report["generatedAt"] = datetime.now(timezone.utc).isoformat()
     if args.json:
         os.makedirs(os.path.dirname(os.path.abspath(args.json)), exist_ok=True)

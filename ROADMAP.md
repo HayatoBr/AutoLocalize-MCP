@@ -5,7 +5,23 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.21.0 · 28 tools · 85/85 testes**.
+> Atual: **v0.22.0 · 28 tools · 85/85 testes**.
+
+## ✅ Textura de tela inteira fora do `resources.assets` — feito (v0.22.0, 28 tools, 85 testes)
+
+**Sintoma:** a tela de créditos (`Equipe` → imagem com os nomes) não pode ser
+traduzida por string: é uma `Texture2D` com tudo assado, e não estava no
+`resources.assets` — o override só varria esse arquivo, então nem trocá-la nem
+acrescentar créditos era possível.
+
+**Correção:** `project.json` → `textureExtraAssets` (lista de `.assets` do jogo) e
+`unity-texture-override.py --assets` aceitando repetição. O `build_offset_patch`
+roda o override nesses arquivos **depois** do `patch_font` (a fonte inline
+reescreve o `.assets`; sobrescrever antes perderia a troca) e marca cada um como
+`replace_file`. O relatório mostra `credits_en (sharedassets0.assets)`.
+
+**Regra:** imagem com texto assado fora do `resources.assets` é textura também —
+liste o `.assets` em `textureExtraAssets` e desenhe o PNG do projeto.
 
 ## ✅ Literal do DLL maior que o original (realocação do `ldstr`) — feito (v0.21.0, 28 tools, 85 testes)
 

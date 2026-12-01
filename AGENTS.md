@@ -1,4 +1,4 @@
-# Regras de Execução Autônoma — AutoLocalize-MCP (v0.21.0+)
+# Regras de Execução Autônoma — AutoLocalize-MCP (v0.22.0+)
 
 O usuário **não** fará revisão manual de glossário nem edição de strings: ele só
 roda o teste final dentro do jogo. Execute o pipeline abaixo do início ao fim,
@@ -393,7 +393,11 @@ corrigido".
     **depois** do `patch_font` e devolve `uiTextures`. O atlas vira inline
     (`m_StreamData` zerado) porque o `.resS` não viaja no pacote. Antes de aplicar,
     abra o PNG gerado ao lado do original exportado (fonte fina branca, respiro em
-    volta do ícone, acento inteiro). Detalhe: catálogo, §5.5.
+    volta do ícone, acento inteiro). **Tela de imagem inteira** (créditos) pode
+    morar em `sharedassets*.assets`: `project.json` → `textureExtraAssets` lista
+    esses arquivos e o override roda neles **depois** do `patch_font` (a fonte
+    inline reescreve o `.assets`), marcando-os como `replace_file`. Detalhe:
+    catálogo, §5.5.
 22. `smoke_test_game(projectSlug)` se o executável for acessível e seguro.
 23. Relatório final lendo `projects/<slug>/STATUS.md` (métricas + erros abertos),
     `logs/errors.jsonl` e `06_build/build_manifest.json`: informe o caminho exato

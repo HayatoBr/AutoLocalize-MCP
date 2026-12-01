@@ -151,6 +151,12 @@ desloca offsets) → 3. texturas de prompt (`04_textures/ui`, atlas inline) →
   deixa de ser preenchida com espaços) e os operandos `ldstr` antigos apontam para
   ela (`relocated`/`compacted`). Sem folga: `noRoom`, literal preservado.
 
+- **Imagem de tela inteira em `sharedassets*.assets` (v0.22.0):** créditos e
+  telas com texto assado não estão no `resources.assets`; liste o arquivo em
+  `project.json` → `textureExtraAssets` e ponha o PNG em `04_textures/ui/`
+  (mesmo nome da `Texture2D`, mesma resolução). O override roda **depois** do
+  `patch_font`, que reescreve esses mesmos `.assets`.
+
 ### 5.5 Texto desenhado na textura (prompts de interação)
 
 - `jianqi*`/`qiehuan*`/`fuhuo*` (700×180) e `jieshu*` (137×46) em

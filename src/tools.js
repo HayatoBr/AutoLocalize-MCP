@@ -798,6 +798,34 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
       args.push("--full-file", rel.split(path.sep).join("/"));
       extraFontFiles.push(String(nome));
     }
+    // Tela que é imagem inteira (créditos, por exemplo) mora fora do
+    // resources.assets: `textureExtraAssets` lista os .assets varridos por
+    // `04_textures/ui/<NomeDaTexture2D>.png` **depois** do patch de fonte (a
+    // fonte inline muda o arquivo; sobrescrever antes perderia a troca).
+    const extraTexAssets = Array.isArray(meta.textureExtraAssets) ? meta.textureExtraAssets : [];
+    for (const nome of extraTexAssets) {
+      const rel = path.join(dataDir, String(nome));
+      const patchedFile = path.join(patchTree, rel);
+      if (!fs.existsSync(patchedFile) || !fs.existsSync(uiTexDir)) continue;
+      const texJson = path.join(outDir, `ui_texture_report_${String(nome).replace(/\.assets$/, "")}.json`);
+      const texArgs = [path.join(PROJECT_ROOT, "scripts", "unity-texture-override.py"),
+        "--assets", patchedFile, "--dir", uiTexDir, "--apply", "--json", texJson];
+      const texRun = spawnSync(pickPython(), texArgs,
+        { encoding: "utf8", cwd: PROJECT_ROOT, timeout: 20 * 60 * 1000 });
+      for (const ext of [".bak"]) fs.rmSync(patchedFile + ext, { force: true });
+      if (texRun.status !== 0) {
+        const detail = ((texRun.stderr || "") + (texRun.stdout || "")).slice(-300);
+        throw new Error(`override de textura falhou em ${rel} (exit ${texRun.status}): ${detail}`);
+      }
+      let aplicadas = [];
+      try {
+        aplicadas = JSON.parse(fs.readFileSync(texJson, "utf8")).applied || [];
+      } catch { aplicadas = []; }
+      if (!aplicadas.length) continue;
+      uiTextures.push(...aplicadas.map((t) => `${t.name} (${String(nome)})`));
+      // o mesmo .assets pode já ter entrado como full-file pelo patch de fonte
+      if (!extraFontFiles.includes(String(nome))) args.push("--full-file", rel.split(path.sep).join("/"));
+    }
     // Rótulos de cena de TODOS os 03_translated/*.jsonl (scene_ui_labels,
     // scene_labels_extra, loading_tips…): planilha fora do pipeline virava
     // tradução perdida no próximo build.
