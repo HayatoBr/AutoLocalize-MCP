@@ -5,7 +5,7 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.26.0 · 29 tools · 91/91 testes**.
+> Atual: **v0.26.1 · 29 tools · 91/91 testes**.
 
 ## ✅ DLL do editor da Oficina — feito (v0.26.0, 29 tools, 91 testes)
 

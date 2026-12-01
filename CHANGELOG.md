@@ -6,6 +6,21 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.26.1:** **rótulo de som colado no editor da Oficina.** O `音效` do DLL do
+jogo (`05_review/dll_strings_pt.json`) era `"Áudio"` e o código concatena
+`<n>.<monstro>` + `音效` sem separador, então a lista de sons mostrava
+`7.CachorroÁudio`, `6.Grande DemônioÁudio`. O literal virou `" Som"` (4
+caracteres, acima dos 2 do original) e o `unity-dll-strings.py apply` o
+**realocou** para a folga de um doador (o mapa tem traduções mais curtas que o
+original, `compacted` no relatório; `.试炼场`/`对白` continuam realocados), com
+`verify: ok` e o DLL do jogo do mesmo tamanho. O nome `Homem de Pedra` do
+`workshop_monster10` (`03_translated/tables/MsgTips_en.xml`) encostava no limite
+do rótulo e era cortado em `12.Homem de`; virou `Golem`. Pacote e instalador
+regerados: 149 arquivos, 149 `.pat`, instalador **25.302.361 B**, MD5
+`d62f34367bb51dd363321e8145c82885`. Ciclo em cópia de 149 arquivos: 149/149
+em 200 s, backup 149/149, desinstalação 149/149, DLL do editor corrompido →
+exit 2 com rollback 148/148 e 0 traduzidos sobrando. 91 testes.
+
 **v0.26.0:** **DLL do editor da Oficina.** O `'1.主角音效'` que sobrava em
 chinês no editor da Oficina não está no assembly do jogo: o editor roda
 `GameServer_Data/Managed/Assembly-CSharp.dll`, um assembly separado (10,75 MB,
