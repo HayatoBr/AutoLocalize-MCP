@@ -4,6 +4,9 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
+**Versão:** v0.19.1 · **28 tools MCP** · **82 testes** — os mesmos valores de
+`package.json` e `STATUS.md`.
+
 - **28 tools MCP** (stdio) e **82 testes** locais que rodam **sem GPU**.
 - **Catálogos de capacidades** (v0.19.0): `core/CAPABILITIES.md` (etapa/problema →
   tool → regra) e `engines/<engine>/CAPABILITIES.md` (sintoma no jogo → script →

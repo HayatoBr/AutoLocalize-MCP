@@ -47,12 +47,15 @@
 
 | Área | Tools |
 | --- | --- |
-| Projeto | `select_project`, `list_projects`, `project_journal` |
+| Projeto | `init_project`, `select_project`, `list_projects`, `project_journal` |
 | Superfícies | `detect_engine`, `locate_text_surfaces`, `plan_extraction`, `extract_archive`, `analyze_hardcoded_strings`, `analyze_unknown_format`, `extraction_coverage`, `clean_map` |
 | Glossário | `build_glossary`, `apply_glossary`, `promote_fix` |
 | Tradução | `translate_texts`, `apply_patches`, `review_translation`, `resolve_review` |
 | Texturas | `texture_glossary_build`, `translate_texture`, `translate_textures_batch`, `import_canva_texture` |
 | Build/entrega | `build_translation_patch`, `build_offset_patch`, `patch_font`, `validate_patch`, `smoke_test_game` |
+
+Somatório: 4 + 8 + 3 + 4 + 4 + 5 = **28 tools**, as mesmas registradas em
+`src/index.js` (20 de pipeline + 8 de apoio, ver `core/CAPABILITIES.md` §4).
 
 Detalhe de entrada/saída e regra crítica por etapa: `core/CAPABILITIES.md`.
 Superfícies Unity (TextAsset, UITable, `zh/en/ja`, cena, dicas, Modo Foto, DLL,

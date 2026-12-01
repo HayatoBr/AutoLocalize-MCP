@@ -16,6 +16,12 @@ layout e a medição do painel. Nenhuma regra permanente saiu: 7 etapas, ordem
 19b-quater → `patch_font` → cena → DLL, Git, sincronização dos 4 docs +
 `package.json` e `project_journal(scope)` continuam. 468 → 390 linhas; `npm test`
 82/82.
+Também nesta versão: a tabela **“Resumo das capacidades”** do `STATUS.md` cobria 27
+tools (faltava `init_project`), o `core/CAPABILITIES.md` não citava as 8 tools de
+apoio e o identificador do servidor (`new McpServer({... version})`) ainda dizia
+`0.18.4`. Corrigido: 4 + 8 + 3 + 4 + 4 + 5 = **28 tools**, catálogo com a seção
+“Apoio (fora da linha principal)” e versão 0.19.1 no servidor, no `README.md` e
+nos demais docs.
 
 **v0.18.8:** acento com **métrica de célula CJK no TTF embutido**. A intro e o
 diálogo do Bloody Spell usam a fonte TTF `simkai` (embutida no `resources.assets`,

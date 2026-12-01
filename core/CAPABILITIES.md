@@ -35,7 +35,22 @@ Para o que é específico de Unity, ver `engines/unity/CAPABILITIES.md`.
 espelha `severity=error`. Evento = `{ts, project, engine, stage, severity, code,
 target, message, auto_fixed, suggested_action}`. `auto_fixed: true` fecha o erro.
 
-## 4. Fora do projeto (versionado no repo)
+## 4. Apoio (fora da linha principal)
+
+As 28 tools do servidor se dividem em 20 de pipeline (tabela do §1) e 8 de apoio:
+
+| Tool | Quando | Regra |
+| --- | --- | --- |
+| `init_project` | primeiro contato com o jogo | cria `projects/<slug>/` (com `logs/`), grava `engine`/`exePath` e marca o projeto ativo; não pule — sem ele não há `projectSlug` |
+| `select_project` | sessão seguinte / trocar de jogo | define o projeto ativo (`projects/_active.json`); `projectSlug` explícito na chamada ainda vence |
+| `list_projects` | dúvida sobre slugs existentes | só leitura: nome, engine, idiomas e último build |
+| `apply_glossary` | glossário revisado, traduções já prontas | reaplica termos/`aliases` **depois** da tradução (idempotente); rode antes do QA |
+| `patch_font` | `fontCoverage` `partial`/`missing` | injeta glifos e realinha a métrica da base **só** em `06_build/`; o build já roda isso |
+| `analyze_hardcoded_strings` | texto fora de `TextAsset`/tabela | varre o executável/`.dll` (UTF-8/UTF-16) e lista candidatos; a reescrita é da superfície certa (cena, `.assets`, heap `#US`) |
+| `analyze_unknown_format` | engine/formato não reconhecido | inspeciona o arquivo e sugere parser; formato novo exige `engine_adapter`/parser próprio |
+| `import_canva_texture` | texto de textura redesenhado no Canva | importa o export e ajusta sobre a textura original (`fit`); entra no fluxo de textura como qualquer lote |
+
+## 5. Fora do projeto (versionado no repo)
 
 `core/`, `engines/<engine>/`, `scripts/`, `src/` e os docs do MCP. O que é do jogo
 (glossário, traduções, `ui_table_pt.json`, `dll_strings_pt.json`, `RESUMO.md`,
