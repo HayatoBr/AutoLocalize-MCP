@@ -2317,6 +2317,52 @@ function runPy(code, args = []) {
     ok("unity-texture-override (atlas inline idempotente, pasta de texturas obrigatória)");
   }
 }
+// 85. fonte: doador com célula vazia não pode virar "letra em branco" e glifo
+// vazio no alvo é refeito (foi o que deixou "Dem nio"/"Irm o" no menu)
+{
+  const o = runPy([
+    "import importlib.util, io, json, tempfile",
+    "from fontTools.ttLib import TTFont",
+    "from fontTools.ttLib.tables._g_l_y_f import Glyph",
+    "spec = importlib.util.spec_from_file_location('pf', 'scripts/unity-patch-font.py')",
+    "pf = importlib.util.module_from_spec(spec); spec.loader.exec_module(pf)",
+    "donor = pf.pick_donor('')",
+    "if not donor: print(json.dumps({'donor': False})); raise SystemExit",
+    "def vazio(raw, ch):",
+    "    tt = TTFont(io.BytesIO(raw)); name = tt.getBestCmap().get(ord(ch))",
+    "    g = Glyph(); g.numberOfContours = 0; tt['glyf'][name] = g",
+    "    b = io.BytesIO(); tt.save(b); return b.getvalue()",
+    "real = open(donor, 'rb').read()",
+    "# alvo com 'ã' no cmap e célula vazia (o defeito do 迷你简雪君)",
+    "alvo = vazio(real, 'ã')",
+    "doador_vazio = vazio(real, 'ã')",
+    "antes = pf.ttf_char_has_ink(alvo, 'ã')",
+    "data, strategy, still, empty, sources = pf.patch_ttf_bytes(",
+    "    alvo, ['ã'], [('vazio', doador_vazio), ('bom', real)])",
+    "ink = pf.ttf_glyph_ink(TTFont(io.BytesIO(data)), TTFont(io.BytesIO(data)).getBestCmap().get(ord('ã')))",
+    "# só doador vazio: não inventa glifo branco nem troca a fonte",
+    "data2, strategy2, still2, empty2, _ = pf.patch_ttf_bytes(alvo, ['ã'], [('vazio', doador_vazio)])",
+    "font = type('F', (), {})(); font.m_FontData = list(alvo)",
+    "res = pf.patch_ttf_font(font, ['ã'], '', apply=True, extra_donors=[('bom', real)])",
+    "rep = pf.ttf_char_has_ink(bytes(font.m_FontData), 'ã')",
+    "print(json.dumps({'donor': True, 'antes': antes, 'ink': ink, 'sources': sources,",
+    "  'strategy': strategy, 'still': strategy2, 'emptyOnly': empty2,",
+    "  'dataSame': data2 == alvo, 'repair': rep, 'injected': res.get('injected'),",
+    "  'missingBlank': 'ã' in (res.get('missing') or [])}))",
+  ].join("\n"));
+  if (!o) ok("glifo sem contorno (SKIP: sem python)");
+  else if (o.donor === false) ok("glifo sem contorno (SKIP: sem fonte doadora)");
+  else {
+    assert(o.antes === false, `fixture deveria começar sem contorno: ${JSON.stringify(o)}`);
+    assert(o.ink > 0 && o.sources["ã"] === "bom",
+      `doador vazio não pode vencer: ${JSON.stringify(o)}`);
+    assert(o.still !== "merge-glyphs" && o.emptyOnly.includes("ã") && o.dataSame,
+      `só com doador vazio a fonte não muda: ${JSON.stringify(o)}`);
+    assert(o.missingBlank === true && o.repair === true && o.injected === 1,
+      `glifo vazio no alvo tem de ser refeito: ${JSON.stringify(o)}`);
+    ok("glifo sem contorno (doador vazio ignorado, glifo vazio do alvo refeito com desenho)");
+  }
+}
 // limpeza dos projetos de teste
 {
   const pmc = await import("../src/project-manager.js");
@@ -2329,6 +2375,6 @@ function runPy(code, args = []) {
       for (const d of ["gameA", "gameB", "fake-unity-proj", "scene-game", "offset-fullfile", "journal-game", "journal-game2", "scene-all-matches"]) fs.rmSync(path.join(root, "temp", d), { recursive: true, force: true });
   pmc.clearActive();
 }
-const TOTAL = 84;
+const TOTAL = 85;
 assert.strictEqual(pass, TOTAL, `esperava ${TOTAL} testes, rodei ${pass}`);
 console.log(`\n${pass}/${TOTAL} testes passaram.`);

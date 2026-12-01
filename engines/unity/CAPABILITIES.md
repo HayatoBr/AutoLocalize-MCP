@@ -106,6 +106,12 @@ desloca offsets) → 3. texturas de prompt (`04_textures/ui`, atlas inline) →
   (`accent_metric_drift` → `artifact.fontMetricDrift`, issue `font-metric-drift` /
   `W_FONT_METRIC_DRIFT`); glifo presente com métrica errada não passa mais.
 
+- **Célula vazia (v0.20.1):** `cmap` com o acentuado e contorno vazio também é
+  glifo ausente — `STXINGKA`/`STXINWEI` do jogo listam `ô/ã/â/ç/õ` assim. O merge
+  só aceita doador cujo glifo desenha, usa as outras fontes do `.assets` (ARIAL)
+  como reserva e refaz o glifo vazio do alvo; `validate_patch` devolve
+  `fontCoverage.blankGlyphs` quando a letra sai em branco.
+
 ### 5.3 Tabela de UI `zh`/`en`/`ja` no `resources.assets`
 
 - Layout: `[u32 len][chave][pad4][0][0][count]` + strings `u32 len + utf8 + pad4`.

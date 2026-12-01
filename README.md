@@ -4,14 +4,19 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-**Versão:** v0.20.0 · **28 tools MCP** · **84 testes** — os mesmos valores de
+**Versão:** v0.20.1 · **28 tools MCP** · **85 testes** — os mesmos valores de
 `package.json` e `STATUS.md`.
 
-- **28 tools MCP** (stdio) e **84 testes** locais que rodam **sem GPU**.
+- **28 tools MCP** (stdio) e **85 testes** locais que rodam **sem GPU**.
 - **Catálogos de capacidades** (v0.19.0): `core/CAPABILITIES.md` (etapa/problema →
   tool → regra) e `engines/<engine>/CAPABILITIES.md` (sintoma no jogo → script →
   restrição). É o que o agente lê ao abrir um projeto, junto do `AGENTS.md`
   enxuto e do `projects/<slug>/RESUMO.md` — histórico fica em `CHANGELOG.md`.
+- **Glifo sem contorno** (v0.20.1): fonte CJK pode listar `ô/ã/â/ç/õ` no
+  `cmap` com a célula em branco — a letra some e fica o espaço ("Dem nio"). O
+  `patch_font` agora só aceita doador cujo glifo **desenha**, usa as outras fontes
+  do próprio `.assets` (ARIAL) como reserva, refaz glifo vazio no alvo e devolve
+  `glyphSources`/`emptyGlyphs`; `validate_patch` acusa `fontCoverage.blankGlyphs`.
 - **Texto dentro de imagem** (v0.20.0): os prompts ao lado da tecla ("Hold down
   [E] to pick up", "Hold down [E] to end the enemy", "[Q] End") não estão em
   string nenhuma — são `Texture2D` (`jianqi*`, `qiehuan*`, `fuhuo*`, `jieshu*`) com
@@ -124,7 +129,7 @@ reaproveita essas traduções e só manda ao Ollama o que ainda não existe.
 npm install
 # dependências Python do pipeline (PIL, OCR, download de modelos)
 tools\env\Scripts\python.exe -m pip install -r requirements.txt
-npm test      # 84 testes, sem GPU e sem ComfyUI ativo
+npm test      # 85 testes, sem GPU e sem ComfyUI ativo
 npm start     # sobe o servidor MCP (stdio: Claude Desktop / app MCP)
 ```
 

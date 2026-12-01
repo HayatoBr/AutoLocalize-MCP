@@ -1,4 +1,4 @@
-# Regras de Execução Autônoma — AutoLocalize-MCP (v0.20.0+)
+# Regras de Execução Autônoma — AutoLocalize-MCP (v0.20.1+)
 
 O usuário **não** fará revisão manual de glossário nem edição de strings: ele só
 roda o teste final dentro do jogo. Execute o pipeline abaixo do início ao fim,
@@ -347,6 +347,9 @@ corrigido".
     glifos (`ç ã õ á é …`) nos arquivos de fonte do jogo
     (`W_FONT_MISSING_GLYPH` quando faltar, com `suggestedAction` recomendando a
     tool de correção).
+    **Glifo sem contorno:** letra que está no `cmap` mas com a célula vazia não
+    desenha nada (o jogo mostra o espaço: "Dem nio", "Irm o") e `fontCoverage`
+    acusa `blankGlyphs` — trate como glifo ausente e rode `patch_font`.
     **Métrica dos acentuados:** o mesmo `validate_patch` mede
     `advance`/`vert.x` contra a letra base e devolve
     `artifact.fontMetricDrift` (issue `font-metric-drift` →
@@ -364,8 +367,14 @@ corrigido".
     desfaz o ajuste. Reexecute
     `validate_patch` para confirmar cobertura completa; se `stillMissing`
     persistir, passe `donorFont` com uma `.ttf`/`.otf` que tenha os glifos e
-    repita — só então registre a limitação (SDF multi-channel customizado ou
+    repetir — só então registre a limitação (SDF multi-channel customizado ou
     fonte protegida/ofuscada podem exigir ajuste manual).
+    **Doador com célula vazia:** fonte CJK costuma listar o acentuado no `cmap`
+    com contorno vazio; copiar isso cria "letra em branco" com o espaço certo.
+    O merge só aceita doador cujo glifo tem contorno de verdade, tenta as outras
+    fontes do próprio `.assets` como doador de reserva (ARIAL), reescreve glifo
+    vazio já existente no alvo (`glyphSources`) e reporta `emptyGlyphs`. Se todas
+    as fontes falharem, a fonte original é preservada — nunca grava célula vazia.
 21b. **Texto dentro de imagem = textura, não string.** "Hold down [E] to pick
     up", "[Q] End", "to sell/revive": nenhum deles existe em `.assets`, DLL,
     `TextAsset`, UITable, StreamingAssets ou `level*` como texto — são `Texture2D`

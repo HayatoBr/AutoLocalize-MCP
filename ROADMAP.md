@@ -5,7 +5,26 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.20.0 · 28 tools · 84/84 testes**.
+> Atual: **v0.20.1 · 28 tools · 85/85 testes**.
+
+## ✅ Glifo no cmap com célula vazia (acento "em branco") — feito (v0.20.1, 28 tools, 85 testes)
+
+**Sintoma:** no menu da Oficina `ô/ã/â/ç/õ` não aparecem — "Dem nio", "Irm o"
+— enquanto `ê/á/é` desenham normalmente. O espaçamento já estava certo.
+
+**Causa:** a fonte `迷你简雪君` recebeu glifos do doador `STXINGKA`, que lista
+esses acentuados no `cmap` com **contorno vazio**. O `patch_font` copiou o
+contorno vazio e remapeou o `cmap` para ele: a letra "existe" (tem avanço), mas
+não desenha. `font_coverage` conferia só o `cmap`, então o build voltava `ok`.
+
+**Correção:** `merge_glyphs_into_ttf` exige contorno real do doador
+(`ttf_glyph_ink`), testa as outras fontes do próprio `.assets` como doador de
+reserva (o ARIAL tem os 5 acentos), reescreve glifo vazio já existente no alvo e
+recusa gravar célula vazia; `patch_ttf_font` reporta `glyphSources`,
+`emptyGlyphs` e conta glifo vazio como `missing`. `validate_patch` passa a
+acusar `fontCoverage.blankGlyphs` (issue `font-glyph-missing`).
+
+**Regra:** "está no cmap" não quer dizer "aparece na tela" — só contorno conta.
 
 ## ✅ Texto desenhado na textura dos prompts de interação — feito (v0.20.0, 28 tools, 84 testes)
 

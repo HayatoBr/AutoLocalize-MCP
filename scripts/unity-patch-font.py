@@ -206,67 +206,157 @@ def ttf_codepoints(data: bytes) -> set:
         return set()
 
 
-def merge_glyphs_into_ttf(original: bytes, donor: bytes, codes: list):
-    """Copia contornos + métricas + cmap do doador para a fonte original.
+def ttf_glyph_ink(tt, gname: str, depth: int = 0) -> int:
+    """Pontos de contorno de um glifo, resolvendo compostos. 0 = célula vazia.
+
+    É o teste que separa "a letra existe" de "a letra tem desenho": fonte CJK
+    costuma listar o acentuado no ``cmap`` com a célula em branco, e copiar isso
+    deixa a palavra com um buraco ("Dem nio", "Irm o").
+    """
+    if not gname:
+        return 0
+    try:
+        if "glyf" not in tt or gname not in tt["glyf"]:
+            return 0
+        glyph = tt["glyf"][gname]
+        if glyph.isComposite():
+            if depth > 4:
+                return 0
+            total = 0
+            for component in glyph.components:
+                total += ttf_glyph_ink(tt, component.glyphName, depth + 1)
+            return total
+        return len(getattr(glyph, "coordinates", []) or [])
+    except Exception:
+        return 0
+
+
+def ttf_char_has_ink(data: bytes, ch: str) -> bool:
+    """A fonte desenha essa letra? Sem fontTools, acredita no cmap."""
+    if not HAS_FONTTOOLS or not data:
+        return True
+    try:
+        tt = TTFont(io.BytesIO(data))
+        return ttf_glyph_ink(tt, tt.getBestCmap().get(ord(ch))) > 0
+    except Exception:
+        return True
+
+
+def _load_donors(donors) -> list:
+    """Normaliza doadores: bytes, caminho ou lista de ``(nome, bytes)``."""
+    if not HAS_FONTTOOLS or not donors:
+        return []
+    items = donors if isinstance(donors, (list, tuple)) else [donors]
+    out = []
+    for item in items:
+        label, raw = "", b""
+        if isinstance(item, (tuple, list)) and len(item) == 2:
+            label, raw = str(item[0] or ""), item[1]
+        elif isinstance(item, (bytes, bytearray)):
+            raw = bytes(item)
+        elif isinstance(item, str) and os.path.exists(item):
+            with open(item, "rb") as fh:
+                raw = fh.read()
+            label = os.path.basename(item)
+        if not raw:
+            continue
+        try:
+            TTFont(io.BytesIO(raw)).getBestCmap()
+        except Exception:
+            continue
+        out.append((label or f"doador{len(out) + 1}", raw))
+    return out
+
+
+def merge_glyphs_into_ttf(original: bytes, donors, codes: list):
+    """Copia contornos + métricas + cmap dos doadores para a fonte original.
 
     O ``Merger`` do fontTools recusa fontes com tabelas/UPEM diferentes (caso
     típico de TTF CJK subsetado). Aqui os glifos são copiados um a um — inclusive
     componentes compostos — preservando ordem, ``hmtx`` e o cmap existente.
-    Retorna ``None`` quando não é seguro mesclar (CFF, erro de compilação).
+
+    ``donors`` aceita bytes, caminho ou lista de ``(nome, bytes)``; para cada
+    letra vale o **primeiro doador com contorno de verdade**. Glifo que existe na
+    fonte de destino mas está vazio (patch antigo malfeito) é reescrito, senão o
+    defeito nunca se conserta.
+
+    Devolve ``{"data", "added", "empty", "sources"}`` ou ``None`` quando não é
+    seguro mesclar (CFF, erro de compilação, nenhum doador útil).
     """
-    if not HAS_FONTTOOLS or not original or not donor or not codes:
+    donor_list = _load_donors(donors)
+    if not HAS_FONTTOOLS or not original or not donor_list or not codes:
         return None
     try:
-        import io
-
         from fontTools.ttLib.scaleUpem import scale_upem
 
         base = TTFont(io.BytesIO(original))
-        donor_font = TTFont(io.BytesIO(donor))
-        if "glyf" not in base or "glyf" not in donor_font:
+        if "glyf" not in base:
             return None
         upem = base["head"].unitsPerEm
-        if donor_font["head"].unitsPerEm != upem:
-            scale_upem(donor_font, upem)
-        dmap = donor_font.getBestCmap()
+        loaded = []
+        for label, raw in donor_list:
+            try:
+                dmeta = TTFont(io.BytesIO(raw))
+            except Exception:
+                continue
+            if "glyf" not in dmeta:
+                continue
+            if dmeta["head"].unitsPerEm != upem:
+                scale_upem(dmeta, upem)
+            loaded.append((label, dmeta))
+        if not loaded:
+            return None
         bmap = base.getBestCmap()
         order = list(base.getGlyphOrder())
         glyphs = base["glyf"].glyphs
         metrics = base["hmtx"].metrics
-        added = 0
+        added, empty, sources = 0, [], {}
 
-        def copy_glyph(src_name: str, new_name: str, depth: int = 0) -> None:
+        def copy_glyph(dmeta, src_name: str, new_name: str, depth: int = 0) -> None:
             nonlocal added
-            if new_name in glyphs or depth > 4:
+            if depth > 4:
                 return
-            glyph = copy.deepcopy(donor_font["glyf"][src_name])
+            glyph = copy.deepcopy(dmeta["glyf"][src_name])
             if glyph.isComposite():
                 for component in glyph.components:
                     child = f"{new_name}_{component.glyphName}"
-                    copy_glyph(component.glyphName, child, depth + 1)
+                    copy_glyph(dmeta, component.glyphName, child, depth + 1)
                     component.glyphName = child
+            if new_name not in glyphs:
+                order.append(new_name)
             glyphs[new_name] = glyph
-            metrics[new_name] = donor_font["hmtx"].metrics.get(src_name, (0, 0))
-            order.append(new_name)
+            metrics[new_name] = dmeta["hmtx"].metrics.get(src_name, (0, 0))
             added += 1
 
         for code in codes:
-            src_name = dmap.get(code)
-            if not src_name:
+            ch = chr(code)
+            old_name = bmap.get(code)
+            if old_name and ttf_glyph_ink(base, old_name) > 0:
+                continue  # já desenha: não mexe
+            picked = None
+            for label, dmeta in loaded:
+                src_name = dmeta.getBestCmap().get(code)
+                if src_name and ttf_glyph_ink(dmeta, src_name) > 0:
+                    picked = (label, dmeta, src_name)
+                    break
+            if not picked:
+                empty.append(ch)
                 continue
-            new_name = f"uni{code:04X}"
-            if new_name not in glyphs:
-                copy_glyph(src_name, new_name)
+            label, dmeta, src_name = picked
+            target = old_name if old_name and old_name in glyphs else f"uni{code:04X}"
+            copy_glyph(dmeta, src_name, target)
+            sources[ch] = label
             # acentuado herda o avanço da letra base (o doador pode trazer um
             # avanço próprio, que desalinha o acento em relação à palavra)
-            base_name = bmap.get(ord(base_letter(chr(code)))) if base_letter(chr(code)) else None
-            if base_name and new_name in metrics and base_name in metrics:
-                metrics[new_name] = (metrics[base_name][0], metrics[new_name][1])
+            letter = base_letter(ch)
+            base_name = bmap.get(ord(letter)) if letter else None
+            if base_name and target in metrics and base_name in metrics:
+                metrics[target] = (metrics[base_name][0], metrics[target][1])
             for table in base["cmap"].tables:
                 if table.isUnicode():
-                    table.cmap[code] = new_name
+                    table.cmap[code] = target
         if not added:
-            return None
+            return {"data": None, "added": 0, "empty": empty, "sources": sources} if empty else None
         base.setGlyphOrder(order)
         base["maxp"].numGlyphs = len(order)
         try:
@@ -282,34 +372,38 @@ def merge_glyphs_into_ttf(original: bytes, donor: bytes, codes: list):
             return None
         if not {int(c) for c in codes}.issubset(after):
             return None
-        return data
+        return {"data": data, "added": added, "empty": empty, "sources": sources}
     except Exception:
         return None
 
 
-def patch_ttf_bytes(original: bytes, missing: list, donor_path: str):
-    """Mescla os glifos do doador no TTF embutido. Retorna (bytes, strategy, stillMissing).
+def patch_ttf_bytes(original: bytes, missing: list, donors):
+    """Mescla os glifos dos doadores no TTF embutido.
 
-    Nunca troca uma fonte grande/CJK inteira pelo doador (isso apagaria o idioma
-    original): a substituição só acontece em fontes pequenas cujo conjunto de
-    codepoints já está contido no doador.
+    Retorna ``(bytes, strategy, stillMissing, emptyGlyphs, sources)``. Nunca troca
+    uma fonte grande/CJK inteira pelo doador (isso apagaria o idioma original): a
+    substituição só acontece em fontes pequenas cujo conjunto de codepoints já
+    está contido no doador.
     """
-    donor = b""
-    if donor_path and os.path.exists(donor_path):
-        with open(donor_path, "rb") as fh:
-            donor = fh.read()
-    if not donor:
-        return original, "none", list(missing)
-    donor_points = ttf_codepoints(donor)
-    still = [c for c in missing if ord(c) not in donor_points]
+    donor_list = _load_donors(donors)
+    if not donor_list:
+        return original, "none", list(missing), [], {}
     have = ttf_codepoints(original)
-    codes = [ord(c) for c in missing if ord(c) not in have and ord(c) in donor_points]
-    merged = merge_glyphs_into_ttf(original, donor, codes)
-    if merged:
-        return merged, "merge-glyphs", still
+    donor_points = set()
+    for _label, raw in donor_list:
+        donor_points |= ttf_codepoints(raw)
+    still = [c for c in missing if ord(c) not in donor_points and ord(c) not in have]
+    codes = [ord(c) for c in missing]
+    merged = merge_glyphs_into_ttf(original, donor_list, codes)
+    if merged and merged.get("data"):
+        return (merged["data"], "merge-glyphs", still, list(merged.get("empty") or []),
+                merged.get("sources") or {})
+    if merged is not None and merged.get("empty"):
+        # nenhuma letra ganhou contorno: não vale trocar a fonte pelo doador
+        return original, "merge-empty", list(missing), list(merged.get("empty") or []), {}
     if len(have) <= 512 and have.issubset(donor_points):
-        return donor, "replace-with-donor", still
-    return original, "merge-failed", list(missing)
+        return donor_list[0][1], "replace-with-donor", still, [], {}
+    return original, "merge-failed", list(missing), [], {}
 
 
 # ---------------------------------------------------------------------------
@@ -767,7 +861,7 @@ def patch_bitmap_font(font, tex, chars: list, donor_path: str = "", apply: bool 
 
 
 def patch_ttf_font(font, chars: list, donor_path: str = "", apply: bool = True,
-                   rebuild: bool = False) -> dict:
+                   rebuild: bool = False, extra_donors=None) -> dict:
     original = bytes(getattr(font, "m_FontData", []) or b"")
     # Antes de injetar o que falta: acento com célula CJK abre vão na palavra.
     # Só com --rebuild-accents (project.json: fontRebuildAccents).
@@ -780,9 +874,13 @@ def patch_ttf_font(font, chars: list, donor_path: str = "", apply: bool = True,
             data_base = normalizado
             setattr(font, "m_FontData", list(data_base))
     present = ttf_codepoints(data_base)
-    missing = [c for c in chars if ord(c) not in present]
+    # Letra no cmap com célula vazia também conta como faltando (fonte CJK lista o
+    # acentuado sem contorno): sem isto, um patch antigo vazio nunca é refeito.
+    missing = [c for c in chars
+               if ord(c) not in present or (c.isalpha() and not ttf_char_has_ink(data_base, c))]
     result = {"type": "ttf-embedded", "glyphs": len(present), "present": len(present),
               "missing": missing, "injected": 0, "stillMissing": missing,
+              "emptyGlyphs": [],
               "strategy": "fonttools-merge" if HAS_FONTTOOLS else "donor-replace",
               "metricDrift": [d["char"] for d in drift], "fixedMetrics": len(fixed)}
     if fixed:
@@ -790,15 +888,25 @@ def patch_ttf_font(font, chars: list, donor_path: str = "", apply: bool = True,
         result["bytes"] = len(data_base)
     if not missing or not apply:
         return result
-    donor = pick_donor(donor_path)
-    if not donor:
+    donors = []
+    main_donor = pick_donor(donor_path)
+    if main_donor:
+        donors.append(main_donor)
+    for item in (extra_donors or []):
+        donors.append(item)
+    if not donors:
         result["error"] = "nenhuma fonte doadora encontrada (passe --donor-font)"
         return result
-    data, strategy, _ = patch_ttf_bytes(data_base, missing, donor)
+    data, strategy, still, empty, sources = patch_ttf_bytes(data_base, missing, donors)
     result["strategy"] = strategy
+    if empty:
+        result["emptyGlyphs"] = list(empty)
+    if sources:
+        result["glyphSources"] = sources
     if data == data_base:
         result["error"] = ("não foi possível mesclar os glifos do doador sem perder os glifos "
                            "originais (fonte grande/CJK?); a fonte foi preservada")
+        result["stillMissing"] = still or list(missing)
         return result
     # O glifo mesclado herda a métrica do DOADOR: doador CJK devolve o acentuado
     # com avanço de célula (1 em) e o vão volta na palavra. Normaliza de novo,
@@ -810,10 +918,14 @@ def patch_ttf_font(font, chars: list, donor_path: str = "", apply: bool = True,
         result["metricDriftMerged"] = [d["char"] for d in merged_fixed]
     setattr(font, "m_FontData", list(data))
     after = ttf_codepoints(bytes(data))
+    blank = [c for c in missing if c.isalpha() and ord(c) in after
+             and not ttf_char_has_ink(bytes(data), c)]
     result.update({
-        "injected": len([c for c in missing if ord(c) in after]),
-        "stillMissing": [c for c in chars if ord(c) not in after],
-        "strategy": strategy, "bytes": len(data), "donor": os.path.basename(donor),
+        "injected": len([c for c in missing if ord(c) in after and c not in blank]),
+        "stillMissing": [c for c in chars
+                         if ord(c) not in after or (c.isalpha() and c in blank)],
+        "emptyGlyphs": blank,
+        "strategy": strategy, "bytes": len(data), "donor": os.path.basename(main_donor or ""),
     })
     return result
 
@@ -1044,6 +1156,22 @@ def process_assets(path: str, charset: list, args) -> dict:
     sf = files[0]
     fonts, warnings = [], []
     changed = False
+    # Doador de reserva: as outras fontes do próprio arquivo. A fonte CJK do jogo
+    # costuma listar ô/ã/â/ç/õ no cmap com célula vazia (doador inútil, foi o que
+    # deixou "Dem nio"/"Irm o"); o ARIAL do mesmo .assets tem contorno de verdade
+    # e entra como segundo doador.
+    other_fonts = []
+    for other in list(sf.objects.values()):
+        if other.type.name != "Font":
+            continue
+        try:
+            other_data = other.read()
+        except Exception:
+            continue
+        other_raw = bytes(getattr(other_data, "m_FontData", []) or b"")
+        if len(other_raw) > 100:
+            other_fonts.append((str(getattr(other_data, "m_Name", "")) or f"font{other.path_id}",
+                                other_raw))
     for obj in list(sf.objects.values()):
         if obj.type.name != "Font":
             continue
@@ -1065,7 +1193,8 @@ def process_assets(path: str, charset: list, args) -> dict:
         try:
             if len(fd) > 100:
                 info = patch_ttf_font(data, charset, args.donor, apply=args.apply,
-                                      rebuild=args.rebuild_accents)
+                                      rebuild=args.rebuild_accents,
+                                      extra_donors=other_fonts)
             else:
                 info = patch_bitmap_font(data, tex, charset, args.donor, apply=args.apply,
                                          margin=args.margin, max_side=args.max_side,

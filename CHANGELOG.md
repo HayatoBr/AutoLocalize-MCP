@@ -6,6 +6,19 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.20.1:** **acento com célula vazia.** No menu da Oficina `ô/ã/â/ç/õ` saíam em
+branco ("Dem nio", "Irm o") enquanto `ê/á/é` apareciam. A `迷你简雪君` recebia os
+glifos do doador `STXINGKA`, que lista esses acentuados no `cmap` **sem contorno**:
+o merge copiava a célula vazia e remapeava o cmap para ela — a letra tem avanço,
+mas não desenha, e `font_coverage` (que só olhava o cmap) dava `ok`. Agora
+`merge_glyphs_into_ttf` só aceita doador com contorno de verdade
+(`ttf_glyph_ink`), passa as outras fontes do próprio `.assets` como doador de
+reserva (o ARIAL cobre os 5 acentos), reescreve glifo vazio que já exista no alvo,
+recusa gravar célula vazia e devolve `glyphSources`/`emptyGlyphs`; glifo sem
+contorno conta como `missing`. `validate_patch` acusa
+`fontCoverage.blankGlyphs` com a issue `font-glyph-missing`. Teste 85 cobre
+doador vazio ignorado, reparo do glifo vazio e recusa de inventar glifo branco.
+
 **v0.20.0:** **texto dentro de imagem (prompts de interação).** "Hold down [E] to
 pick up", "Hold down [E] to end the enemy", "to sell/revive" e "[Q] 结束" seguiam
 no original mesmo com o resto traduzido: não são strings. Varredura em

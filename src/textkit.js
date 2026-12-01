@@ -497,9 +497,11 @@ export function toolValidatePatch(workDir, opts = {}) {
     fontRecommendation = fontPatchHint(font, ctx.slug);
     typed.push({
       file: "fonte-do-jogo", kind: "font-glyph-missing", severity: "error",
-      detail: font.status === "partial"
-        ? `Fonte sem glifos para: ${font.missing} (${font.font})`
-        : `Nenhuma fonte do jogo cobre acentos PT-BR (${font.chars})`,
+      detail: font.blankGlyphs
+        ? `Glifo no cmap mas sem contorno (a letra sai em branco): ${font.blankGlyphs} (${font.font})`
+        : font.status === "partial"
+          ? `Fonte sem glifos para: ${font.missing} (${font.font})`
+          : `Nenhuma fonte do jogo cobre acentos PT-BR (${font.chars})`,
       suggestedAction: fontRecommendation,
     });
     errors.push(typed[typed.length - 1]);

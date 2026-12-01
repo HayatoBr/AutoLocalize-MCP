@@ -229,6 +229,59 @@ def ttf_codepoints(data):
         return set()
 
 
+try:  # fontTools: só ele diz se o glifo DESENHA (contorno), não só se está no cmap
+    import io as _io
+
+    from fontTools.ttLib import TTFont as _TTFont
+
+    HAS_FONTTOOLS = True
+except Exception:  # pragma: no cover
+    _io = None
+    _TTFont = None
+    HAS_FONTTOOLS = False
+
+
+def ttf_glyph_ink(tt, gname, depth: int = 0) -> int:
+    """Pontos de contorno do glifo (compostos resolvidos). 0 = célula vazia."""
+    if not gname:
+        return 0
+    try:
+        if "glyf" not in tt or gname not in tt["glyf"]:
+            return 0
+        glyph = tt["glyf"][gname]
+        if glyph.isComposite():
+            if depth > 4:
+                return 0
+            return sum(ttf_glyph_ink(tt, c.glyphName, depth + 1) for c in glyph.components)
+        return len(getattr(glyph, "coordinates", []) or [])
+    except Exception:
+        return 0
+
+
+def ttf_blank_glyphs(data: bytes, chars: str = PT_ACCENTS) -> list:
+    """Letras que estão no cmap com a célula SEM contorno (o glifo não desenha).
+
+    Fonte CJK costuma listar o acentuado no cmap e deixar a célula vazia: o
+    cmap diz "existe", o jogo mostra um espaço do tamanho da letra ("Dem nio").
+    Sem fontTools, devolve lista vazia (não inventa defeito).
+    """
+    if not data or not HAS_FONTTOOLS:
+        return []
+    try:
+        tt = _TTFont(_io.BytesIO(data))
+        cmap = tt.getBestCmap()
+        out = []
+        for ch in chars:
+            gname = cmap.get(ord(ch))
+            if not gname or not ch.isalpha():
+                continue
+            if ttf_glyph_ink(tt, gname) <= 0:
+                out.append(ch)
+        return out
+    except Exception:
+        return []
+
+
 def font_coverage(fonts, chars=PT_ACCENTS):
     """Melhor fonte cobre quais acentos do PT-BR (cmap TTF ou tabela do Font asset)."""
     best = None
@@ -243,13 +296,22 @@ def font_coverage(fonts, chars=PT_ACCENTS):
             continue
         present = [c for c in chars if ord(c) in points]
         missing = [c for c in chars if ord(c) not in points]
+        blank = ttf_blank_glyphs(data, chars) if data else []
         cand = {"font": name, "glyphs": len(points), "present": "".join(present), "missing": "".join(missing),
-                "coverage": round(len(present) / len(chars), 3)}
+                "coverage": round(len(present) / len(chars), 3),
+                "blankGlyphs": "".join(blank)}
         if best is None or len(present) > len(best["present"]):
             best = cand
     if best is None:
         return {"status": "unknown", "detail": "nenhuma tabela de glifos legivel (cmap TTF/OTF ou Font asset)", "chars": chars}
-    best["status"] = "ok" if not best["missing"] else "partial"
+    if not best["missing"] and not best.get("blankGlyphs"):
+        best["status"] = "ok"
+    elif best["missing"]:
+        best["status"] = "partial"
+    else:
+        best["status"] = "partial"
+        best["detail"] = ("glifo presente no cmap mas sem contorno (letra sai em branco): "
+                          f"{best['blankGlyphs']} em {best['font']}")
     return best
 
 
