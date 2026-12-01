@@ -126,7 +126,6 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Troca Texture2D por PNG do projeto (prompts de UI e telas de imagem).")
     ap.add_argument("--assets", required=True, action="append",
                     help=".assets alvo; repita a opção para varrer mais de um arquivo")
-    ap.add_argument("--out-dir", default="")
     ap.add_argument("--dir", required=True, help="pasta com <NomeDaTexture2D>.png")
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--json", default="")

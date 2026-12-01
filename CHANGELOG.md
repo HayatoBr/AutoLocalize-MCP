@@ -6,6 +6,13 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.24.1:** `scripts/unity-texture-override.py` perdeu `--out-dir`. Depois da
+refatoração para `--assets` repetível o script grava no próprio arquivo recebido
+e nunca leu a flag — opção que não faz nada confunde quem monta o comando. Os
+chamadores (`src/tools.js` do `build_offset_patch`) nunca a passaram, e para
+vários `.assets` um único diretório de saída nem teria semântica definida. 29
+tools, 91 testes.
+
 **v0.24.0:** **instalador sem Python.** O `.exe` chamava `py -3
 "aplicar_patch.py"` via `nsExec`, então uma máquina sem Python abortava a
 instalação depois de já ter copiado o backup. Portar o applier para NSIS puro

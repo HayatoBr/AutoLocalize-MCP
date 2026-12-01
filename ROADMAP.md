@@ -5,7 +5,7 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.24.0 · 29 tools · 91/91 testes**.
+> Atual: **v0.24.1 · 29 tools · 91/91 testes**.
 
 ## ✅ Instalador sem Python — feito (v0.24.0, 29 tools, 91 testes)
 
