@@ -7,6 +7,10 @@ Formatos suportados:
     ``cmap`` para achar o que falta e, com ``fontTools``, mescla os glifos do
     doador; sem ``fontTools`` (ou se a mesclagem falhar) substitui o
     ``m_FontData`` pelo doador, preservando ``m_Name`` e as métricas do objeto.
+    **Métrica dos acentos**: fonte CJK guarda ``á``/``í`` como glifo de largura
+    total (1 em contra ~0,5 em da letra base) — desenho centrado na célula, vão
+    dos dois lados ("atr á s"). Com ``--rebuild-accents`` o ``hmtx`` volta ao
+    avanço/bearing da letra base e o contorno anda o mesmo delta.
   * ``bitmap-font``   Font legado (``m_FontData`` vazio, ``m_CharacterRects`` +
     ``Texture2D``). Desenha os glifos no atlas com Pillow e adiciona entradas
     ``index/uv/vert/advance``; expande a altura do atlas para a próxima potência
@@ -33,6 +37,7 @@ from __future__ import annotations
 import argparse
 import copy
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -481,6 +486,105 @@ def accent_metric_drift(rects) -> list:
     return drift
 
 
+def _open_embedded_ttf(data: bytes):
+    """TTFont tolerante: fonte chinesa antiga costuma vir com vmtx/vhea truncado.
+
+    Essas duas tabelas não são usadas por renderização horizontal; sem removê-las
+    do leitor o ``fontTools`` explode ao montar o glyph set.
+    """
+    tt = TTFont(io.BytesIO(data), lazy=True)
+    tables = getattr(getattr(tt, "reader", None), "tables", None)
+    if isinstance(tables, dict):
+        for tag in ("vmtx", "vhea"):
+            tables.pop(tag, None)
+    return tt
+
+
+def ttf_accent_drift(data: bytes) -> list:
+    """Acentos do TTF com avanço/bearing de célula CJK em vez do da letra base."""
+    if not data or not HAS_FONTTOOLS:
+        return []
+    try:
+        tt = _open_embedded_ttf(bytes(data))
+        cmap = tt.getBestCmap()
+        hmtx = tt["hmtx"]
+    except Exception:
+        return []
+    drift = []
+    for acc, base in ACCENT_BASE.items():
+        ga, gb = cmap.get(ord(acc)), cmap.get(ord(base))
+        if not ga or not gb:
+            continue
+        try:
+            aw, alsb = hmtx[ga]
+            bw, blsb = hmtx[gb]
+        except Exception:
+            continue
+        # Só o avanço denuncia a célula CJK: fonte chinesa guarda o acentuado em
+        # 1 em (≈2x o da letra base). Acento de fonte latina fica perto do avanço
+        # da base (Arial: í 569 x i 455, 1,25x) — bearing próprio é desenho, não
+        # defeito, e não pode ser reescrito.
+        if aw < bw * 1.5:
+            continue
+        drift.append({"char": acc, "advance": bw, "bearingX": blsb,
+                      "oldAdvance": aw, "oldBearingX": alsb})
+    return drift
+
+
+def normalize_ttf_metrics(data: bytes) -> tuple:
+    """Alinha avanço/bearing dos acentuados ao da letra base dentro do TTF.
+
+    Fonte CJK desenha ``á`` numa célula de 1 em enquanto ``a`` avança ~0,5 em: o
+    glifo fica centrado e o texto abre vão de um lado e do outro ("atr á s",
+    "fam í lia"). Aqui só a métrica muda: o contorno do acentuado anda o delta do
+    bearing e o ``hmtx`` volta a apontar para o avanço da letra base. Devolve
+    ``(bytes, corrigidos)`` e preserva a fonte quando não há o que corrigir.
+    """
+    if not data or not HAS_FONTTOOLS:
+        return data, []
+    drift = ttf_accent_drift(data)
+    if not drift:
+        return data, []
+    try:
+        tt = _open_embedded_ttf(bytes(data))
+        cmap = tt.getBestCmap()
+        hmtx = tt["hmtx"]
+        glyf = tt["glyf"]
+    except Exception:
+        return data, []
+    fixed = []
+    for item in drift:
+        acc = item["char"]
+        try:
+            ga = cmap[ord(acc)]
+            gb = cmap[ord(ACCENT_BASE[acc])]
+            _, alsb = hmtx[ga]
+            bw, blsb = hmtx[gb]
+            glyph = glyf[ga]
+            delta = blsb - alsb
+            if glyph.isComposite():
+                for comp in glyph.components:
+                    comp.x = int(round(comp.x + delta))
+            elif glyph.numberOfContours > 0:
+                glyph.coordinates.translate((delta, 0))
+            glyph.recalcBounds(glyf)
+            hmtx[ga] = (bw, blsb)
+        except Exception:
+            continue
+        fixed.append(item)
+    if not fixed:
+        return data, []
+    try:
+        buf = io.BytesIO()
+        tt.save(buf)
+        new = buf.getvalue()
+    except Exception:
+        return data, []
+    if not ttf_codepoints(bytes(data)).issubset(ttf_codepoints(new)):
+        return data, []
+    return new, fixed
+
+
 def normalize_bitmap_metrics(rects) -> list:
     """Alinha advance/vert.x dos acentuados aos da letra base (bitmap intacto).
 
@@ -662,22 +766,37 @@ def patch_bitmap_font(font, tex, chars: list, donor_path: str = "", apply: bool 
     return result
 
 
-def patch_ttf_font(font, chars: list, donor_path: str = "", apply: bool = True) -> dict:
+def patch_ttf_font(font, chars: list, donor_path: str = "", apply: bool = True,
+                   rebuild: bool = False) -> dict:
     original = bytes(getattr(font, "m_FontData", []) or b"")
-    present = ttf_codepoints(original)
+    # Antes de injetar o que falta: acento com célula CJK abre vão na palavra.
+    # Só com --rebuild-accents (project.json: fontRebuildAccents).
+    drift = ttf_accent_drift(original) if rebuild else []
+    fixed: list = []
+    data_base = original
+    if apply and drift:
+        normalizado, fixed = normalize_ttf_metrics(original)
+        if fixed:
+            data_base = normalizado
+            setattr(font, "m_FontData", list(data_base))
+    present = ttf_codepoints(data_base)
     missing = [c for c in chars if ord(c) not in present]
     result = {"type": "ttf-embedded", "glyphs": len(present), "present": len(present),
               "missing": missing, "injected": 0, "stillMissing": missing,
-              "strategy": "fonttools-merge" if HAS_FONTTOOLS else "donor-replace"}
+              "strategy": "fonttools-merge" if HAS_FONTTOOLS else "donor-replace",
+              "metricDrift": [d["char"] for d in drift], "fixedMetrics": len(fixed)}
+    if fixed:
+        result["strategy"] = "metrics-normalized"
+        result["bytes"] = len(data_base)
     if not missing or not apply:
         return result
     donor = pick_donor(donor_path)
     if not donor:
         result["error"] = "nenhuma fonte doadora encontrada (passe --donor-font)"
         return result
-    data, strategy, _ = patch_ttf_bytes(original, missing, donor)
+    data, strategy, _ = patch_ttf_bytes(data_base, missing, donor)
     result["strategy"] = strategy
-    if data == original:
+    if data == data_base:
         result["error"] = ("não foi possível mesclar os glifos do doador sem perder os glifos "
                            "originais (fonte grande/CJK?); a fonte foi preservada")
         return result
@@ -930,7 +1049,8 @@ def process_assets(path: str, charset: list, args) -> dict:
             warnings.append(f"atlas {name}: {exc}")
         try:
             if len(fd) > 100:
-                info = patch_ttf_font(data, charset, args.donor, apply=args.apply)
+                info = patch_ttf_font(data, charset, args.donor, apply=args.apply,
+                                      rebuild=args.rebuild_accents)
             else:
                 info = patch_bitmap_font(data, tex, charset, args.donor, apply=args.apply,
                                          margin=args.margin, max_side=args.max_side,
@@ -1004,8 +1124,9 @@ def main(argv=None) -> int:
     parser.add_argument("--margin", type=int, default=2)
     parser.add_argument("--max-side", type=int, default=8192)
     parser.add_argument("--rebuild-accents", action="store_true",
-                        help="redesenha os acentuados existentes que vieram da célula CJK "
-                             "(traço/afastamento diferente), além dos de célula vazia")
+                        help="redesenha os acentuados bitmap que vieram da célula CJK "
+                             "(traço/afastamento diferente) e, no TTF, devolve o hmtx dos "
+                             "acentuados ao avanço/bearing da letra base")
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--json", default="")
     parser.add_argument("--quiet", action="store_true")

@@ -2150,6 +2150,47 @@ function runPy(code, args = []) {
   fs.rmSync(dir, { recursive: true, force: true });
   ok("rotulos de cena (--all-matches: offset re-derivado, ja traduzido x nao encontrado, offsets devolvidos)");
 }
+// 80. patch_font: acento com célula CJK em TTF volta ao avanço/bearing da letra base
+{
+  const o = runPy([
+    "import importlib.util, io, json",
+    "from fontTools.ttLib import TTFont",
+    "spec = importlib.util.spec_from_file_location('pf', 'scripts/unity-patch-font.py')",
+    "pf = importlib.util.module_from_spec(spec); spec.loader.exec_module(pf)",
+    "donor = pf.pick_donor('')",
+    "tt = TTFont(donor)",
+    "cmap = tt.getBestCmap(); hmtx = tt['hmtx']",
+    "# como no simkai do Bloody Spell: 'á' com 1 em e bearing deslocado, 'í' com 1 em",
+    "bw, blsb = hmtx[cmap[ord('a')]]",
+    "hmtx[cmap[ord('á')]] = (bw * 2, blsb + 30)",
+    "iw, ilsb = hmtx[cmap[ord('i')]]",
+    "hmtx[cmap[ord('í')]] = (iw * 2, ilsb + 40)",
+    "buf = io.BytesIO(); tt.save(buf); raw = buf.getvalue()",
+    "drift = sorted(d['char'] for d in pf.ttf_accent_drift(raw))",
+    "fixed_raw, fixed = pf.normalize_ttf_metrics(raw)",
+    "after = pf.ttf_accent_drift(fixed_raw)",
+    "_, fixed2 = pf.normalize_ttf_metrics(fixed_raw)",
+    "tt2 = TTFont(io.BytesIO(fixed_raw), lazy=True)",
+    "cm = tt2.getBestCmap(); hm = tt2['hmtx']",
+    "adv = {'a': hm[cm[ord('a')]][0], 'á': hm[cm[ord('á')]][0],",
+    "       'i': hm[cm[ord('i')]][0], 'í': hm[cm[ord('í')]][0]}",
+    "lsb = {'a': hm[cm[ord('a')]][1], 'á': hm[cm[ord('á')]][1]}",
+    "codes = pf.ttf_codepoints(fixed_raw) >= pf.ttf_codepoints(raw)",
+    "print(json.dumps({'donor': bool(donor), 'drift': drift, 'fixed': sorted(d['char'] for d in fixed),",
+    "  'after': len(after), 'again': len(fixed2), 'adv': adv, 'lsb': lsb, 'codes': codes,",
+    "  'changed': fixed_raw != raw}))",
+  ].join("\n"));
+  if (!o) ok("patch_font métricas de acento em TTF (SKIP: sem python)");
+  else {
+    assert(o.donor === true, "sem fonte doadora no sistema para o teste");
+    assert(o.drift.join("") === "áí", JSON.stringify(o));
+    assert(o.fixed.join("") === "áí" && o.after === 0, JSON.stringify(o));
+    assert(o.adv["á"] === o.adv["a"] && o.adv["í"] === o.adv["i"], JSON.stringify(o.adv));
+    assert(o.lsb["á"] === o.lsb["a"], JSON.stringify(o.lsb));
+    assert(o.again === 0 && o.codes === true && o.changed === true, JSON.stringify(o));
+    ok("patch_font métricas de acento em TTF (acento volta ao avanço/bearing da base, idempotente)");
+  }
+}
 // limpeza dos projetos de teste
 {
   const pmc = await import("../src/project-manager.js");
@@ -2162,6 +2203,6 @@ function runPy(code, args = []) {
       for (const d of ["gameA", "gameB", "fake-unity-proj", "scene-game", "offset-fullfile", "journal-game", "journal-game2", "scene-all-matches"]) fs.rmSync(path.join(root, "temp", d), { recursive: true, force: true });
   pmc.clearActive();
 }
-const TOTAL = 79;
+const TOTAL = 80;
 assert.strictEqual(pass, TOTAL, `esperava ${TOTAL} testes, rodei ${pass}`);
 console.log(`\n${pass}/${TOTAL} testes passaram.`);

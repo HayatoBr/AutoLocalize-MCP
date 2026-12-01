@@ -1,6 +1,6 @@
 {
   "name": "autolocalize-mcp",
-  "version": "0.18.7",
+  "version": "0.18.8",
   "description": "AutoLocalize-MCP — servidor MCP local para tradução autônoma de jogos (pipeline estruturado table/id/field, telemetria events.jsonl, patches declarativos em cascata global/engine/projeto e promote_fix para corrigir a causa uma vez; patch_font para injetar acentos PT-BR nas fontes Unity; reinjeção nativa com manifesto; texturas 100% internas via ComfyUI; acentos do patch_font herdam advance/bearing da letra base; rotulos serializados de cena (scene-label) e dicas de carregamento (loading-tip) extraidos e reinjetados pelo build ; literais UTF-16 do Assembly-CSharp.dll (dicas/popups/atalhos) reescritos no mesmo tamanho; project_journal (logs/fixes.jsonl + RESUMO.md) preserva o contexto e as correcoes de cada projeto; traducao em 2 fases (rascunho hy-mt1.5 + polimento qwen3.5 com unload de VRAM) e blindagens de homofonos, tags <color> e 1a pessoa)",
   "type": "module",
   "main": "src/index.js",

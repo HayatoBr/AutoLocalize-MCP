@@ -4,7 +4,7 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-- **28 tools MCP** (stdio) e **79 testes** locais que rodam **sem GPU**.
+- **28 tools MCP** (stdio) e **80 testes** locais que rodam **sem GPU**.
 - **Memória por projeto** (v0.18.0): `project_journal` grava cada correção em
   `projects/<slug>/logs/fixes.jsonl` (append-only) e regenera
   `projects/<slug>/RESUMO.md` com o porquê das decisões, os mapas/listas do
@@ -101,7 +101,7 @@ reaproveita essas traduções e só manda ao Ollama o que ainda não existe.
 npm install
 # dependências Python do pipeline (PIL, OCR, download de modelos)
 tools\env\Scripts\python.exe -m pip install -r requirements.txt
-npm test      # 79 testes, sem GPU e sem ComfyUI ativo
+npm test      # 80 testes, sem GPU e sem ComfyUI ativo
 npm start     # sobe o servidor MCP (stdio: Claude Desktop / app MCP)
 ```
 
@@ -328,6 +328,15 @@ Toda string extraída de Unity carrega contexto e volta para o binário:
   `manifest-unverified` (`W_MANIFEST_UNVERIFIED`) — avisos com contagem, nunca
   erro. `--sync-manifest` alinha o manifesto ao binário quando a tradução já está
   lá (`structure.syncedManifest`), e aspas tipográficas não contam mais como CJK.
+- **Acento com métrica de célula CJK no TTF (v0.18.8)**: a intro e o diálogo do
+  Bloody Spell usam o TTF `simkai` embutido no `resources.assets`, onde `á é í ó ú`
+  avançam 1 em (~2× a letra base) e o glifo sai centrado na célula — vão dos dois
+  lados (`atr á s`, `fam í lia`); `ã/â/ç` já vinham estreitos. `patch_font` com
+  `--rebuild-accents` (projeto com `fontRebuildAccents`) agora também normaliza
+  TTF: contorno do acentuado anda o delta do bearing e o `hmtx` volta ao
+  avanço/bearing da letra base, com `metricDrift`/`fixedMetrics` no relatório.
+  Idempotente e restrito a acento que avança ≥1,5× a base (fonte latina fica
+  intocada).
 - **Rótulo UILabel de prefab no `.assets` (v0.18.7)**: o `build_offset_patch`
   injeta também os registros de `03_translated/*.jsonl` cuja `table` termina em
   `.assets` (rótulos de prefab, Modo Foto) — por `id`, antes do patch de fonte

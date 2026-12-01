@@ -1,6 +1,19 @@
 # AutoLocalize-MCP — STATUS
 
-**Versão:** 0.18.7 · **Tools MCP:** 28 · **Testes:** 79/79 (`npm test`, sem GPU)
+**Versão:** 0.18.8 · **Tools MCP:** 28 · **Testes:** 80/80 (`npm test`, sem GPU)
+**v0.18.8:** acento com **métrica de célula CJK no TTF embutido**. A intro e o
+diálogo do Bloody Spell usam a fonte TTF `simkai` (embutida no `resources.assets`,
+`m_FontData`, sem `m_CharacterRects`): nela `á é í ó ú`/`à ê ü` estão na `hmtx` com
+avanço de **1 em** (~2× o da letra base) e bearing deslocado, então o glifo é
+desenhado centrado na célula e o texto abre vão dos dois lados (`atr á s`,
+`fam í lia`, `Disc í pulo`); `ã/â/ç` já vinham em 0,5 em — por isso só parte dos
+acentuados abria vão, e a suspeita de texto colado/espaçado no build estava
+errada. `patch_font --rebuild-accents` agora normaliza TTF: move o contorno do
+acentuado pelo delta do bearing e reescreve o `hmtx` para o avanço/bearing da
+letra base (idempotente; acento de fonte latina fica intocado — só entra o que
+avança ≥1,5× a base). Relatório ganhou `metricDrift`/`fixedMetrics` também no
+TTF. No Bloody Spell `simkai`: 12 acentos normalizados, `metricDrift` 0, bytes da
+fonte preservados na ordem de grandeza.
 **v0.18.7:** rótulos UILabel de **prefab dentro dos `.assets`** entram no build de
 offsets. Eram 106 registros `table=resources.assets / field=label` que ficavam
 `injected: false` no manifesto (Modo Foto): o build agora injeta os

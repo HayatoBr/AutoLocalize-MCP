@@ -5,7 +5,27 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.18.7 · 28 tools · 79/79 testes**.
+> Atual: **v0.18.8 · 28 tools · 80/80 testes**.
+
+## ✅ Acento com célula CJK no TTF embutido (intro/diálogo) — feito (v0.18.8, 28 tools, 80 testes)
+
+- **Causa**: a intro e o diálogo do Bloody Spell não usam fonte bitmap e sim o TTF
+  `simkai` embutido no `resources.assets`. No `hmtx` dele `á é í ó ú`/`à ê ü`
+  avançam **1 em** (~2× a letra base) e o glifo fica centrado na célula: vão de um
+  lado e do outro (`atr á s`, `fam í lia`, `Disc í pulo`). `ã/â/ç` já estavam em
+  0,5 em, por isso só parte dos acentuados abria vão — o texto no binário estava
+  certo (UTF-8 limpo, sem espaço).
+- **Correção**: `patch_font --rebuild-accents` (projeto com `fontRebuildAccents`)
+  normaliza TTF também: `normalize_ttf_metrics` move o contorno do acentuado pelo
+  delta do bearing e reescreve o `hmtx` para o avanço/bearing da letra base. O
+  relatório passa a trazer `metricDrift`/`fixedMetrics` para TTF e a operação é
+  idempotente. Só entra acento que avança ≥1,5× a base (fonte latina intocada).
+- **Verificado**: `npm test` 80/80 (novo teste do TTF sintético com `á`/`í` de 1 em
+  → volta ao avanço da base, idempotente); `simkai`: 12 acentos normalizados,
+  `metricDrift` 0; Arial/msyh do jogo sem drift (nenhum byte alterado).
+- **Próximo**: rodar o build/reapply e conferir no jogo a intro e uma legenda;
+  se outra tela usar `迷你简雪君`/`STXINGKA`/`STXINWEI` (sharedassets0, mesmo
+  defeito), incluí-las em `fontExtraAssets` — custa o `.assets` inteiro no pacote.
 
 ## ✅ Rótulos UILabel de prefab no `.assets` + auditoria lê as opções do Modo Foto — feito (v0.18.7, 28 tools, 79 testes)
 

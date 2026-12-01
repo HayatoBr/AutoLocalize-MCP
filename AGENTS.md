@@ -1,4 +1,4 @@
-# Regras de Execução Autônoma — AutoLocalize-MCP (v0.18.7+)
+# Regras de Execução Autônoma — AutoLocalize-MCP (v0.18.8+)
 
 O usuário **não** fará revisão manual de glossário nem edição de strings: ele só
 roda o teste final dentro do jogo. Execute o pipeline abaixo do início ao fim,
@@ -315,6 +315,22 @@ corrigido".
     (`structure.syncedInjected`). Isso zera `pendingNotInjected` sem fingir
     injeção: as opções do Modo Foto têm PT igual à origem e nunca tiveram o que
     reescrever — a auditoria é que não relia a superfície.
+19b-quinquies. **Acento com célula CJK no TTF embutido (v0.18.8).** Nem todo texto
+    acentuado do jogo vem de fonte bitmap: a intro e o diálogo do Bloody Spell usam
+    o TTF `simkai` (dentro do `resources.assets`, `m_FontData`). Fonte chinesa
+    guarda `á é í ó ú`/`à ê ü` em **1 em** (~2× o avanço de `a`) com bearing
+    deslocado; o glifo é desenhado centrado na célula e a palavra abre vão dos dois
+    lados (`atr á s`, `fam í lia`, `Disc í pulo`). `ã/â/ç` já vêm em 0,5 em — é por
+    isso que só parte dos acentuados quebra. Diagnóstico: `hmtx` do acentuado
+    contra a letra base (`ttf_accent_drift`, no relatório do `patch_font` como
+    `metricDrift`). Correção: `patch_font` com `--rebuild-accents` move o contorno
+    do acentuado pelo delta do bearing e reescreve o `hmtx` para o
+    avanço/bearing da base (`normalize_ttf_metrics`, `fixedMetrics` no relatório),
+    idempotente. Regra: só entra acento que avança **≥1,5×** a base — bearing
+    próprio de fonte latina (Arial `í` 569 x `i` 455) é desenho, não defeito, e
+    não pode ser reescrito. Antes de culpar o build, conferir se o texto no
+    binário está certo (é) e se a fonte do texto é bitmap (`m_CharacterRects`) ou
+    TTF (`m_FontData`).
 19c. **Tabela de UI do `.assets` (menu/opções/minigames).** Boa parte do que o
     jogador vê fora do diálogo não é `TextAsset` nem rótulo de cena: é uma
 tabela `MonoBehaviour` serializada no `resources.assets`, com uma string por
