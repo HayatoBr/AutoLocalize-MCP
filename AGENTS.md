@@ -1,4 +1,4 @@
-# Regras de Execução Autônoma — AutoLocalize-MCP (v0.20.1+)
+# Regras de Execução Autônoma — AutoLocalize-MCP (v0.21.0+)
 
 O usuário **não** fará revisão manual de glossário nem edição de strings: ele só
 roda o teste final dentro do jogo. Execute o pipeline abaixo do início ao fim,
@@ -338,7 +338,14 @@ corrigido".
     tamanho do objeto, então não abrevie para caber. Layout: catálogo, §5.3.
 19d. **Literais do `Assembly-CSharp.dll`** (dicas de carregamento, popup de sync,
     atalhos): reescrever **no mesmo tamanho** (`scripts/unity-dll-strings.py` +
-    `05_review/dll_strings_pt.json`), senão os `ldstr` seguintes deslocam. O emit
+    `05_review/dll_strings_pt.json`), senão os `ldstr` seguintes deslocam.
+    **Literal curto demais para o PT (v0.21.0):** nome de cena chinês
+    (`'.试炼场'`, 4 caracteres) não cabe "Treino". O `apply` agora **realoca**:
+    uma tradução mais curta do mesmo mapa deixa de receber o preenchimento de
+    espaços, o texto novo vira uma entrada `#US` completa na folga e o operando
+    do `ldstr` (token `0x70xxxxxx`) é reescrito para o novo offset
+    (`relocated`/`compacted` no relatório). Sem folga suficiente, o literal é
+    recusado (`noRoom`) em vez de escrever por cima de outro. O emit
     recusa origem não pristina e o `.assets` que cresce viaja inteiro
     (`replace_file`). Detalhe: catálogo, §5.4.
 

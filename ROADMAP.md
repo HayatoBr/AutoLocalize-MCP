@@ -5,7 +5,25 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.20.1 · 28 tools · 85/85 testes**.
+> Atual: **v0.21.0 · 28 tools · 85/85 testes**.
+
+## ✅ Literal do DLL maior que o original (realocação do `ldstr`) — feito (v0.21.0, 28 tools, 85 testes)
+
+**Sintoma:** no menu Cenas da Oficina o nome da cena de treino continuava
+"1.试炼场"; o texto é o literal `'.试炼场'` do `Assembly-CSharp.dll`, com 4
+caracteres — "Treino" não cabe e o applier recusava a tradução.
+
+**Causa:** o heap `#US` referencia string por offset no token (`0x70xxxxxx`), então
+crescer um literal deslocaria todos os seguintes. Não havia folga livre (refs=0).
+
+**Correção:** `unity-dll-strings.py apply` realoca. Uma tradução **mais curta** do
+mesmo mapa deixa de ser preenchida com espaços (passa a declarar só o texto), e o
+texto novo vira uma entrada `#US` completa na folga; os operandos `ldstr` do
+literal antigo são reescritos para o novo offset. Sem folga, `noRoom` e o literal
+continua no original — nunca escreve por cima de outro. Bloody Spell: `.试炼场` →
+`.Treino` (16 bytes numa folga de 54).
+
+**Regra:** literal curto do DLL não é beco sem saída — realoque o token.
 
 ## ✅ Glifo no cmap com célula vazia (acento "em branco") — feito (v0.20.1, 28 tools, 85 testes)
 

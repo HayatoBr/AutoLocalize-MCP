@@ -6,6 +6,19 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.21.0:** **literal do DLL maior que o original.** O menu Cenas da Oficina
+mostrava "1.试炼场": o nome é o literal `'.试炼场'` (4 caracteres) do
+`Assembly-CSharp.dll`, e o applier recusava traduções maiores porque o heap `#US`
+é referenciado por offset no token `ldstr`. `scripts/unity-dll-strings.py apply`
+passou a **realocar**: uma tradução mais curta do mesmo mapa deixa de receber o
+preenchimento de espaços, o texto novo é escrito como entrada `#US` completa
+naquela folga e os operandos `ldstr` do literal antigo são reescritos para o novo
+offset (`relocated`/`compacted`); sem folga suficiente o literal é recusado
+(`noRoom`) em vez de sobrescrever outro. O `verify` relê o arquivo, confere que o
+token antigo sumiu e que o novo aponta para a tradução. Selftest/teste 74 cobrem
+o caminho. Bloody Spell: `.试炼场` → `.Treino` (folga de 54 bytes veio de uma dica
+encurtada).
+
 **v0.20.1:** **acento com célula vazia.** No menu da Oficina `ô/ã/â/ç/õ` saíam em
 branco ("Dem nio", "Irm o") enquanto `ê/á/é` apareciam. A `迷你简雪君` recebia os
 glifos do doador `STXINGKA`, que lista esses acentuados no `cmap` **sem contorno**:

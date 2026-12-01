@@ -1987,7 +1987,7 @@ function runPy(code, args = []) {
   const r = spawnSync(py[0], [...py.slice(1), path.join(root, "scripts", "unity-dll-strings.py"), "selftest"],
     { encoding: "utf8", cwd: root });
   assert(r.status === 0, (r.stdout || "") + (r.stderr || ""));
-  ok("literais do Assembly-CSharp.dll (heap #US, mesmo tamanho, padding e traducao longa)");
+  ok("literais do Assembly-CSharp.dll (heap #US, padding e traducao longa realocada pelo token)");
 }
 // 75. patch de offsets: arquivo entregue inteiro (replace_file) confere MD5 e copia
 {

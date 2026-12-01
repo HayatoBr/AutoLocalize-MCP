@@ -4,7 +4,7 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-**Versão:** v0.20.1 · **28 tools MCP** · **85 testes** — os mesmos valores de
+**Versão:** v0.21.0 · **28 tools MCP** · **85 testes** — os mesmos valores de
 `package.json` e `STATUS.md`.
 
 - **28 tools MCP** (stdio) e **85 testes** locais que rodam **sem GPU**.
@@ -12,6 +12,11 @@ mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta exter
   tool → regra) e `engines/<engine>/CAPABILITIES.md` (sintoma no jogo → script →
   restrição). É o que o agente lê ao abrir um projeto, junto do `AGENTS.md`
   enxuto e do `projects/<slug>/RESUMO.md` — histórico fica em `CHANGELOG.md`.
+- **Literal do DLL maior que o original** (v0.21.0): nome de cena em chinês com
+  4 caracteres (`'.试炼场'`) não cabia "Treino". O `unity-dll-strings.py apply`
+  realoca: outra tradução mais curta do mapa abre mão do preenchimento, o texto
+  novo vira entrada `#US` na folga e o `ldstr` passa a apontar para lá
+  (`relocated`/`compacted`); sem folga, recusa (`noRoom`).
 - **Glifo sem contorno** (v0.20.1): fonte CJK pode listar `ô/ã/â/ç/õ` no
   `cmap` com a célula em branco — a letra some e fica o espaço ("Dem nio"). O
   `patch_font` agora só aceita doador cujo glifo **desenha**, usa as outras fontes

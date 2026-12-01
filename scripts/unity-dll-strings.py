@@ -24,6 +24,14 @@ import os
 import struct
 import sys
 
+# O relatório carrega o literal original (chinês): stdout em cp1252 estourava no
+# build chamado pelo Node. Força UTF-8 independente do console.
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+except Exception:  # pragma: no cover
+    pass
+
 
 def _rva_to_off(sections, rva):
     for va, vspan, rawptr in sections:
@@ -109,10 +117,36 @@ def us_strings(data):
     return out
 
 
-def replace(data, entries, mapping, base=0):
-    """Reescreve os literais mapeados no mesmo tamanho; devolve relatório."""
+def _cint_write(value: int) -> bytes:
+    """Inteiro comprimido do CLI (mesmo formato do prefixo de tamanho do #US)."""
+    if value < 0x80:
+        return bytes([value])
+    if value < 0x4000:
+        return bytes([0x80 | (value & 0x3F), value >> 6])
+    return bytes([0xC0 | (value & 0x3F), (value >> 6) & 0x7F, value >> 13])
+
+
+def us_entry(text: str) -> bytes:
+    """Um literal no formato do heap `#US`: prefixo + UTF-16 + terminador."""
+    body = text.encode("utf-16-le") + b"\x00"
+    return _cint_write(len(body)) + body
+
+
+def replace(data, entries, mapping, base=0, relocate=True):
+    """Reescreve os literais mapeados; devolve (bytes, relatório).
+
+    Tradução maior que o original é recusada **no lugar**, mas com ``relocate``
+    pode ir para o espaço liberado por outra tradução mais curta: o literal
+    doador passa a ocupar só o texto novo (sem o preenchimento de espaços) e o
+    texto maior vira uma entrada `#US` completa naquela folga, com o operando do
+    `ldstr` (token `0x70xxxxxx`) reescrito para o novo offset. Sem isso literal
+    chinês curto (`'.试炼场'`, `'音效'`) nunca cabe em PT-BR.
+    """
     applied, missing, too_long, ambiguous = 0, [], [], []
+    relocated, no_room, compacted = [], [], []
     buf = bytearray(data)
+    donors = []       # (folga_bytes, offset_da_folga, entrada_doadora, texto_novo)
+    pending = []      # traduções maiores: resolvidas depois das curtas
     for original, translation in mapping.items():
         hits = [e for e in entries if e["text"] == original]
         if not hits:
@@ -121,8 +155,7 @@ def replace(data, entries, mapping, base=0):
         if len(hits) > 1:
             ambiguous.append({"text": original, "count": len(hits)})
         if len(translation) > len(original):
-            too_long.append({"text": original, "translation": translation,
-                             "max": len(original), "got": len(translation)})
+            pending.append((original, translation, hits))
             continue
         padded = translation + " " * (len(original) - len(translation))
         payload = padded.encode("utf-16-le")
@@ -130,28 +163,87 @@ def replace(data, entries, mapping, base=0):
             start = base + e["data_off"]
             buf[start:start + len(payload)] = payload
             applied += 1
+            if relocate and len(hits) == 1 and len(translation) < len(original):
+                old_total = (e["data_off"] - e["offset"]) + e["bytes"]
+                compact = us_entry(translation)
+                free = old_total - len(compact)
+                if free >= 6:
+                    donors.append((free, e["offset"] + len(compact), e, translation))
+    donors.sort(key=lambda d: -d[0])
+    for original, translation, hits in pending:
+        entry = us_entry(translation)
+        slot = None
+        for i, (free, off, donor_entry, donor_text) in enumerate(donors):
+            if free >= len(entry):
+                slot = i
+                break
+        if slot is None or len(hits) > 1:
+            too_long.append({"text": original, "translation": translation,
+                             "max": len(original), "got": len(translation)})
+            if slot is None:
+                no_room.append(original)
+            continue
+        free, off, donor_entry, donor_text = donors.pop(slot)
+        # o doador perde o preenchimento: passa a declarar só o texto traduzido
+        compact = us_entry(donor_text)
+        buf[base + donor_entry["offset"]:base + donor_entry["offset"] + len(compact)] = compact
+        compacted.append({"text": donor_entry["text"], "translation": donor_text})
+        buf[base + off:base + off + len(entry)] = entry
+        # o resto da região do doador vira byte 0 (entrada `#US` vazia): leitor que
+        # percorre o heap em sequência continua sincronizado; nada referencia ali
+        tail = base + off + len(entry)
+        region_end = base + donor_entry["offset"] + (donor_entry["data_off"] - donor_entry["offset"]) + donor_entry["bytes"]
+        for i in range(tail, region_end):
+            buf[i] = 0
+        for e in hits:
+            old_token = struct.pack("<I", 0x70000000 | e["offset"])
+            new_token = struct.pack("<I", 0x70000000 | off)
+            pos = bytes(buf).find(old_token)
+            patched = 0
+            while pos != -1:
+                buf[pos:pos + 4] = new_token
+                patched += 1
+                pos = bytes(buf).find(old_token, pos + 4)
+            relocated.append({"text": original, "translation": translation,
+                              "tokens": patched, "offset": off})
+            applied += 1
     return bytes(buf), {"applied": applied, "missing": missing,
-                        "tooLong": too_long, "ambiguous": ambiguous}
+                        "tooLong": too_long, "ambiguous": ambiguous,
+                        "relocated": relocated, "noRoom": no_room,
+                        "compacted": compacted}
 
 
 def cmd_selftest(a):
-    """Heap sintético: cobre padding no mesmo tamanho, tradução longa e ausente."""
+    """Heap sintético: padding, tradução longa realocada pelo token e ausente."""
     heap = bytearray(b"\x00")
-    for text in ("Hello", "Tip: ok", "NotUsed"):
+    for text in ("Hello", "Tip: ok text agora", "Nada", "Tree"):
         body = text.encode("utf-16-le") + b"\x00"
         heap += bytes([len(body)]) + body
-    data = bytearray(b"\x00" * 32) + bytearray(heap)
-    base = 32
-    entries = scan_heap(data, base, len(heap))
-    assert [e["text"] for e in entries] == ["Hello", "Tip: ok", "NotUsed"], entries
-    new, rep = replace(data, entries, {"Hello": "Ola!", "Tip: ok": "Dica: um texto bem maior"}, base=base)
-    assert rep["applied"] == 1 and len(rep["tooLong"]) == 1, rep
-    again = scan_heap(new, base, len(heap))
-    assert again[0]["text"] == "Ola! ", again[0]
-    assert again[1]["text"] == "Tip: ok", again[1]
-    _n, rep2 = replace(data, entries, {"Nada": "x"}, base=base)
-    assert rep2["missing"] == ["Nada"], rep2
-    print(json.dumps({"ok": True, "entries": len(entries), "padded": again[0]["text"]}, ensure_ascii=False))
+    entries = scan_heap(heap, 0, len(heap))
+    assert [e["text"] for e in entries] == ["Hello", "Tip: ok text agora", "Nada", "Tree"], entries
+    # código falso: ldstr (0x72) + token do literal "Tree"
+    token = struct.pack("<I", 0x70000000 | entries[3]["offset"])
+    data = bytearray(b"\x72" + token) + bytearray(heap)
+    base = 5
+    entries = scan_heap(data, base, len(data) - base)
+    new, rep = replace(data, entries,
+                       {"Tip: ok text agora": "Curto", "Tree": "Arvore"}, base=base)
+    assert rep["applied"] == 2 and not rep["tooLong"], rep
+    assert rep["relocated"] and rep["relocated"][0]["tokens"] == 1, rep
+    # o token antigo sumiu e o novo aponta para o texto realocado
+    new_off = rep["relocated"][0]["offset"]
+    assert token not in bytes(new), "token antigo continuou no arquivo"
+    assert struct.pack("<I", 0x70000000 | new_off) in bytes(new)
+    again = {e["offset"]: e["text"] for e in scan_heap(new, base, len(new) - base)}
+    assert again.get(new_off) == "Arvore", again
+    assert again.get(entries[0]["offset"]) == "Hello", again
+    # sem espaço livre: recusa em vez de escrever por cima de outro literal
+    _n, rep2 = replace(data, entries, {"Nada": "Um texto bem maior que dois"}, base=base)
+    assert rep2["tooLong"] and "Nada" in rep2["noRoom"], rep2
+    _n, rep3 = replace(data, entries, {"Sumiu": "x"}, base=base)
+    assert rep3["missing"] == ["Sumiu"], rep3
+    print(json.dumps({"ok": True, "entries": len(entries),
+                      "relocated": rep["relocated"][0]["translation"]}, ensure_ascii=False))
     return 0
 
 
@@ -194,7 +286,29 @@ def cmd_apply(a):
         check = us_strings(open(out, "rb").read())
         by_off = {e["offset"]: e for e in check}
         wrong = []
+        moved = {r["text"]: r for r in report.get("relocated") or []}
+        compacted = {c["text"]: c["translation"] for c in report.get("compacted") or []}
         for original, translation in mapping.items():
+            if original in compacted:
+                # doador da folga: ficou só com o texto, sem preenchimento
+                for e in entries:
+                    if e["text"] == original and by_off.get(e["offset"], {}).get("text") != compacted[original]:
+                        wrong.append({"offset": e["offset"], "expected": compacted[original],
+                                      "got": by_off.get(e["offset"], {}).get("text")})
+                continue
+            if original in moved:
+                # realocado: confere lendo o offset que o token aponta agora
+                for e in entries:
+                    if e["text"] != original:
+                        continue
+                    token = struct.pack("<I", 0x70000000 | e["offset"])
+                    if token in open(out, "rb").read():
+                        wrong.append({"offset": e["offset"], "expected": "token realocado"})
+                    target = by_off.get(moved[original]["offset"], {}).get("text")
+                    if target != translation:
+                        wrong.append({"offset": moved[original]["offset"], "expected": translation,
+                                      "got": target})
+                continue
             if len(translation) > len(original):
                 continue
             want = (translation + " " * (len(original) - len(translation)))

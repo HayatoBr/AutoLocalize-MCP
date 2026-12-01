@@ -135,6 +135,12 @@ desloca offsets) → 3. texturas de prompt (`04_textures/ui`, atlas inline) →
   `ja-traduzido`/`duvidoso`/`irreconhecivel` → exit 3 sem manifesto); `--force`
   gera e marca `forced: true`.
 
+- **Literal maior que o original (v0.21.0):** o token `ldstr` guarda o offset no
+  heap `#US`, então crescer um literal desloca todos os seguintes. `apply` realoca:
+  a tradução nova vira entrada `#US` na folga de outra tradução encurtada (que
+  deixa de ser preenchida com espaços) e os operandos `ldstr` antigos apontam para
+  ela (`relocated`/`compacted`). Sem folga: `noRoom`, literal preservado.
+
 ### 5.5 Texto desenhado na textura (prompts de interação)
 
 - `jianqi*`/`qiehuan*`/`fuhuo*` (700×180) e `jieshu*` (137×46) em
