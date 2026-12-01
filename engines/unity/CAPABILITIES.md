@@ -120,6 +120,11 @@ desloca offsets) → 3. texturas de prompt (`04_textures/ui`, atlas inline) →
   `05_review/ui_table_pt.json` (mapa **do projeto**). A reescrita preserva o
   tamanho do objeto (padding), então a coluna pode crescer sem deslocar offsets —
   não abreviar (`Contr.`, `Inim.`) para caber. Chave sem tradução fica em inglês.
+- **Célula de lista de controles/ajustes é de uma linha só:** o valor com espaço
+  quebra em duas linhas e o `UILabel` corta a segunda pela altura da linha
+  (`Zoom` mostrava `Zoom da`). Nessas linhas use **palavra única** (`Zoom`,
+  `Câmera`), não frase; textos longos só onde a célula tem altura para duas
+  linhas.
 
 ### 5.4 Literais do `Assembly-CSharp.dll` (heap `#US`)
 
