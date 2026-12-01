@@ -6,6 +6,16 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.27.3:** **`patch_font` sem o reset por objeto.** Com o build partindo de uma
+cópia pristina, o `--reset-from` (e a função `reset_fonts_from_pristine`, o
+reposicionamento do `EndianBinaryReader` e o reload do `.assets` depois de gravar)
+ficou sem uso e saiu do script: aquele caminho nunca funcionou — `set_raw_data`
+alimenta só a escrita, o typetree continua lendo o buffer do arquivo, e o reset
+reportava `ok` com o atlas ainda dobrado. O relatório perdeu `resetFrom`/`reset`
+e o build não menciona mais reset; nada muda no fluxo (cópia pristina →
+`font_out` → reinjeção de texto). 94 testes, com o teste 93 checando que o script
+não voltou a carregar esse caminho morto.
+
 **v0.27.2:** **`patch_font` roda numa cópia pristina e o resultado vira a base do
 `.assets`.** O `--reset-from` da v0.27.1 não bastava: `set_raw_data` alimenta só a
 escrita, o typetree do UnityPy continua lendo o objeto pelo buffer do arquivo, e

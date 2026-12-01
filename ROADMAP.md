@@ -5,7 +5,7 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.27.2 · 29 tools · 94/94 testes**.
+> Atual: **v0.27.3 · 29 tools · 94/94 testes**.
 
 ## ✅ `patch_font` numa cópia pristina, com o resultado como base — feito (v0.27.2, 29 tools, 94 testes)
 
@@ -17,7 +17,9 @@ escrita, o typetree do UnityPy relê do buffer do arquivo, e o atlas do
 06_build/font_out` e usa o resultado como **base** do `06_build/patch`, reinjetando
 o texto traduzido por cima (`unity-textasset-patch.py --src font_out`). Fonte
 extra é recopiada do backup antes de patchear. Nada de reescrever `Font`/atlas
-dentro do mesmo `SerializedFile`.
+dentro do mesmo `SerializedFile`. Na v0.27.3 o reset por objeto (`--reset-from`,
+reposicionamento do `EndianBinaryReader` e reload do `.assets`) foi removido do
+script por ser caminho morto — o build não depende mais dele.
 
 ## ✅ `patch_font` do pristino, sem dobrar atlas e idempotente — feito (v0.27.1, 29 tools, 93 testes)
 

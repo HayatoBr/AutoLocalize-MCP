@@ -2657,7 +2657,8 @@ makeNsisFixture();
   const pySrc = fs.readFileSync(path.join(root, "scripts", "unity-patch-font.py"), "utf8");
   assert(pySrc.includes("allow_resize: bool = False"), "crescer o atlas nao pode ser o padrao");
   assert(pySrc.includes('"noRoom"'), "relatorio precisa dizer o que nao coube");
-  assert(pySrc.includes("def reset_fonts_from_pristine"), "precisa resetar Font/atlas do pristino");
+  assert(!pySrc.includes("--reset-from") && !pySrc.includes("EndianBinaryReader") && !pySrc.includes("reset_fonts_from_pristine"),
+    "reset por objeto (reader/reload) saiu de cena: o build parte de uma copia pristina");
   assert(!toolsSrc.includes("--reset-from resOrig") && !toolsSrc.includes("--reset-from origFile"),
     "o build nao pode depender de reescrever objeto no mesmo SerializedFile");
   const o = runPy([

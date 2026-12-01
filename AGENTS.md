@@ -425,8 +425,8 @@ corrigido".
     patchear. Não se reescreve `Font`/`Texture2D` dentro do mesmo
     `SerializedFile`: o typetree do UnityPy lê do buffer do arquivo, então
     `set_raw_data` não aparece na leitura seguinte (o reset em memória reportava
-    `ok` e o atlas continuava dobrado — `reset_fonts_from_pristine` agora relê e
-    devolve `verified`/`divergentes`). Sem folga no atlas o injetor **recusa** o glifo
+    `ok` e o atlas continuava dobrado, e por isso o `--reset-from` foi removido
+    em vez de mantido como caminho morto). Sem folga no atlas o injetor **recusa** o glifo
     (`noRoom` no relatório) em vez de crescer; `--allow-resize` é opção e, ao
     crescer, confere com tinta se as UVs antigas continuam em cima do desenho
     (`uvMap`: `scale`/`shift`) — sem tinta em nenhuma convenção, descarta o

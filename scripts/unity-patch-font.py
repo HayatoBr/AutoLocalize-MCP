@@ -1229,135 +1229,16 @@ def copy_companions(assets_path: str, out_assets: str) -> list:
     return copied
 
 
-def reset_fonts_from_pristine(sf, pristine_path: str) -> dict:
-    """Devolve Font e atlas de fonte ao estado pristino, sem tocar no resto.
-
-    O ``build_offset_patch`` roda ``patch_font`` no mesmo ``06_build/patch`` a
-    cada build. Rodar sobre o arquivo já patchado era o defeito: os mesmos 26
-    glifos eram reinjetados, o atlas crescia/duplicava a cada rodada (a imagem
-    original apareceu duas vezes num atlas 2048x4096) e todo texto daquelas
-    fontes bitmap sumia. Aqui só os objetos ``Font`` e os ``Texture2D`` de atlas
-    voltam ao pristino — a tabela de UI e os rótulos já traduzidos do arquivo
-    continuam intactos, então o patch de texto não se perde.
-    """
-    p_files = None
-    try:
-        p_env = UnityPy.load(pristine_path)
-        p_files = [f for f in p_env.files.values() if hasattr(f, "objects")]
-    except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "reason": f"pristino ilegivel: {exc}"}
-    if not p_files:
-        return {"ok": False, "reason": "pristino sem SerializedFile"}
-    p_sf = p_files[0]
-    atlas_ids = set()
-    for obj in p_sf.objects.values():
-        if obj.type.name != "Font":
-            continue
-        try:
-            pdf = obj.read()
-        except Exception:
-            continue
-        pid = int(getattr(getattr(pdf, "m_Texture", None), "m_PathID", 0) or 0)
-        if pid:
-            atlas_ids.add(pid)
-    expected = {}
-    for pid in atlas_ids:
-        po = p_sf.objects.get(pid)
-        if po is None:
-            continue
-        try:
-            pt = po.read()
-            expected[pid] = (int(getattr(pt, "m_Width", 0)), int(getattr(pt, "m_Height", 0)))
-        except Exception:
-            continue
-    restored, failed = [], []
-    for obj in list(sf.objects.values()):
-        alvo = obj.type.name == "Font" or (obj.type.name == "Texture2D" and obj.path_id in atlas_ids)
-        if not alvo:
-            continue
-        origem = p_sf.objects.get(obj.path_id)
-        if origem is None or origem.type.name != obj.type.name:
-            continue
-        try:
-            obj.set_raw_data(origem.get_raw_data())
-            # `set_raw_data` só alimenta a escrita: o typetree continua lendo do
-            # reader do arquivo (`reset()` faz seek no buffer original). Sem
-            # reposicionar o reader, a leitura devolve o objeto ANTIGO e o atlas
-            # duplicado volta — foi o que aconteceu no primeiro reset.
-            try:
-                from UnityPy.streams import EndianBinaryReader
-
-                obj.reader = EndianBinaryReader(obj.data, 0)
-                obj.byte_start = 0
-                obj.byte_size = len(obj.data)
-            except Exception:  # pragma: no cover
-                pass
-            if obj.type.name == "Texture2D":
-                # Materializa o atlas pristino inline: os pixels moraram no
-                # .resS do jogo, e a checagem de célula vazia precisa vê-los.
-                # Se o stream não estiver disponível, segue streamed (o injetor
-                # lê o .resS do próprio alvo).
-                try:
-                    tex = obj.read()
-                    img = tex.image
-                    if img is not None:
-                        tex.image = img
-                        inline_texture(tex)
-                        tex.save()
-                except Exception:  # pragma: no cover
-                    pass
-            restored.append(obj.path_id)
-        except Exception as exc:  # noqa: BLE001
-            failed.append({"pathId": obj.path_id, "erro": str(exc)})
-    # Prova de que o reset pegou: reler o alvo tem de mostrar as dimensões do
-    # pristino. Se não mostrar, o injetor está vendo o atlas antigo e dobraria de
-    # novo — melhor o build reclamar alto do que entregar texto invisível.
-    divergentes = []
-    for pid, dims in expected.items():
-        try:
-            atual = sf.objects[pid].read()
-            if (int(atual.m_Width), int(atual.m_Height)) != dims:
-                divergentes.append({"pathId": pid, "esperado": dims,
-                                    "lido": (int(atual.m_Width), int(atual.m_Height))})
-        except Exception:
-            continue
-    return {"ok": bool(restored) and not divergentes, "restored": len(restored),
-            "atlasIds": len(atlas_ids), "verified": len(expected) - len(divergentes),
-            "divergentes": divergentes[:5], "failed": failed[:5],
-            "reason": "reset nao refletiu na leitura do alvo" if divergentes else ""}
-
-
 def process_assets(path: str, charset: list, args) -> dict:
     """Abre o .assets, injeta o que falta e devolve o ambiente já modificado (sem gravar)."""
     env = load_assets(path)
     files = [f for f in env.files.values() if hasattr(f, "objects")]
     if not files:
         return {"env": None, "sf": None, "fonts": [], "warnings": ["sem SerializedFile"],
-                "changed": False, "reset": None}
+                "changed": False}
     sf = files[0]
     fonts, warnings = [], []
     changed = False
-    # Fonte sempre a partir do pristino: nunca empilhar patch sobre patch.
-    reset = None
-    reset_from = getattr(args, "reset_from", "") or ""
-    if reset_from and os.path.exists(reset_from):
-        reset = reset_fonts_from_pristine(sf, reset_from)
-        if reset.get("ok"):
-            # O typetree lê do buffer do arquivo: só um ambiente novo enxerga os
-            # bytes recém-copiados (sem isso o injetor continua vendo o atlas
-            # antigo e dobra de novo). Grava o reset e recarrega do disco.
-            try:
-                data = sf.save()
-                with open(path, "wb") as fh:
-                    fh.write(data)
-                env = load_assets(path)
-                files = [f for f in env.files.values() if hasattr(f, "objects")]
-                sf = files[0]
-            except Exception as exc:  # noqa: BLE001
-                warnings.append(f"reset gravado mas nao recarregado: {exc}")
-            changed = True
-        else:
-            warnings.append(f"reset de fontes falhou: {reset.get('reason') or reset.get('failed')}")
     # Doador de reserva: as outras fontes do próprio arquivo. A fonte CJK do jogo
     # costuma listar ô/ã/â/ç/õ no cmap com célula vazia (doador inútil, foi o que
     # deixou "Dem nio"/"Irm o"); o ARIAL do mesmo .assets tem contorno de verdade
@@ -1452,8 +1333,7 @@ def process_assets(path: str, charset: list, args) -> dict:
                 except Exception as exc:
                     warnings.append(f"save tmp {name}: {exc}")
             fonts.append(info)
-    return {"env": env, "sf": sf, "fonts": fonts, "warnings": warnings, "changed": changed,
-            "reset": reset}
+    return {"env": env, "sf": sf, "fonts": fonts, "warnings": warnings, "changed": changed}
 
 
 # ---------------------------------------------------------------------------
@@ -1641,9 +1521,6 @@ def main(argv=None) -> int:
                              "avanço >= 1,5x a base, célula vazia e glifo ausente; não grava")
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--json", default="")
-    parser.add_argument("--reset-from", default="",
-                        help="restaura Font e atlas de fonte a partir deste .assets pristino "
-                             "antes de injetar (o build nunca deve patchear por cima do atlas já patchado)")
     parser.add_argument("--allow-resize", action="store_true",
                         help="permite crescer o atlas quando não há folga (padrão: recusa e reporta noRoom)")
     parser.add_argument("--selftest", action="store_true",
@@ -1709,7 +1586,7 @@ def main(argv=None) -> int:
         "apply": apply, "dryRun": not apply,
         "assets": [], "files": [], "injected": 0, "fixedMetrics": 0,
         "stillMissing": [], "warnings": [],
-        "idempotent": 0, "noRoom": [], "resetFrom": args.reset_from or None, "reset": [],
+        "idempotent": 0, "noRoom": [],
     }
     if not assets:
         result["ok"] = False
@@ -1722,9 +1599,6 @@ def main(argv=None) -> int:
             continue
         fonts = info.get("fonts", [])
         result["warnings"].extend(info.get("warnings", []))
-        if info.get("reset"):
-            result["reset"].append({"file": path,
-                                    **{k: v for k, v in info["reset"].items() if k != "failed"}})
         result["idempotent"] += sum(1 for f in fonts if f.get("idempotent"))
         for f in fonts:
             for ch in f.get("noRoom") or []:
@@ -1773,7 +1647,6 @@ def main(argv=None) -> int:
             "fixedMetrics": result["fixedMetrics"],
             "idempotent": result["idempotent"],
             "noRoom": "".join(result["noRoom"]),
-            "reset": sum(int(r.get("restored") or 0) for r in result["reset"]),
             "stillMissing": "".join(result["stillMissing"]),
             "files": [f["path"] for f in result["files"]],
             "warnings": result["warnings"][:5],
