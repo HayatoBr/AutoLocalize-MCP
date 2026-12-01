@@ -128,6 +128,11 @@ desloca offsets) → 3. texturas de prompt (`04_textures/ui`, atlas inline) →
   **mesmo tamanho** (o `ldstr` é offset absoluto: crescer desloca todos os
   seguintes; a sobra vira espaço) a partir de `05_review/dll_strings_pt.json`, e
   `apply` recusa tradução mais longa e confere relendo (`verify`).
+- **Aba montada em runtime usa o literal, não o rótulo da cena:** as abas do
+  editor da Oficina (`'.试炼场'`, `'对白'`, `'音效'`) são montadas pelo código a
+  partir do literal do DLL; o rótulo homônimo de `level0` já traduzido ("Falas")
+  não muda a aba, que segue em ZH. Traduza o **literal** — sendo maior que o
+  original, ele passa pela realocação abaixo.
 - O `build_offset_patch` copia o DLL pristino, aplica o mapa no build e roda
   `patch_font` no `.assets` (o atlas inline faz o arquivo crescer ~79 MB e ele
   viaja inteiro como `replace_file`).
