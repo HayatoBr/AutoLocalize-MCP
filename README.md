@@ -4,10 +4,14 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-**Versão:** v0.23.3 · **29 tools MCP** · **90 testes** — os mesmos valores de
+**Versão:** v0.23.4 · **29 tools MCP** · **91 testes** — os mesmos valores de
 `package.json` e `STATUS.md`.
 
-- **29 tools MCP** (stdio) e **90 testes** locais que rodam **sem GPU**.
+- **29 tools MCP** (stdio) e **91 testes** locais que rodam **sem GPU**.
+- **Ícone do jogo no instalador** (v0.23.4): o `.ico` é montado dos `RT_ICON`
+  do executável (16→256 px, sem reencode), vira `Icon`/`UninstallIcon` e
+  `MUI_ICON`/`MUI_UNICON` no `.nsi`. Sem `pefile`, cai no `.NET`
+  (`ExtractAssociatedIcon`) via PowerShell.
 - **Desinstalador restaura de verdade** (v0.23.3): o `IfFileExists ... +2 0`
   pulava o `CopyFiles` justamente quando o backup existia, então o
   `Desinstalar_Traducao.exe` apagava o `_Backup_Traducao` sem devolver os
@@ -161,7 +165,7 @@ reaproveita essas traduções e só manda ao Ollama o que ainda não existe.
 npm install
 # dependências Python do pipeline (PIL, OCR, download de modelos)
 tools\env\Scripts\python.exe -m pip install -r requirements.txt
-npm test      # 90 testes, sem GPU e sem ComfyUI ativo
+npm test      # 91 testes, sem GPU e sem ComfyUI ativo
 npm start     # sobe o servidor MCP (stdio: Claude Desktop / app MCP)
 ```
 

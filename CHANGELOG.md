@@ -6,6 +6,18 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.23.4:** **ícone do jogo no instalador.** O `.nsi` saía sem `MUI_ICON` e o
+`.exe` com o ícone padrão do NSIS. Não era só dependência faltando: o código
+iterava `DIRECTORY_ENTRY_RESOURCE` como lista (o correto é `.entries`, o
+diretório raiz) e passava o blob do `RT_ICON` para `Image.open`, mas esse blob
+é um DIB cru, não um `.bmp`/`.png`. Agora `_icones_do_pe` lê os `RT_ICON`
+(pefile, instalado no `tools/env`) e `_montar_ico` escreve um `.ico`
+multi-tamanho com os blobs originais (16, 24, 32, 48, 64, 96, 128, 192 e
+256 px, 562 KB no Bloody Spell); o `.nsi` ganhou `Icon`, `UninstallIcon`,
+`MUI_ICON` e `MUI_UNICON`, e `installer.json` registra `icon`. Sem `pefile`, o
+fallback usa `.NET` (`Icon::ExtractAssociatedIcon`) via PowerShell. Teste 91
+monta um `.ico` sintético e confere cabeçalho/offsets: 91 testes.
+
 **v0.23.3:** **desinstalador restaura o `_Backup_Traducao`.** O teste real do
 `.exe` numa cópia da pasta do jogo mostrou que a instalação estava certa
 (148/148 aplicados, 148/148 no backup) mas o `Desinstalar_Traducao.exe /S`

@@ -5,7 +5,16 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.23.3 · 29 tools · 90/90 testes**.
+> Atual: **v0.23.4 · 29 tools · 91/91 testes**.
+
+## ✅ Ícone do jogo no instalador — feito (v0.23.4, 29 tools, 91 testes)
+
+O `.nsi` saía sem `MUI_ICON` porque `icone_do_jogo` (a) iterava
+`DIRECTORY_ENTRY_RESOURCE` como lista — é o diretório raiz — e (b) tentava
+`Image.open` no blob do `RT_ICON`, que é um DIB cru. Agora os `RT_ICON` são
+lidos por `pefile` e os blobs originais são montados num `.ico` multi-tamanho
+(16→256), com `Icon`/`UninstallIcon` e `MUI_ICON`/`MUI_UNICON`; sem `pefile`,
+.NET/PowerShell extrai o ícone associado. `pefile` instalado no `tools/env`.
 
 ## ✅ Desinstalador restaura o backup — feito (v0.23.3, 29 tools, 90 testes)
 

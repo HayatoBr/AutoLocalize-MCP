@@ -1,4 +1,4 @@
-# Regras de Execução Autônoma — AutoLocalize-MCP (v0.23.3+)
+# Regras de Execução Autônoma — AutoLocalize-MCP (v0.23.4+)
 
 O usuário **não** fará revisão manual de glossário nem edição de strings: ele só
 roda o teste final dentro do jogo. Execute o pipeline abaixo do início ao fim,
@@ -422,7 +422,11 @@ corrigido".
     `Desinstalar_Traducao.exe` que restaura tudo (restauração com
     `${If} ${FileExists}` do backup e **aborto antes de apagar o backup** se
     alguma cópia falhar — `IfFileExists ... +2 0` aqui pulava a restauração
-e apagava os originais, v0.23.3). Recusa compilar com erro aberto
+e apagava os originais, v0.23.3). Ícone (v0.23.4): `icone_do_jogo` monta o
+    `.ico` dos `RT_ICON` do `.exe` do jogo (blobs originais, 16→256 px) e o
+    `.nsi` recebe `Icon`/`UninstallIcon`/`MUI_ICON`/`MUI_UNICON`; sem `pefile`
+    no `tools/env`, cai no `.NET` via PowerShell. O blob de `RT_ICON` é DIB
+    cru — `Image.open` direto nele devolve vazio. Recusa compilar com erro aberto
     em `logs/errors.jsonl`; `force: true` empacota mesmo assim e devolve os
     pendentes. `build_translation_patch` e `build_offset_patch` **nunca** chamam
     esta tool: durante a tradução a saída é `06_build/patch` ou

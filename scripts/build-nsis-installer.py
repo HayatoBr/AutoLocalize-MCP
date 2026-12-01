@@ -35,6 +35,7 @@ import hashlib
 import json
 import os
 import shutil
+import struct
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -441,7 +442,13 @@ def montar_nsi(ctx: dict) -> str:
         .replace("@@OUTFILE@@", ctx["outfile"])
         .replace("@@INSTALLDIR@@", ns(ctx["game_folder"] or ctx["slug"]))
         .replace("@@MARCA@@", ns(f"Tradução PT-BR v{ctx['versao']} — {ctx['credits']['translator']}"))
-        .replace("@@ICON_DEFINE@@", f'!define ICON_FILE "{ctx["icon"]}"\nIcon "${{ICON_FILE}}"\nUninstallIcon "${{ICON_FILE}}"' if ctx.get("icon") else "")
+        .replace("@@ICON_DEFINE@@", (
+            f'!define ICON_FILE "{ctx["icon"]}"\n'
+            f'Icon "${{ICON_FILE}}"\n'
+            f'UninstallIcon "${{ICON_FILE}}"\n'
+            f'!define MUI_ICON "${{ICON_FILE}}"\n'
+            f'!define MUI_UNICON "${{ICON_FILE}}"'
+        ) if ctx.get("icon") else "")
         .replace("@@APP_EXE@@", ns(ctx["app_exe"]))
         .replace("@@GAME_FOLDER@@", ns(ctx["game_folder"]))
         .replace("@@VERSAO@@", ns(ctx["versao"]))
@@ -459,32 +466,120 @@ def montar_nsi(ctx: dict) -> str:
     return nsi
 
 
-def icone_do_jogo(exe_path: str, out_ico: str) -> str:
-    """Tenta extrair o .ico do executável do jogo (pefile + Pillow, opcional)."""
-    if not exe_path or not os.path.exists(exe_path):
-        return ""
-    try:
-        import io as _io
+def _icones_do_pe(exe_path: str) -> list:
+    """Lê os `RT_ICON` do .exe (pefile) como (largura, altura, bpp, blob).
 
+    O blob de um RT_ICON é um DIB cru (BITMAPINFOHEADER + pixels + máscara),
+    não um .bmp/.png: por isso `Image.open` direto falhava e o `.nsi` saía sem
+    ícone mesmo com pefile/Pillow instalados. Aqui o DIB só é medido — os
+    blobs vão inteiros para o .ico, que é exatamente o formato deles.
+    """
+    try:
         import pefile  # type: ignore
-        from PIL import Image  # type: ignore
     except Exception:
-        return ""
+        return []
     try:
         pe = pefile.PE(exe_path, fast_load=True)
         pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_RESOURCE"]])
-        for entry in getattr(pe, "DIRECTORY_ENTRY_RESOURCE", []):
-            if entry.id != 3:  # RT_ICON
+        raiz = pe.DIRECTORY_ENTRY_RESOURCE
+        imagens, vistos = [], set()
+        for entrada in raiz.entries:
+            if entrada.id != 3:  # RT_ICON (RT_GROUP_ICON é 14)
                 continue
-            for e2 in entry.directory.entries:
-                for e3 in e2.directory.entries:
-                    dados = pe.get_data(e3.data.struct.OffsetToData, e3.data.struct.Size)
-                    img = Image.open(_io.BytesIO(dados)).convert("RGBA")
-                    img.save(out_ico, format="ICO", sizes=[(img.width, img.width)])
-                    return out_ico
+            for nome in entrada.directory.entries:
+                for idioma in nome.directory.entries:
+                    blob = pe.get_data(idioma.data.struct.OffsetToData, idioma.data.struct.Size)
+                    if len(blob) < 16:
+                        continue
+                    _tam, largura, altura2, _planos, bpp = struct.unpack_from("<IiiHH", blob, 0)
+                    altura = abs(altura2) // 2  # o DIB guarda a máscara como 2ª metade
+                    if not (0 < largura <= 256 and 0 < altura <= 256):
+                        continue
+                    chave = (largura, altura, bpp)
+                    if chave in vistos:
+                        continue
+                    vistos.add(chave)
+                    imagens.append((largura, altura, bpp, blob))
+        return imagens
+    except Exception:
+        return []
+
+
+def _montar_ico(imagens: list, destino: str) -> str:
+    """Escreve um .ico multi-tamanho com os blobs RT_ICON originais."""
+    imagens = sorted(imagens, key=lambda i: (i[0], i[1]))
+    cabecalho = struct.pack("<HHH", 0, 1, len(imagens))
+    entradas, blobs = [], []
+    offset = 6 + 16 * len(imagens)
+    for largura, altura, bpp, blob in imagens:
+        entradas.append(struct.pack(
+            "<BBBBHHII",
+            0 if largura >= 256 else largura,
+            0 if altura >= 256 else altura,
+            0, 0, 1, bpp, len(blob), offset,
+        ))
+        blobs.append(blob)
+        offset += len(blob)
+    with open(destino, "wb") as fh:
+        fh.write(cabecalho + b"".join(entradas) + b"".join(blobs))
+    return destino
+
+
+def _icone_powershell(exe_path: str, out_ico: str) -> str:
+    """Fallback sem pefile: .NET extrai o ícone associado (32×32) e salva .ico."""
+    exe = exe_path.replace("'", "''")
+    ico = os.path.abspath(out_ico).replace("'", "''")
+    ps = (
+        "Add-Type -AssemblyName System.Drawing; "
+        f"$i=[System.Drawing.Icon]::ExtractAssociatedIcon('{exe}'); "
+        f"$fs=[System.IO.File]::Create('{ico}'); $i.Save($fs); $fs.Close()"
+    )
+    try:
+        subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps],
+                       capture_output=True, timeout=60)
     except Exception:
         return ""
-    return ""
+    return out_ico if os.path.exists(out_ico) and os.path.getsize(out_ico) > 0 else ""
+
+
+def achar_executavel(game_dir: str, exe_rel: str, slug: str) -> str:
+    """Rel do executável do jogo: `exePath` do projeto ou o .exe da raiz.
+
+    Projeto sem `exePath` (caso do Bloody Spell) deixava `APP_EXE` no palpite
+    `=slug=.exe` e o ícone sem origem; aqui o executável é encontrado pelo nome
+    do slug/pasta ou, havendo um único .exe na raiz, por ele.
+    """
+    if exe_rel and os.path.exists(os.path.join(game_dir or "", exe_rel)):
+        return exe_rel
+    if not game_dir or not os.path.isdir(game_dir):
+        return exe_rel
+    candidatos = sorted(n for n in os.listdir(game_dir) if n.lower().endswith(".exe"))
+    if not candidatos:
+        return exe_rel
+    alvo = {slug.lower(), os.path.basename(game_dir.rstrip("\\/")).lower()}
+    for nome in candidatos:
+        if os.path.splitext(nome)[0].lower() in alvo:
+            return nome
+    return candidatos[0] if len(candidatos) == 1 else exe_rel
+
+
+def icone_do_jogo(exe_path: str, out_ico: str) -> str:
+    """Extrai o .ico do executável do jogo (multi-tamanho quando dá).
+
+    1) `RT_ICON` via pefile (16→256 px, blobs originais);
+    2) fallback .NET/PowerShell (32 px) quando o pefile não está instalado.
+    """
+    if not exe_path or not os.path.exists(exe_path):
+        return ""
+    imagens = _icones_do_pe(exe_path)
+    if imagens:
+        try:
+            _montar_ico(imagens, out_ico)
+            if os.path.exists(out_ico) and os.path.getsize(out_ico) > 0:
+                return out_ico
+        except Exception:
+            pass
+    return _icone_powershell(exe_path, out_ico)
 
 
 def preparar_payload(offset_dir: str, destino: str) -> str:
@@ -530,7 +625,7 @@ def main(argv=None) -> int:
     base = paths["baseDir"]
     meta = project_paths.load_project(slug)
     game_dir = str(meta.get("gameDir") or "")
-    exe_rel = str(meta.get("exePath") or "")
+    exe_rel = achar_executavel(game_dir, str(meta.get("exePath") or ""), slug)
     app_exe = os.path.basename(exe_rel) if exe_rel else ""
     game_folder = os.path.basename(game_dir.rstrip("\\/")) if game_dir else ""
 
@@ -618,6 +713,7 @@ def main(argv=None) -> int:
     report = {
         "ok": False, "mode": modo, "installerPath": out_exe, "nsiPath": nsi_path,
         "md5": "", "sizeBytes": 0, "credits": credits, "files": len(files),
+        "icon": ctx["icon"],
         "builtAt": datetime.now(timezone.utc).isoformat(),
     }
 

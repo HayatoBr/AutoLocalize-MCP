@@ -2559,6 +2559,44 @@ makeNsisFixture();
   }
 }
 
-const TOTAL = 90;
+// 91. ícone do jogo: .ico multi-tamanho montado dos RT_ICON + MUI_ICON no .nsi
+{
+  const o = runPy([
+    "import importlib.util, json, os, struct",
+    "spec = importlib.util.spec_from_file_location('bni', 'scripts/build-nsis-installer.py')",
+    "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)",
+    "def dib(w, h):",
+    "    return struct.pack('<IiiHH', 40, w, h * 2, 1, 32) + b'\\x00' * 16 + b'\\x00' * (w * h * 4)",
+    "os.makedirs(os.path.join('temp', 'ico-game'), exist_ok=True)",
+    "open(os.path.join('temp', 'ico-game', 'BloodySpell.exe'), 'wb').close()",
+    "exe = m.achar_executavel(os.path.join('temp', 'ico-game'), '', 'bloodyspell')",
+    "out = os.path.join('temp', 'ico-test.ico')",
+    "m._montar_ico([(32, 32, 32, dib(32, 32)), (16, 16, 32, dib(16, 16))], out)",
+    "raw = open(out, 'rb').read()",
+    "res, typ, cnt = struct.unpack_from('<HHH', raw, 0)",
+    "entradas = [struct.unpack_from('<BBBBHHII', raw, 6 + 16 * i) for i in range(cnt)]",
+    "print(json.dumps({'res': res, 'typ': typ, 'cnt': cnt, 'size': len(raw), 'exe': exe,",
+    "  'entradas': [[e[0], e[1], e[5], e[6], e[7]] for e in entradas],",
+    "  'fonte': open('scripts/build-nsis-installer.py', encoding='utf-8').read().count('MUI_ICON')}))",
+  ].join("\n"));
+  const fonte = fs.readFileSync(path.join(root, "scripts", "build-nsis-installer.py"), "utf8");
+  assert(fonte.includes('!define MUI_ICON') && fonte.includes('UninstallIcon'), "o .nsi precisa definir MUI_ICON/UninstallIcon");
+  assert(fonte.includes("RT_ICON") && fonte.includes("_montar_ico"), "ícone sai dos RT_ICON, não de Image.open no DIB");
+  if (!o) ok("ícone do jogo no instalador (SKIP: sem python)");
+  else {
+    assert(o.res === 0 && o.typ === 1 && o.cnt === 2, JSON.stringify(o));
+    assert(o.exe === "BloodySpell.exe", `exePath vazio precisa achar o .exe da pasta: ${o.exe}`);
+    assert(o.entradas[0][0] === 16 && o.entradas[1][0] === 32, JSON.stringify(o.entradas));
+    assert(o.entradas[0][2] === 32 && o.entradas[0][4] === 38, `bitCount/offset: ${JSON.stringify(o.entradas[0])}`);
+    assert(o.entradas[1][4] === o.entradas[0][4] + o.entradas[0][3], JSON.stringify(o.entradas));
+    assert(o.entradas[1][2] === 32, JSON.stringify(o.entradas));
+    assert(o.size === o.entradas[1][4] + o.entradas[1][3], JSON.stringify(o));
+    assert(o.fonte >= 1, `MUI_ICON no gerador: ${o.fonte}`);
+    assert(fonte.includes("MUI_UNICON"), "MUI_UNICON no gerador");
+    ok("ícone: .ico multi-tamanho dos RT_ICON e MUI_ICON/UninstallIcon no .nsi");
+  }
+}
+
+const TOTAL = 91;
 assert.strictEqual(pass, TOTAL, `esperava ${TOTAL} testes, rodei ${pass}`);
 console.log(`\n${pass}/${TOTAL} testes passaram.`);
