@@ -2294,6 +2294,29 @@ function runPy(code, args = []) {
     ok("patch_font --scan (drift >= 1,5x e glifo ausente reportados; acento mesclado volta ao avanço da base)");
   }
 }
+// 84. textura de UI: override zera m_StreamData (atlas inline) e recusa pasta vazia
+{
+  const o = runPy([
+    "import importlib.util, json",
+    "from types import SimpleNamespace as NS",
+    "spec = importlib.util.spec_from_file_location('tx', 'scripts/unity-texture-override.py')",
+    "tx = importlib.util.module_from_spec(spec); spec.loader.exec_module(tx)",
+    "sd = NS(path='archive', offset=10, size=20)",
+    "tex = NS(m_StreamData=sd)",
+    "first = tx.inline_texture(tex)",
+    "second = tx.inline_texture(tex)",
+    "rc = tx.main(['--assets', 'nao-existe.assets', '--dir', 'temp/nao-existe-texturas', '--apply'])",
+    "print(json.dumps({'first': first, 'second': second, 'path': sd.path,",
+    "  'offset': sd.offset, 'size': sd.size, 'rc': rc}))",
+  ].join("\n"));
+  if (!o) ok("unity-texture-override (SKIP: sem python)");
+  else {
+    assert(o.first === true && o.second === false, JSON.stringify(o));
+    assert(o.path === "" && o.offset === 0 && o.size === 0, JSON.stringify(o));
+    assert(o.rc === 1, `pasta ausente deve falhar: ${JSON.stringify(o)}`);
+    ok("unity-texture-override (atlas inline idempotente, pasta de texturas obrigatória)");
+  }
+}
 // limpeza dos projetos de teste
 {
   const pmc = await import("../src/project-manager.js");
@@ -2306,6 +2329,6 @@ function runPy(code, args = []) {
       for (const d of ["gameA", "gameB", "fake-unity-proj", "scene-game", "offset-fullfile", "journal-game", "journal-game2", "scene-all-matches"]) fs.rmSync(path.join(root, "temp", d), { recursive: true, force: true });
   pmc.clearActive();
 }
-const TOTAL = 83;
+const TOTAL = 84;
 assert.strictEqual(pass, TOTAL, `esperava ${TOTAL} testes, rodei ${pass}`);
 console.log(`\n${pass}/${TOTAL} testes passaram.`);

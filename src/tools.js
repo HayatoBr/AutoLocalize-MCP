@@ -522,6 +522,7 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
   const conflitos = [];
   let idsSynced = [];
   let assetsManifestSynced = 0;
+  let uiTextures = [];
   const hasAssets = fs.existsSync(origAssets) && fs.existsSync(patchedAssets);
   if (hasAssets) args.push("--assets-orig", origAssets, "--assets-patched", patchedAssets);
   // Diff direto contra a arvore empacotada: garante resultado byte-exato.
@@ -721,6 +722,29 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
         throw new Error(`patch de fonte falhou (exit ${font.status}): ${detail}`);
       }
       fontPatched = true;
+    }
+    // Texto que está DENTRO de imagem não tem string para traduzir: prompts
+    // "Hold down [E] to pick up", "[Q] End", "to sell/revive" são texturas.
+    // `04_textures/ui/<NomeDaTexture2D>.png` substitui a textura no build com a
+    // mesma resolução e o ícone da tecla preservado.
+    const uiTexDir = path.join(ctx.dirs.baseDir, "04_textures", "ui");
+    if (fs.existsSync(uiTexDir) && fs.existsSync(resPatched) && opts.font !== false) {
+      const texJson = path.join(outDir, "ui_texture_report.json");
+      const texArgs = [path.join(PROJECT_ROOT, "scripts", "unity-texture-override.py"),
+        "--assets", resPatched, "--dir", uiTexDir, "--apply", "--json", texJson];
+      const texRun = spawnSync(pickPython(), texArgs,
+        { encoding: "utf8", cwd: PROJECT_ROOT, timeout: 20 * 60 * 1000 });
+      for (const ext of [".bak"]) fs.rmSync(resPatched + ext, { force: true });
+      if (texRun.status !== 0) {
+        const detail = ((texRun.stderr || "") + (texRun.stdout || "")).slice(-400);
+        throw new Error(`override de textura falhou (exit ${texRun.status}): ${detail}`);
+      }
+      try {
+        const parsed = JSON.parse(fs.readFileSync(texJson, "utf8"));
+        uiTextures = (parsed.applied || []).map((t) => t.name);
+      } catch {
+        uiTextures = [];
+      }
     }
     // A tabela de UI cresce (tradução maior que o original) e a fonte injeta
     // atlas inline: os offsets do .assets andam, então ele sempre viaja inteiro
@@ -991,6 +1015,7 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
       applied: a.applied || 0, unchanged: a.unchanged || 0, missed: a.missed || 0,
       alreadyTranslated: a.alreadyTranslated || 0, ids: a.ids || 0, error: a.error })),
     assetsLabelsManifestSynced: assetsManifestSynced,
+    uiTextures,
     payloadBytes: report.payload_bytes, files: (report.files || []).length, assetsDiff: hasAssets,
     fullFiles: report.full_files || [],
     message: `Patch de offsets: ${report.entries} entrada(s) em ${(report.files || []).length} arquivo(s), payload ${(report.payload_bytes / 1024).toFixed(0)} KB${(report.full_files || []).length ? ` + ${(report.full_bytes / 1048576).toFixed(0)} MB de arquivo completo (fonte)` : ""}.`,

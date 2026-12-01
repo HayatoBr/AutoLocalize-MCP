@@ -30,8 +30,9 @@ como funciona / restrição**. Universais em `core/CAPABILITIES.md`.
 ## 3. Ordem obrigatória no build de offsets
 
 1. rótulos de `.assets` (por `id`) → 2. `patch_font` (muda o tamanho do `.assets` e
-desloca offsets) → 3. rótulos de cena (`level*`) → 4. literais do DLL → 5. diff /
-`replace_file` → 6. `validate_patch`.
+desloca offsets) → 3. texturas de prompt (`04_textures/ui`, atlas inline) →
+4. rótulos de cena (`level*`) → 5. literais do DLL → 6. diff / `replace_file` →
+7. `validate_patch`.
 
 ## 4. Diagnóstico rápido
 
@@ -127,3 +128,24 @@ desloca offsets) → 3. rótulos de cena (`level*`) → 4. literais do DLL → 5
 - O emit **recusa** origem não pristina (sonda ZH × traduzido; status
   `ja-traduzido`/`duvidoso`/`irreconhecivel` → exit 3 sem manifesto); `--force`
   gera e marca `forced: true`.
+
+### 5.5 Texto desenhado na textura (prompts de interação)
+
+- `jianqi*`/`qiehuan*`/`fuhuo*` (700×180) e `jieshu*` (137×46) em
+  `resources.assets` são os avisos ao lado da tecla: "Hold down [E] to pick up",
+  "Hold down [E] to end the enemy", "to sell/revive", "[Q] End". Varrer `.assets`,
+  DLL, `TextAsset`, UITable, StreamingAssets e `level*` não acha nada: o texto está
+  **assado na imagem**.
+- Receita: exporte a `Texture2D`, recorte o ícone da tecla com folga (6 px), apague
+  o resto e redesenhe o PT em Segoe UI Light branca (contorno 1 px cinza, sombra
+  1 px), deixando 26 px de respiro de cada lado do ícone. Salve em
+  `04_textures/ui/<NomeDaTexture2D>.png` na **resolução original** — o override
+  recusa tamanho diferente.
+- `scripts/unity-texture-override.py --assets … --dir … --apply --json …` casa por
+  `m_Name`, grava `tex.image` e zera `m_StreamData` (atlas inline: sem isso o PNG é
+  ignorado, o pixel continua vindo do `.resS`, que não viaja no pacote).
+- O ícone não separa por cor/alfa (foto translúcida): meça a caixa à mão uma vez e
+  guarde no gerador — `jieshu*` `(2,48,1,45)`, variantes `pc` `(286,390,44,147)`,
+  console `(283,399,50,140)`.
+- Confira abrindo o PNG do build ao lado do original exportado (`preview` lado a
+  lado); aplicar no jogo só depois, com `restore_all` + `apply` do manifesto.

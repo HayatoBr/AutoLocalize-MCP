@@ -5,7 +5,30 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.19.2 · 28 tools · 83/83 testes**.
+> Atual: **v0.20.0 · 28 tools · 84/84 testes**.
+
+## ✅ Texto desenhado na textura dos prompts de interação — feito (v0.20.0, 28 tools, 84 testes)
+
+**Sintoma:** "Hold down [E] to pick up", "Hold down [E] to end the enemy" e
+"[Q] 结束" continuam no original com todo o resto traduzido.
+
+**Causa:** não são texto. Varredura em `resources.assets`, `sharedassets*`,
+`level*`, `TextAsset`, UITable, StreamingAssets e DLL: zero ocorrências. As frases
+estão **assadas na imagem** das `Texture2D` `jianqi`/`jianqi_en`/`jianqipc*`/
+`qiehuan*`/`fuhuo*` (700×180) e `jieshu*` (137×46).
+
+**Correção:** `04_textures/ui/<NomeDaTexture2D>.png` redesenha a textura na
+resolução original preservando o ícone da tecla (recorte com folga de 6 px,
+"Segure" / "para pegar|vender|reviver" / "[Q] Fim", Segoe UI Light branca com
+contorno e 26 px de respiro do ícone). `scripts/unity-texture-override.py` casa por
+`m_Name`, troca `tex.image` e zera `m_StreamData` (atlas inline); o
+`build_offset_patch` chama o script depois do `patch_font` e devolve `uiTextures`
+(16 texturas no Bloody Spell). Varredura dos 143 `level*` com rótulos: **0**
+rótulos/dicas ainda em inglês ou chinês.
+
+**Regra:** texto que aparece na tela mas não existe em superfície nenhuma é
+textura — exportar, redesenhar e substituir por override; não perder tempo
+caçando string.
 
 ## ✅ Varredura de fontes + fonte do menu da oficina — feito (v0.19.2, 28 tools, 83 testes)
 

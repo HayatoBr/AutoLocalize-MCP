@@ -4,14 +4,21 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-**Versão:** v0.19.2 · **28 tools MCP** · **83 testes** — os mesmos valores de
+**Versão:** v0.20.0 · **28 tools MCP** · **84 testes** — os mesmos valores de
 `package.json` e `STATUS.md`.
 
-- **28 tools MCP** (stdio) e **83 testes** locais que rodam **sem GPU**.
+- **28 tools MCP** (stdio) e **84 testes** locais que rodam **sem GPU**.
 - **Catálogos de capacidades** (v0.19.0): `core/CAPABILITIES.md` (etapa/problema →
   tool → regra) e `engines/<engine>/CAPABILITIES.md` (sintoma no jogo → script →
   restrição). É o que o agente lê ao abrir um projeto, junto do `AGENTS.md`
   enxuto e do `projects/<slug>/RESUMO.md` — histórico fica em `CHANGELOG.md`.
+- **Texto dentro de imagem** (v0.20.0): os prompts ao lado da tecla ("Hold down
+  [E] to pick up", "Hold down [E] to end the enemy", "[Q] End") não estão em
+  string nenhuma — são `Texture2D` (`jianqi*`, `qiehuan*`, `fuhuo*`, `jieshu*`) com
+  o texto desenhado. `04_textures/ui/<NomeDaTexture2D>.png` (mesma resolução,
+  ícone da tecla preservado) substitui a textura no `resources.assets` do build via
+  `scripts/unity-texture-override.py`, já chamado pelo `build_offset_patch`
+  (resultado em `uiTextures`), com o atlas inline.
 - **Varredura de fontes** (v0.19.2): `patch_font --scan` percorre todos os
   `.assets` (resources, `sharedassets*`, `level*`) e lista, por fonte, glifo
   ausente, célula vazia e acento com avanço ≥1,5× a letra base. Fonte de menu fora
@@ -117,7 +124,7 @@ reaproveita essas traduções e só manda ao Ollama o que ainda não existe.
 npm install
 # dependências Python do pipeline (PIL, OCR, download de modelos)
 tools\env\Scripts\python.exe -m pip install -r requirements.txt
-npm test      # 83 testes, sem GPU e sem ComfyUI ativo
+npm test      # 84 testes, sem GPU e sem ComfyUI ativo
 npm start     # sobe o servidor MCP (stdio: Claude Desktop / app MCP)
 ```
 

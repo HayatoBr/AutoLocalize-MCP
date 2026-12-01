@@ -6,6 +6,22 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.20.0:** **texto dentro de imagem (prompts de interação).** "Hold down [E] to
+pick up", "Hold down [E] to end the enemy", "to sell/revive" e "[Q] 结束" seguiam
+no original mesmo com o resto traduzido: não são strings. Varredura em
+`resources.assets`, `sharedassets*`, `level*`, `TextAsset`, UITable, StreamingAssets
+e `Assembly-CSharp.dll` não achou nenhuma ocorrência — as frases estão desenhadas
+nas `Texture2D` `jianqi*`, `qiehuan*`, `fuhuo*` (700×180) e `jieshu*` (137×46).
+Novo `scripts/unity-texture-override.py`: casa o PNG de
+`04_textures/ui/<NomeDaTexture2D>.png` por `m_Name`, grava `tex.image` e zera
+`m_StreamData` (atlas inline, `+1,6 MB`, o `.assets` já viaja inteiro); recusa
+tamanho diferente do original e é idempotente. O `build_offset_patch` roda o script
+sobre o `resources.assets` do build **depois** do `patch_font` e devolve
+`uiTextures` (16 texturas no Bloody Spell: "Segure [E/RT] para pegar/vender/
+reviver", "[Q] Fim"), com ícone da tecla recortado e preservado. Varredura dos `level*`
+pelo extrator de rótulos/dicas (mesmo do build): 143 cenas, **0** rótulos ainda em
+inglês/chinês. Teste 84 cobre o atlas inline idempotente e a pasta obrigatória.
+
 **v0.19.2:** **varredura de fontes e fonte do menu da oficina.** O menu da
 Oficina (títulos de Sangue) usa o TTF `迷你简雪君` em `sharedassets0.assets`, fora do
 `resources.assets`: ele não tinha `ô/ã/â/ç/õ` ("Dem nio") e guardava os acentos em
