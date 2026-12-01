@@ -6,6 +6,18 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.23.1:** **erro de slot stale deixa de bloquear o release.** O build que
+estoura o slot emite `E_INJECT_SIZE_MISMATCH`, mas o build seguinte — com
+`overflow == 0` — não fechava nada, então `build_nsis_installer` pedia
+`force: true` por causa de um erro de 29/11 que o pacote atual não reproduzia.
+Agora `build_translation_patch` emite o mesmo código como **info** com
+`auto_fixed: true` ao injetar tudo inteiro, e `validate_patch` repete a prova
+depois de reabrir o `.assets` do pacote (`mismatchedTotal == 0`, sem CJK,
+campo `overflowClosed` na resposta). Bloody Spell revalidado: 14.661/14.661
+registros injetados, 143 cenas com `overflow 0`, erro de 29/11 fechado — o
+gate roda sem `force`. Teste novo cobre os dois lados (overflow abre, build
+ajustado fecha): 89 no total.
+
 **v0.23.0:** **instalador NSIS como gate de release + créditos contínuos.**
 Distribuir o patch para a comunidade exigia explicar cópia de pastas; agora a
 29ª tool `build_nsis_installer` compila um `.exe` (NSIS 3.10, `.nsi` em

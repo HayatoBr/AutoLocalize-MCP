@@ -4,10 +4,14 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-**Versão:** v0.23.0 · **29 tools MCP** · **88 testes** — os mesmos valores de
+**Versão:** v0.23.1 · **29 tools MCP** · **89 testes** — os mesmos valores de
 `package.json` e `STATUS.md`.
 
-- **29 tools MCP** (stdio) e **88 testes** locais que rodam **sem GPU**.
+- **29 tools MCP** (stdio) e **89 testes** locais que rodam **sem GPU**.
+- **Erro de slot stale não bloqueia o release** (v0.23.1): build com
+  `overflow == 0` (e `validate_patch` ao reabrir o `.assets` do pacote) emite
+  `E_INJECT_SIZE_MISMATCH` como info com `auto_fixed: true`; o erro de um build
+  antigo fecha sozinho e `build_nsis_installer` roda sem `force`.
 - **Instalador NSIS + créditos** (v0.23.0): `build_nsis_installer` é o
   **gate final de release** — gera um `.exe` no padrão Tribo Gamer/GameVicio
   com os créditos (tradução, revisão e ferramentas de terceiro) na tela de
@@ -148,7 +152,7 @@ reaproveita essas traduções e só manda ao Ollama o que ainda não existe.
 npm install
 # dependências Python do pipeline (PIL, OCR, download de modelos)
 tools\env\Scripts\python.exe -m pip install -r requirements.txt
-npm test      # 88 testes, sem GPU e sem ComfyUI ativo
+npm test      # 89 testes, sem GPU e sem ComfyUI ativo
 npm start     # sobe o servidor MCP (stdio: Claude Desktop / app MCP)
 ```
 

@@ -2475,6 +2475,39 @@ makeNsisFixture();
   ok("instalador: compilação real, MD5 streaming e gate bloqueando erros abertos");
 }
 
-const TOTAL = 88;
+// 89. overflow de build antigo: build sem overflow fecha o E_INJECT_SIZE_MISMATCH
+{
+  const pm = await import("../src/project-manager.js");
+  const slug = `test-overflow-${process.pid}`;
+  fs.rmSync(path.join(root, "projects", slug), { recursive: true, force: true });
+  const gameDir = path.join(root, "temp", "overflow-game");
+  const dataDir = path.join(gameDir, "Game_Data");
+  fs.rmSync(gameDir, { recursive: true, force: true });
+  fs.mkdirSync(dataDir, { recursive: true });
+  const u32 = (n) => { const b = Buffer.alloc(4); b.writeUInt32LE(n); return b; };
+  const anchor = Buffer.from("UnityEngine.UI.Text");
+  const en = Buffer.from("Open the door");
+  const head = Buffer.concat([Buffer.alloc(16, 0), anchor, Buffer.alloc(8, 0)]);
+  const off = head.length + 4;
+  fs.writeFileSync(path.join(dataDir, "level9"), Buffer.concat([head, u32(en.length), en, Buffer.alloc(4, 0)]));
+  const p = pm.createProject({ name: "Overflow Build", slug, engine: "unity", gameDir, sourceLang: "en", activate: false });
+  fs.mkdirSync(p.paths.translated, { recursive: true });
+  const jsonl = path.join(p.paths.translated, "scene.jsonl");
+  const rec = (t) => JSON.stringify({ table: "level9", id: "0x" + off.toString(16).padStart(8, "0"),
+    field: "label", kind: "scene-label", source: "Open the door", translation: t });
+  fs.writeFileSync(jsonl, rec("Abrir a porta imediatamente") + "\n", "utf8");
+  const grande = tools.toolBuildPatch(null, null, "auto", slug, { inject: true });
+  assert(Array.isArray(grande.scenes) && grande.scenes[0].overflow === 1, JSON.stringify(grande.scenes));
+  const abertos = () => logger.openIssues(logger.readEvents(slug)).map((e) => e.code);
+  assert(abertos().includes("E_INJECT_SIZE_MISMATCH"), `overflow precisa abrir o erro: ${abertos().join()}`);
+  fs.writeFileSync(jsonl, rec("Abrir porta") + "\n", "utf8");
+  const ajustado = tools.toolBuildPatch(null, null, "auto", slug, { inject: true });
+  assert(ajustado.scenes[0].overflow === 0, JSON.stringify(ajustado.scenes));
+  assert(!abertos().includes("E_INJECT_SIZE_MISMATCH"), `build sem overflow precisa fechar o erro: ${abertos().join()}`);
+  fs.rmSync(gameDir, { recursive: true, force: true });
+  ok("overflow stale: build com overflow abre o erro e build ajustado fecha (auto_fixed)");
+}
+
+const TOTAL = 89;
 assert.strictEqual(pass, TOTAL, `esperava ${TOTAL} testes, rodei ${pass}`);
 console.log(`\n${pass}/${TOTAL} testes passaram.`);

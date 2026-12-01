@@ -5,7 +5,18 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.23.0 · 29 tools · 88/88 testes**.
+> Atual: **v0.23.1 · 29 tools · 89/89 testes**.
+
+## ✅ Erro de slot stale fecha sozinho — feito (v0.23.1, 29 tools, 89 testes)
+
+`build_translation_patch` emitia `E_INJECT_SIZE_MISMATCH` quando o `overflow`
+passava de zero, mas build limpo nenhum fechava o erro: `build_nsis_installer`
+seguia bloqueado (exigindo `force`) por um erro de build antigo. Agora o build
+com `overflow == 0` emite o mesmo código como **info** com `auto_fixed: true` e
+o `validate_patch` repete a prova ao reabrir o `.assets` do pacote
+(`mismatchedTotal == 0`, sem CJK, campo `overflowClosed`). Bloody Spell:
+14.661/14.661 registros injetados, 143 cenas com `overflow 0`, erro de 29/11
+fechado e gate liberado sem `force`.
 
 ## ✅ Instalador NSIS (gate de release) + créditos dinâmicos — feito (v0.23.0, 29 tools, 88 testes)
 

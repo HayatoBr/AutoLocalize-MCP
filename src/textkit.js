@@ -4,6 +4,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { PROJECT_ROOT } from "./config.js";
 import { projectContext, addNeedsReview, writeProjectStatus } from "./project-manager.js";
+import { logEvent, CODES } from "./logger.js";
 import {
   checkLiteralness,
   classifyFieldDomain,
@@ -543,6 +544,22 @@ export function toolValidatePatch(workDir, opts = {}) {
     });
     warnings.push(typed[typed.length - 1]);
   }
+  // Revalidação fecha erro de slot que sobrou de um build antigo: a auditoria
+  // reabriu o `.assets` do pacote e achou todas as strings injetadas inteiras
+  // (sem divergência e sem CJK residual). Sem isso o `E_INJECT_SIZE_MISMATCH`
+  // de um build já corrigido continuaria bloqueando o gate de release.
+  const auditClean = artifact && artifact.skipped === false && artifact.ok === true
+    && (artifact.checks?.structure?.mismatchedTotal || 0) === 0
+    && (artifact.checks?.cjk?.count || 0) === 0;
+  if (auditClean && !ctx.legacy) {
+    logEvent(ctx.slug, {
+      stage: "06_build", severity: "info", code: CODES.INJECT_SIZE_MISMATCH,
+      target: { file: artifact.auditFile || "" },
+      message: `revalidação sem overflow: ${artifact.injectedFound || 0} registro(s) injetado(s) inteiro(s),`
+        + " 0 divergência(s) no .assets — erro de slot anterior fechado.",
+      auto_fixed: true,
+    });
+  }
   // Fila unificada: entra o que exige ação humana (não informação).
   const queueable = typed.filter((i) => ["tag-mismatch", "placeholder-mismatch", "glossary-divergence", "calque", "pt-pt", "cjk-residual", "font-glyph-missing"].includes(i.kind));
   if (!ctx.legacy && queueable.length) {
@@ -555,7 +572,7 @@ export function toolValidatePatch(workDir, opts = {}) {
   const artifactFailed = artifact?.ok === false;
   return {
     ok: errors.length === 0 && !artifactFailed,
-    project: ctx.slug, checkedFiles: checked, maxGrowth,
+    project: ctx.slug,     checkedFiles: checked, maxGrowth, overflowClosed: Boolean(auditClean),
     message: errors.length || artifactFailed
       ? `${errors.length} erro(s)${artifactFailed ? " + artefato reprovado" : ""} em ${checked} arquivos.`
       : `OK: ${checked} arquivos de texto validados (${warnings.length} aviso(s)).`,

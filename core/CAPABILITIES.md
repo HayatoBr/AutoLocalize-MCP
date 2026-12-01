@@ -34,7 +34,12 @@ Para o que é específico de Unity, ver `engines/unity/CAPABILITIES.md`.
 
 `logs/events.jsonl` (append-only) é a fonte do `STATUS.md`; `logs/errors.jsonl`
 espelha `severity=error`. Evento = `{ts, project, engine, stage, severity, code,
-target, message, auto_fixed, suggested_action}`. `auto_fixed: true` fecha o erro.
+target, message, auto_fixed, suggested_action}`. `auto_fixed: true` fecha o erro
+do **mesmo `code`** (e `table`/`id`/`field` iguais; erro de superfície inteira
+fecha com evento sem esses campos). `E_INJECT_SIZE_MISMATCH` é aberto pelo build
+com `overflow > 0` e fechado pelo build com `overflow == 0` ou pelo
+`validate_patch` que reabre o `.assets` sem divergência (`overflowClosed`), então
+o gate `build_nsis_installer` roda sem `force` depois da revalidação.
 
 ## 4. Apoio (fora da linha principal)
 

@@ -1,4 +1,4 @@
-# Regras de Execução Autônoma — AutoLocalize-MCP (v0.23.0+)
+# Regras de Execução Autônoma — AutoLocalize-MCP (v0.23.1+)
 
 O usuário **não** fará revisão manual de glossário nem edição de strings: ele só
 roda o teste final dentro do jogo. Execute o pipeline abaixo do início ao fim,
@@ -242,6 +242,12 @@ corrigido".
     `missed`, `overflow`, tamanho preservado).
     `overflow > 0` = tradução maior que o slot: emite
     `E_INJECT_SIZE_MISMATCH`; encurte a string (ou promova um normalizer).
+    **Erro de slot stale fecha sozinho (v0.23.1):** build com `overflow == 0`
+    emite `E_INJECT_SIZE_MISMATCH` como **info** com `auto_fixed: true`, e o
+    `validate_patch` faz o mesmo quando reabre o `.assets` do pacote e acha
+    todas as strings injetadas inteiras (`mismatchedTotal == 0`, `cjk == 0`,
+    campo `overflowClosed` na resposta). Sem isso um erro de build antigo
+    exigiria `force: true` no gate de release mesmo com o pacote limpo.
     `missed > 0` em todas as cenas = os arquivos do jogo já foram patchados
     antes (o injetor casa o texto de origem no offset); sem os originais
     (`Steam → Verificar integridade`) não há o que reinjetar.
@@ -438,7 +444,7 @@ auto_fixed, suggested_action}` e `stage` ∈ `01_extract | 02_glossary |
 | `E_CJK_RESIDUAL` | caractere/pontuação chinesa no texto traduzido |
 | `E_FIELD_DIVERGENCE` | `description` e `detail` do mesmo `id` divergem |
 | `E_ALIAS_DRIFT` | termo do glossário aparece com variante não canônica |
-| `E_INJECT_SIZE_MISMATCH` | tradução maior que o slot do `.assets` |
+| `E_INJECT_SIZE_MISMATCH` | tradução maior que o slot do `.assets` (fechado por build/`validate_patch` sem overflow, `auto_fixed`) |
 | `W_STALE_PATCH` | regra declarativa sem ocorrências (obsoleta) |
 | `W_FONT_MISSING_GLYPH` | fonte do jogo não cobre acento usado |
 | `W_FONT_METRIC_DRIFT` | acento presente com `advance`/`vert.x` de célula CJK (espaço no meio da palavra) |
@@ -447,3 +453,9 @@ auto_fixed, suggested_action}` e `stage` ∈ `01_extract | 02_glossary |
 | `I_UI_TEXTURE_OVERRIDE` | `04_textures/ui/*.png` substituiu `Texture2D` de prompt (`uiTextures`) |
 
 `auto_fixed: true` fecha o erro correspondente (`openErrors` do `STATUS.md`).
+O evento que fecha precisa ter **o mesmo `code`** e o mesmo alvo de chave
+(`table`/`id`/`field`); erros de superfície inteira (ex.:
+`E_INJECT_SIZE_MISMATCH`, `file` no `target`) fecham com evento sem
+`table`/`id`/`field`. Depois de revalidar o build, confira
+`openIssues(readEvents(slug))` vazio antes de rodar `build_nsis_installer`
+(sem `force`).

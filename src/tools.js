@@ -417,6 +417,16 @@ function buildStructuredPackage(ctx, values, opts = {}) {
       message: `${injection.overflow} string(s) maior(es) que o slot original — o .assets preserva o tamanho e essas ficariam truncadas.`,
       suggested_action: "Encurtar a tradução (translate_texts) ou promover um normalizer_patch para o padrão problemático.",
     });
+  } else if (injection.ran) {
+    // Build sem overflow fecha o erro de slot de um build anterior: sem isso o
+    // erro fica aberto para sempre e o gate de release (`build_nsis_installer`)
+    // exigiria `force: true` mesmo com o pacote atual limpo.
+    logEvent(ctx.slug, {
+      stage: "06_build", severity: "info", code: CODES.INJECT_SIZE_MISMATCH,
+      target: { file: patchedFile || "" },
+      message: `nenhuma string maior que o slot no build atual (${injected} registro(s) injetado(s) inteiro(s)) — erro de overflow anterior fechado.`,
+      auto_fixed: true,
+    });
   }
   fs.writeFileSync(path.join(buildDir, "build_manifest.json"), JSON.stringify(manifest, null, 1), "utf8");
 
