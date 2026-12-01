@@ -42,3 +42,76 @@ desloca offsets) → 3. rótulos de cena (`level*`) → 4. literais do DLL → 5
 | `overflow` | slot menor que a tradução: encurtar + `promote_fix` para o padrão |
 | Acento com vão/ausente | `validate_patch` → `fontMetricDrift`/`fontCoverage`: bitmap ou TTF? rodar `patch_font` |
 | `pendingNotInjected` | `injected: false` no manifesto: ver se é `replace_file` (confere MD5) ou superfície sem leitor |
+
+## 5. Detalhes por superfície (o porquê das regras)
+
+### 5.1 Rótulo `UILabel` dentro de `.assets` (prefab)
+
+- Lê os `03_translated/*.jsonl` cuja `table` termina em `.assets` e injeta por
+  **`id`** (offset da extração), não por texto — `--all-matches` num `.assets` de
+  767 MB atingiria textos iguais em tabelas de outro idioma.
+- Roda **antes** do `patch_font`: o atlas embutido muda o tamanho do objeto de
+  fonte e desloca todos os offsets seguintes.
+- Exige `sizePreserved` e `overflow == 0`; marca o registro no
+  `build_manifest.json` (`injected: true`, `injectedBy: offset_patch`) e emite
+  `I_ASSETS_LABELS`.
+- A auditoria lê as listas de opções (`photo_option_lists`) dos `path_id` citados,
+  procura o slot pelo texto da tradução (`slot_by_text`, com `file_paths` cobrindo
+  `.assets` e `level*`) quando o offset envelheceu e, com `--sync-manifest`,
+  promove `injected: false` → `true` quando o binário comprova o texto
+  (`structure.syncedInjected`). Isso zera `pendingNotInjected` sem fingir injeção:
+  opção do Modo Foto com PT igual à origem nunca teve o que reescrever.
+
+### 5.2 Acento: glifo ausente x métrica de célula CJK
+
+- **Bitmap** (`m_CharacterRects` + `Texture2D`): a fonte asiática pode registrar o
+  acentuado com célula vazia (glifo "presente" sem pixel) ou desenhá-lo com
+  `advance`/`vert.x` de célula CJK — abre vão ("Ess ê ncia") ou buraco ("Dem nio").
+- **TTF** (`m_FontData`): `hmtx` guarda `á é í ó ú`/`à ê ü` com avanço de 1 em
+  (~2× o da letra base) e bearing deslocado; o glifo sai centrado na célula
+  ("atr á s", "fam í lia", "Disc í pulo"). `ã/â/ç` costumam já estar em 0,5 em —
+  por isso só parte dos acentuados quebra.
+- **Correção** (`patch_font --rebuild-accents`, ou `project.json:
+  fontRebuildAccents`): bitmap tem o glifo redesenhado com a métrica da base;
+  TTF tem o contorno deslocado pelo delta do bearing e o `hmtx` reescrito
+  (`normalize_ttf_metrics`). Idempotente. Só entra acento que avança **≥1,5×** a
+  base: bearing próprio de fonte latina (Arial `í` 569 x `i` 455) é desenho, não
+  defeito.
+- **Defeitos já corrigidos no injetor** (v0.18.1): célula vazia contava como
+  presente (agora a tinta é medida, `blank` no relatório); `uv.y` gravado espelhado
+  (`H - (y + h)`) punha o glifo fora da célula (correto: `H - y` + altura negativa);
+  atlas estreito recebia tudo numa linha e `uv.x` passava de 1 (empacotador quebra
+  linha, `layout_rows`). O atlas modificado é **embutido** no `.assets`
+  (`inline_texture` zera `m_StreamData`), porque o `.resS` (3,8 GB) não viaja no
+  pacote.
+- **`fontExtraAssets`** (`project.json`): nem toda `Font` mora no `resources.assets`
+  — Bloody Spell tem `LUBIANJIANTI_big26` (menu) e `load` (carregamento) em
+  `sharedassets1/2.assets`. Cada arquivo listado é copiado do pristino, recebe
+  `patch_font` e viaja inteiro (`--full-file`), porque o atlas embutido muda o
+  tamanho.
+- **`validate_patch`** mede presença (`fontCoverage`) **e** métrica
+  (`accent_metric_drift` → `artifact.fontMetricDrift`, issue `font-metric-drift` /
+  `W_FONT_METRIC_DRIFT`); glifo presente com métrica errada não passa mais.
+
+### 5.3 Tabela de UI `zh`/`en`/`ja` no `resources.assets`
+
+- Layout: `[u32 len][chave][pad4][0][0][count]` + strings `u32 len + utf8 + pad4`.
+  Com o jogo em inglês, traduzir só a coluna ZH não muda a tela.
+- `scripts/unity-l10n-table.py dump|apply --column 1` a partir de
+  `05_review/ui_table_pt.json` (mapa **do projeto**). A reescrita preserva o
+  tamanho do objeto (padding), então a coluna pode crescer sem deslocar offsets —
+  não abreviar (`Contr.`, `Inim.`) para caber. Chave sem tradução fica em inglês.
+
+### 5.4 Literais do `Assembly-CSharp.dll` (heap `#US`)
+
+- Dicas de carregamento (`Tip: …`), popup de sync e atalhos (`' Next`/`' End`) são
+  literais C# UTF-16; `scripts/unity-dll-strings.py list|apply` reescreve no
+  **mesmo tamanho** (o `ldstr` é offset absoluto: crescer desloca todos os
+  seguintes; a sobra vira espaço) a partir de `05_review/dll_strings_pt.json`, e
+  `apply` recusa tradução mais longa e confere relendo (`verify`).
+- O `build_offset_patch` copia o DLL pristino, aplica o mapa no build e roda
+  `patch_font` no `.assets` (o atlas inline faz o arquivo crescer ~79 MB e ele
+  viaja inteiro como `replace_file`).
+- O emit **recusa** origem não pristina (sonda ZH × traduzido; status
+  `ja-traduzido`/`duvidoso`/`irreconhecivel` → exit 3 sem manifesto); `--force`
+  gera e marca `forced: true`.

@@ -5,7 +5,19 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.19.0 · 28 tools · 82/82 testes**.
+> Atual: **v0.19.1 · 28 tools · 82/82 testes**.
+
+## ✅ AGENTS.md sem detalhe de engine — feito (v0.19.1, 28 tools, 82 testes)
+
+- O protocolo ficou só com as regras de ordem, tamanho e veredito do build;
+  o porquê por superfície (rótulo `UILabel` no `.assets`, acento bitmap/TTF e
+  métrica de célula CJK, `fontExtraAssets`, tabela `zh/en/ja`, literais do DLL)
+  foi para `engines/unity/CAPABILITIES.md` §5, com ponteiro em cada item
+  (19b-quater, 19b-quinquies, 19c, 19d, 20, 21). §2 e §6 também perderam
+  detalhe de layout/medição.
+- Nada de permanente saiu: as 7 etapas, a ordem do build, Git, sincronização de
+  docs (4 arquivos + `package.json`) e `project_journal` com `scope` seguem no
+  arquivo. `AGENTS.md` 468 → 390 linhas; catálogo da engine 44 → 117.
 
 ## ✅ Catálogo de capacidades + `scope` no diário + docs enxutos — feito (v0.19.0, 28 tools, 82 testes)
 

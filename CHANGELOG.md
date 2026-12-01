@@ -6,6 +6,17 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.19.1:** **AGENTS.md sem repetição de detalhe de engine.** O protocolo
+carregava o porquê de cada superfície Unity (19b-quater a 19d, métrica de acento,
+`fontExtraAssets`), duplicando o que o catálogo da engine já descrevia. Os blocos
+viraram regras curtas com ponteiro para `engines/unity/CAPABILITIES.md` §5 (nova
+seção com layout de tabela `zh/en/ja`, heap `#US`, defeitos de atlas já
+corrigidos, TTF x bitmap e `fontExtraAssets`); §2 e §6 perderam o detalhe de
+layout e a medição do painel. Nenhuma regra permanente saiu: 7 etapas, ordem
+19b-quater → `patch_font` → cena → DLL, Git, sincronização dos 4 docs +
+`package.json` e `project_journal(scope)` continuam. 468 → 390 linhas; `npm test`
+82/82.
+
 **v0.18.8:** acento com **métrica de célula CJK no TTF embutido**. A intro e o
 diálogo do Bloody Spell usam a fonte TTF `simkai` (embutida no `resources.assets`,
 `m_FontData`, sem `m_CharacterRects`): nela `á é í ó ú`/`à ê ü` estão na `hmtx` com

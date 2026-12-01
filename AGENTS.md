@@ -1,4 +1,4 @@
-# Regras de Execução Autônoma — AutoLocalize-MCP (v0.19.0+)
+# Regras de Execução Autônoma — AutoLocalize-MCP (v0.19.1+)
 
 O usuário **não** fará revisão manual de glossário nem edição de strings: ele só
 roda o teste final dentro do jogo. Execute o pipeline abaixo do início ao fim,
@@ -113,21 +113,15 @@ corrigido".
    recomendados (`unity-extract-all.py` com `--ui-lang`, `raw-strings-sweep.py`,
    `extract_archive` quando houver container), gravando registros canônicos
    `{table, id, field, node, source, pivot, kind}` em `01_extracted/`.
-   O passo de `level*` leva **`--scene-labels`**: os rótulos de `UILabel`
-   serializados na cena (`u32 + utf-8`, fora de `TextAsset`/`MonoBehaviour`)
-   saem como `table=<cena>`, `id=0x<offset>`, `field=label`, `kind=scene-label`
-   — sem isso o build seguinte perde as dicas de tutorial/tela. A mesma
-   varredura pega as **dicas de carregamento** gravadas no slot das cenas
-   (texto `zh` com prefixo `提示`, `kind=loading-tip`, mesmo `table`/`id`/
-   `field`); `--no-tips` desliga só elas. O build as reinjeta pelo mesmo
-   caminho (`03_translated/loading_tips.jsonl` → slot com padding), então um
-   build do zero não perde a tradução das dicas.
-   Os `MonoBehaviour` que **não** são tabela chave→idioma passam por
-   `photo_option_lists.find_lists`: listas de opções no formato
-   `u32 + utf-8 + padding4 + 12 bytes` (Modo Foto: poses/danças/músicas, filtros,
-   cores) saem como `table=<MonoBehaviour>`, `id=<path_id>:0x<offset>`,
-   `field=option`, `kind=photo-option` — objeto que é `UITable` é ignorado (as
-   linhas têm a mesma forma e já saem por `monobehaviour_table`).
+   O passo de `level*` leva **`--scene-labels`**: rótulos `UILabel` serializados
+   na cena (`kind=scene-label`, `table=<cena>`, `id=0x<offset>`, `field=label`)
+   e as **dicas de carregamento** (`kind=loading-tip`; `--no-tips` desliga só
+   elas), que o build reinjeta pelo mesmo caminho
+   (`03_translated/loading_tips.jsonl` → slot com padding). Sem isso o build
+   seguinte perde dicas de tutorial/tela. Listas de opções em `MonoBehaviour`
+   que **não** são tabela chave→idioma saem como `kind=photo-option`
+   (`photo_option_lists`). Formato e restrição de cada superfície:
+   `engines/<engine>/CAPABILITIES.md`.
 6. `extraction_coverage(gameDir, jsonlFiles, projectSlug)` — 100% ou órfãos;
    órfãos emitem `E_EXTRACT_TRUNCATED` (erro aberto) e **bloqueiam** a tradução
    até o sweep resolver.
@@ -214,9 +208,7 @@ corrigido".
     a **largura visível** (ideograma = 2, latino = 1, sem tags/`\n`/prefixo) com o
     orçamento medido de `core|engines/<engine>|05_review/qa_limits.json`
     (`maxColumns` = total, `maxLineColumns` = só palavra que não quebra) —
-    Bloody Spell: painel `tishikuang`
-    640×244 px, avanço 12,76 px, passo de linha 35 px ⇒ 50 colunas por linha ×
-    6 linhas = 300. Sem slot medido, cai no fallback 1,6x latino / 2,2x CJK.
+    exemplo medido (Bloody Spell: 50 colunas × 6 linhas = 300): `CHANGELOG.md`. Sem slot medido, cai no fallback 1,6x latino / 2,2x CJK.
 17. Para cada `error`: **promova a causa**, não a string isolada.
     - padrão de texto recorrente → `promote_fix(fixType: "normalizer_patch")`
       (calcula `expected_hits` e grava na camada certa);
@@ -232,6 +224,11 @@ corrigido".
     itens aprovados viram `05_review/resolved.jsonl`.
 
 ## 7. Build Nativo, Auditoria Pós-Build e Entrega
+
+> Regra universal do build + ponteiro: o comportamento por superfície
+> (TextAsset, `UITable`, cena, dicas, Modo Foto, `.assets`, DLL, fontes) está
+> em `engines/<engine>/CAPABILITIES.md`; aqui ficam só as regras de ordem,
+> tamanho e veredito.
 
 19. `build_translation_patch(projectSlug)` — aplica patches, reinjeta
     nativamente `TextAsset` (XML compacto, tamanho/offsets preservados) e a
@@ -318,112 +315,37 @@ corrigido".
     - **`missed` separado por causa.** `alreadyTranslated` = origem fora da cena e
       tradução já no slot (build repetido sobre cena traduzida); `missed` fica só
       com `notFound`, que é perda de verdade.
-19b-quater. **Rótulos UILabel de prefab no `.assets` (v0.18.7).** Os rótulos
-    `UILabel` que não moram em cena (`level*`) e sim dentro de um `.assets`
-    (`kind=assets-ui`, 106 no Bloody Spell/Modo Foto) ficavam `injected: false`
-    no manifesto para sempre. Agora o `build_offset_patch` os injeta também:
-    - lê os `03_translated/*.jsonl` cuja `table` termina em `.assets` e injeta por
-      **`id`** (offset da extração), não por texto — `--all-matches` num `.assets`
-      de 767 MB atingiria textos iguais em tabelas de outro idioma;
-    - roda **antes** do `patch_font`, porque o atlas embutido muda o tamanho do
-      objeto de fonte e desloca todos os offsets seguintes;
-    - exige `sizePreserved` e `overflow == 0`; no fim marca os registros no
-      `build_manifest.json` (`injected: true`, `injectedBy: offset_patch`) e emite
-      `I_ASSETS_LABELS`.
-    A auditoria acompanha: lê as **listas de opções** (`photo_option_lists`) dos
-    `path_id` citados no manifesto, procura slot de `.assets` pelo texto da
-    tradução (`slot_by_text`) quando o offset do manifesto envelheceu (`file_paths`
-    cobre `.assets` e `level*`) e, com `--sync-manifest`, promove
-    `injected: false` → `true` quando o binário comprova o texto
-    (`structure.syncedInjected`). Isso zera `pendingNotInjected` sem fingir
-    injeção: as opções do Modo Foto têm PT igual à origem e nunca tiveram o que
-    reescrever — a auditoria é que não relia a superfície.
-19b-quinquies. **Acento com célula CJK no TTF embutido (v0.18.8).** Nem todo texto
-    acentuado do jogo vem de fonte bitmap: a intro e o diálogo do Bloody Spell usam
-    o TTF `simkai` (dentro do `resources.assets`, `m_FontData`). Fonte chinesa
-    guarda `á é í ó ú`/`à ê ü` em **1 em** (~2× o avanço de `a`) com bearing
-    deslocado; o glifo é desenhado centrado na célula e a palavra abre vão dos dois
-    lados (`atr á s`, `fam í lia`, `Disc í pulo`). `ã/â/ç` já vêm em 0,5 em — é por
-    isso que só parte dos acentuados quebra. Diagnóstico: `hmtx` do acentuado
-    contra a letra base (`ttf_accent_drift`, no relatório do `patch_font` como
-    `metricDrift`). Correção: `patch_font` com `--rebuild-accents` move o contorno
-    do acentuado pelo delta do bearing e reescreve o `hmtx` para o
-    avanço/bearing da base (`normalize_ttf_metrics`, `fixedMetrics` no relatório),
-    idempotente. Regra: só entra acento que avança **≥1,5×** a base — bearing
-    próprio de fonte latina (Arial `í` 569 x `i` 455) é desenho, não defeito, e
-    não pode ser reescrito. Antes de culpar o build, conferir se o texto no
-    binário está certo (é) e se a fonte do texto é bitmap (`m_CharacterRects`) ou
-    TTF (`m_FontData`).
-19c. **Tabela de UI do `.assets` (menu/opções/minigames).** Boa parte do que o
-    jogador vê fora do diálogo não é `TextAsset` nem rótulo de cena: é uma
-tabela `MonoBehaviour` serializada no `resources.assets`, com uma string por
-idioma (`zh`/`en`/`ja`; layout `[u32 len][chave][pad4][0][0][count]` + strings
-`u32 len + utf8 + pad4`). Com o jogo em inglês, traduzir só a coluna ZH não
-muda nada na tela. `scripts/unity-l10n-table.py` lê (`dump`) e reescreve
-(`apply --column 1`) essa tabela a partir de
-`05_review/ui_table_pt.json` (chave → PT); o `build_offset_patch` aplica o mapa
-sobre `06_build/patch/<Data>/resources.assets` antes do diff, e a reescrita
-    **preserva o tamanho do objeto** (padding) para não deslocar os offsets das
-demais tabelas. Chave sem tradução no mapa continua em inglês; não abrevie
-    (`Contr.`, `Inim.`) para caber — a coluna cresce sem deslocar nada porque a
-    reescrita recria o objeto e a árvore é comparada inteira no emit. Sangue do
-    patch: `Oficina`, `Ajustes`, `Ranking`, `Entrar`, `Controles`, `Inimigo`.
-19d. **Literais do `Assembly-CSharp.dll` + fontes no mesmo pacote.** Três
-    superfícies ficavam fora de `TextAsset`/tabela/rótulo de cena: as 11 dicas da
-    tela de carregamento (`Tip: …`), o popup `Archive sync succeeded!` e os
-    atalhos do tutorial (`' Next`/`' End`) são literais C# em UTF-16 no heap
-    `#US` da metadata; e o atlas bitmap do jogo não tem `â ã ç ô õ`, com os
-    acentos existentes na célula CJK ("Essê ncia", "Dem nio").
-    `scripts/unity-dll-strings.py list|apply` reescreve os literais **no mesmo
-    tamanho** (o token `ldstr` é offset absoluto no `#US`, então crescer
-    deslocaria todos os seguintes; a sobra vira espaço) a partir de
-    `05_review/dll_strings_pt.json`; `apply` recusa tradução mais longa e confere
-    relendo o arquivo (`verify`). O `build_offset_patch` copia o DLL **pristino**
-    para `06_build/_backup_jogo_original/Managed/`, aplica o mapa no build e roda
-    `patch_font` sobre `06_build/patch/<Data>/resources.assets` (com o `.resS`
-    ao lado, removido depois). Como o atlas bitmap passa a ser inline, o
-    `resources.assets` cresce (~79 MB no Bloody Spell) e vai **inteiro** em
-    `files/` como `replace_file` — um diff por trecho viraria o arquivo todo.
-    O emit **recusa** origem não pristina (sonda de amostras ZH × traduzidas no
-    `.assets`; status `ja-traduzido`/`duvidoso`/`irreconhecivel` → exit 3, sem
-    manifesto), porque backup de jogo já patchado gera patch inútil para quem tem
-    o original. `--force` gera mesmo assim e marca `forced: true` no relatório.
-    **Atlas (v0.18.1) — três defeitos que faziam o acento sumir em jogo**
-    ("Dem nio", "Essê ncia"): (1) `CharacterInfo` existente com **célula vazia**
-    no atlas contava como glifo presente; agora toda célula é medida pela tinta e
-    vazia entra na injeção (`blank` no relatório); (2) `uv.y` era gravado
-    espelhado (`H - (y + h)`) e o glifo caía fora da célula — o correto é
-    `H - y` com altura negativa; (3) atlas estreito (256 px) recebia todos os
-    glifos numa linha e `uv.x` passava de 1 — o empacotador quebra linha
-    (`layout_rows`). O atlas modificado é **embutido** no `.assets`
-    (`inline_texture` zera `m_StreamData`), porque ele mora no
-    `resources.assets.resS` (3,8 GB), que não viaja no pacote: injetar no
-    `.resS` copiado e apagá-lo no fim era o que deixava o glifo sem pixel.
-    `--rebuild-accents` (ou `project.json: fontRebuildAccents`) redesenha os
-    acentuados já existentes que vieram da célula CJK; o build do projeto lê
-    essa flag sozinho.
-    **Outros `.assets` com fonte (v0.18.2):** nem toda `Font` mora no
-    `resources.assets`. Bloody Spell tem `LUBIANJIANTI_big26` (menus) e `load`
-    (tela de carregamento) em `sharedassets1/2.assets`, com á de avanço 26 vs 14
-    e **ã inexistente** — era o que ainda abria "Ess ê ncia" / "Dem nio" depois
-    do conserto do `resources.assets`. `project.json: fontExtraAssets` lista
-    esses arquivos: o `build_offset_patch` copia o pristino, roda `patch_font`
-    (com `--rebuild-accents`) e entrega o `.assets` inteiro (`--full-file`),
-    porque o atlas embutido muda o tamanho do arquivo.
+19b-quater. **Rótulos `UILabel` de prefab no `.assets`** (`kind=assets-ui`, ex.:
+    Modo Foto) são injetados pelo `build_offset_patch` por **`id`** e **antes** do
+    `patch_font` (o atlas muda o tamanho do objeto e desloca offsets), exigindo
+    `sizePreserved` e `overflow == 0`; o manifesto marca `injected: true`
+    (`I_ASSETS_LABELS`) e a auditoria promove `injected: false` → `true` quando o
+    binário comprova o texto. Detalhe/limites: catálogo da engine, §5.1.
+19b-quinquies. **Acento com vão sem o build ter culpa.** Fonte CJK — bitmap
+    (`m_CharacterRects`) **ou** TTF (`m_FontData`) — pode guardar o acentuado com
+    avanço de célula (1 em) e bearing deslocado; o glifo sai centrado e a palavra
+    abre vão (`atr á s`, `Ess ê ncia`). Antes de encurtar string: `patch_font` +
+    `validate_patch` (`fontMetricDrift`/`fontCoverage`); só entra acento que avança
+    ≥1,5× a base e fonte latina não é tocada. Detalhe/causas: catálogo, §5.2.
+19c. **Tabela de UI do `.assets`** (`zh`/`en`/`ja` com o jogo em inglês): traduzir
+    só a coluna ZH não muda a tela — use `scripts/unity-l10n-table.py` com
+    `05_review/ui_table_pt.json` (mapa **do projeto**). A reescrita preserva o
+    tamanho do objeto, então não abrevie para caber. Layout: catálogo, §5.3.
+19d. **Literais do `Assembly-CSharp.dll`** (dicas de carregamento, popup de sync,
+    atalhos): reescrever **no mesmo tamanho** (`scripts/unity-dll-strings.py` +
+    `05_review/dll_strings_pt.json`), senão os `ldstr` seguintes deslocam. O emit
+    recusa origem não pristina e o `.assets` que cresce viaja inteiro
+    (`replace_file`). Detalhe: catálogo, §5.4.
+
 20. **`validate_patch(projectSlug)` depois do build** — reextrai o `.assets`
     empacotado e confirma contagem/estrutura, ausência de CJK e cobertura de
     glifos (`ç ã õ á é …`) nos arquivos de fonte do jogo
     (`W_FONT_MISSING_GLYPH` quando faltar, com `suggestedAction` recomendando a
     tool de correção).
-    **Métrica dos acentuados (v0.18.3):** o mesmo `validate_patch` mede
-    `advance`/`vert.x` de cada acentuado contra a letra base nas fontes bitmap
-    do `.assets` empacotado (`accent_metric_drift`, a mesma regra do
-    `patch_font`) e devolve `artifact.fontMetricDrift`
-    (`status`, `fonts`, `drift`, `sample`, `suggestedAction`). Acento com
-    célula CJK vira a issue `font-metric-drift` → evento
-    `W_FONT_METRIC_DRIFT` (aviso: o texto está certo, o desenho não —
-    "Ess ê ncia"), com receita de `patch_font`; glifo presente mas métrica
-    errada deixava de ser pego porque `fontCoverage` só olhava presença.
+    **Métrica dos acentuados:** o mesmo `validate_patch` mede
+    `advance`/`vert.x` contra a letra base e devolve
+    `artifact.fontMetricDrift` (issue `font-metric-drift` →
+    `W_FONT_METRIC_DRIFT`, com receita de `patch_font`). Detalhe: catálogo, §5.2.
 21. **Glifo ausente = `patch_font` imediato, sem pausar.** Desde a v0.17.0 o
     `build_offset_patch` já roda `patch_font` sobre o `.assets` do build (é o que
     põe `â ã ç ô õ` e a métrica da letra base no pacote entregue); rode a tool
@@ -432,10 +354,9 @@ demais tabelas. Chave sem tradução no mapa continua em inglês; não abrevie
     (issue `font-glyph-missing`), rode `patch_font(projectSlug)` — a tool chama
     `scripts/unity-patch-font.py`, injeta os acentos nas fontes do jogo (TTF
     embutida, `Font` bitmap ou TMP com `includeTmp: true`) e grava o `.assets`
-    patchado **só** em `06_build/` (nunca no `gameDir`). Antes de injetar, a tool realinha
-    `advance`/`vert.x` de todo acento já presente ao da letra base e faz o
-    glifo novo nascer com essa métrica em vez da do doador (`fixedMetrics` no
-    relatório/evento), então repetir o build não desfaz o ajuste. Reexecute
+    patchado **só** em `06_build/` (nunca no `gameDir`). A tool realinha a métrica
+    da letra base antes de injetar (`fixedMetrics`), então repetir o build não
+    desfaz o ajuste. Reexecute
     `validate_patch` para confirmar cobertura completa; se `stillMissing`
     persistir, passe `donorFont` com uma `.ttf`/`.otf` que tenha os glifos e
     repita — só então registre a limitação (SDF multi-channel customizado ou
