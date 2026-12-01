@@ -150,6 +150,10 @@ desloca offsets) → 3. texturas de prompt (`04_textures/ui`, atlas inline) →
 - `scripts/unity-texture-override.py --assets … --dir … --apply --json …` casa por
   `m_Name`, grava `tex.image` e zera `m_StreamData` (atlas inline: sem isso o PNG é
   ignorado, o pixel continua vindo do `.resS`, que não viaja no pacote).
+- Família pequena (137×46) de aviso de tecla: `xiayiju*`/`jieshu*` ("Next"/
+  "End"/"下一句"/"结束"). A palavra começa **colada** na tecla: o recorte do ícone
+  leva 6 px de folga à esquerda mas **1 px à direita**, senão sobra um pedaço do
+  glifo original ao lado da tecla.
 - O ícone não separa por cor/alfa (foto translúcida): meça a caixa à mão uma vez e
   guarde no gerador — `jieshu*` `(2,48,1,45)`, variantes `pc` `(286,390,44,147)`,
   console `(283,399,50,140)`.
