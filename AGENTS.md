@@ -409,15 +409,24 @@ corrigido".
     fontes do próprio `.assets` como doador de reserva (ARIAL), reescreve glifo
     vazio já existente no alvo (`glyphSources`) e reporta `emptyGlyphs`. Se todas
     as fontes falharem, a fonte original é preservada — nunca grava célula vazia.
-    **Fonte sempre do pristino, sem dobrar atlas, idempotente (v0.27.1):** o
+    **Fonte sempre do pristino, sem dobrar atlas, idempotente (v0.27.2):** o
     `06_build/patch` sobrevive entre builds, e rodar `patch_font` em cima do
     `.assets` já patchado reinjetava os mesmos acentos e **dobrava/duplicava** o
     atlas bitmap (2048×2048 → 2048×4096 com a imagem original nas duas metades),
     deixando todo texto daquelas fontes invisível — foi assim que o painel do
-    Modo Foto ficou em branco. O `build_offset_patch` passa
-    `--reset-from <_backup_jogo_original>` nos dois caminhos de fonte: só `Font` e
-    os `Texture2D` de atlas voltam ao original (tabela de UI e rótulos já
-    traduzidos do arquivo ficam). Sem folga no atlas o injetor **recusa** o glifo
+    Modo Foto ficou em branco. O `build_offset_patch` **nunca patcheia o arquivo
+    do build**: copia o `resources.assets` do `_backup_jogo_original` para
+    `06_build/font_src/` (com o `.resS` do jogo, uma vez), roda o `patch_font`
+    com `--out-dir 06_build/font_out` e usa **esse resultado como base** do
+    `06_build/patch` — os `TextAsset`/tabela traduzidos voltam por cima
+    (`unity-textasset-patch.py --src font_out --out <patch>`, insumo em
+    `06_build/injection_values.json`) e só então vêm a tabela de UI, os rótulos e
+    as texturas. Fonte extra (`fontExtraAssets`) é recopiada do backup antes de
+    patchear. Não se reescreve `Font`/`Texture2D` dentro do mesmo
+    `SerializedFile`: o typetree do UnityPy lê do buffer do arquivo, então
+    `set_raw_data` não aparece na leitura seguinte (o reset em memória reportava
+    `ok` e o atlas continuava dobrado — `reset_fonts_from_pristine` agora relê e
+    devolve `verified`/`divergentes`). Sem folga no atlas o injetor **recusa** o glifo
     (`noRoom` no relatório) em vez de crescer; `--allow-resize` é opção e, ao
     crescer, confere com tinta se as UVs antigas continuam em cima do desenho
     (`uvMap`: `scale`/`shift`) — sem tinta em nenhuma convenção, descarta o

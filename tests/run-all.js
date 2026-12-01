@@ -2658,8 +2658,8 @@ makeNsisFixture();
   assert(pySrc.includes("allow_resize: bool = False"), "crescer o atlas nao pode ser o padrao");
   assert(pySrc.includes('"noRoom"'), "relatorio precisa dizer o que nao coube");
   assert(pySrc.includes("def reset_fonts_from_pristine"), "precisa resetar Font/atlas do pristino");
-  assert((toolsSrc.match(/--reset-from/g) || []).length >= 2,
-    "os dois caminhos de fonte do build precisam de --reset-from");
+  assert(!toolsSrc.includes("--reset-from resOrig") && !toolsSrc.includes("--reset-from origFile"),
+    "o build nao pode depender de reescrever objeto no mesmo SerializedFile");
   const o = runPy([
     "import importlib.util, json",
     "spec = importlib.util.spec_from_file_location('pf', 'scripts/unity-patch-font.py')",
@@ -2673,6 +2673,29 @@ makeNsisFixture();
   }
 }
 
-const TOTAL = 93;
+// 94. build: patch_font roda em copia pristina e o resultado vira a base do .assets
+{
+  const toolsSrc = fs.readFileSync(path.join(root, "src", "tools.js"), "utf8");
+  const iFn = toolsSrc.indexOf("export function toolBuildOffsetPatch");
+  assert(iFn > 0, "toolBuildOffsetPatch precisa existir");
+  const corpo = toolsSrc.slice(iFn);
+  const iSrc = corpo.indexOf('"font_src"');
+  const iOut = corpo.indexOf('"font_out"');
+  const iRe = corpo.indexOf("reinjecao de texto sobre a base pristina");
+  assert(iSrc > 0 && iOut > 0, "o build precisa de font_src (pristino) e font_out (resultado)");
+  assert(corpo.includes('"--assets", baseFile') && corpo.includes('"--out-dir", fontOutDir'),
+    "o patch_font roda na copia pristina e escreve em font_out");
+  assert(iRe > 0 && iRe > iOut && iRe > iSrc,
+    "a base pristina+glifos precisa receber o texto traduzido antes do resto");
+  assert(corpo.includes('"--src", fontOut'),
+    "os TextAssets precisam ser reinjetados a partir da base de fonte");
+  assert(!/unity-patch-font\.py"[\s\S]{0,600}resPatched/.test(corpo),
+    "patch_font nao pode rodar sobre o .assets do patch tree");
+  assert(!/unity-patch-font\.py"[\s\S]{0,600}patchedFile, "--out-dir", path\.dirname\(patchedFile\)[\s\S]{0,80}--reset-from/.test(corpo),
+    "fonte extra nao pode ser patcheada no lugar");
+  ok("build: patch_font em copia pristina e resultado como base (.assets)");
+}
+
+const TOTAL = 94;
 assert.strictEqual(pass, TOTAL, `esperava ${TOTAL} testes, rodei ${pass}`);
 console.log(`\n${pass}/${TOTAL} testes passaram.`);

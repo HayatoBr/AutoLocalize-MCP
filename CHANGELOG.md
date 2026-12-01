@@ -6,6 +6,22 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.27.2:** **`patch_font` roda numa cópia pristina e o resultado vira a base do
+`.assets`.** O `--reset-from` da v0.27.1 não bastava: `set_raw_data` alimenta só a
+escrita, o typetree do UnityPy continua lendo o objeto pelo buffer do arquivo, e
+o reset reportava `ok` enquanto o atlas seguia dobrado (`verified 8/15`, com
+`font_small` em 2048×4096 no pacote). Agora o `build_offset_patch` copia o
+`resources.assets` do `_backup_jogo_original` para `06_build/font_src/` (com o
+`.resS` do jogo, uma vez), roda `patch_font --out-dir 06_build/font_out` e usa
+esse resultado como base do `06_build/patch`; os `TextAsset`/tabela traduzidos
+voltam por cima com `unity-textasset-patch.py --src font_out --out <patch>` e só
+depois vêm tabela de UI, rótulos, DLL e texturas. Fonte extra
+(`fontExtraAssets`) é recopiada do backup antes de patchear, então nada é
+patcheado duas vezes. `reset_fonts_from_pristine` passou a reler cada atlas e
+devolver `verified`/`divergentes` (com `ok: false` e motivo) em vez de confiar no
+que acabou de escrever. 94 testes (novo teste 94 confere a ordem cópia pristina →
+`font_out` → reinjeção e que o `patch_font` não toca o arquivo do patch tree).
+
 **v0.27.1:** **`patch_font` parte do pristino e nunca dobra o atlas sozinho.**
 O `build_offset_patch` roda a injeção de glifos no mesmo `06_build/patch` a cada
 build; rodando em cima do arquivo já patchado, os mesmos 26 acentos eram

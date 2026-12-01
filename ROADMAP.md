@@ -5,7 +5,19 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.27.1 · 29 tools · 93/93 testes**.
+> Atual: **v0.27.2 · 29 tools · 94/94 testes**.
+
+## ✅ `patch_font` numa cópia pristina, com o resultado como base — feito (v0.27.2, 29 tools, 94 testes)
+
+O reset por objeto da v0.27.1 não funcionava: `set_raw_data` só alimenta a
+escrita, o typetree do UnityPy relê do buffer do arquivo, e o atlas do
+`resources.assets` do build continuava dobrado (`verified 8/15`). O
+`build_offset_patch` agora copia o `.assets` do `_backup_jogo_original` para
+`06_build/font_src/` (com o `.resS` do jogo), roda `patch_font --out-dir
+06_build/font_out` e usa o resultado como **base** do `06_build/patch`, reinjetando
+o texto traduzido por cima (`unity-textasset-patch.py --src font_out`). Fonte
+extra é recopiada do backup antes de patchear. Nada de reescrever `Font`/atlas
+dentro do mesmo `SerializedFile`.
 
 ## ✅ `patch_font` do pristino, sem dobrar atlas e idempotente — feito (v0.27.1, 29 tools, 93 testes)
 

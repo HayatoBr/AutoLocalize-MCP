@@ -553,6 +553,76 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
   const backupTree = path.join(ctx.dirs.baseDir, "06_build", "_backup_jogo_original");
   const origTree = fs.existsSync(backupTree) ? backupTree : meta.gameDir;
   if (hasAssets && origTree && fs.existsSync(patchTree)) {
+    // Fontes SEMPRE a partir do pristino (v0.27.2): o `patch_font` roda numa
+    // cópia do resources.assets do `_backup_jogo_original` e o resultado é a
+    // BASE do arquivo do build — nunca em cima do .assets já patchado. O patch
+    // tree sobrevive entre builds e reinjetava os mesmos acentos, dobrando o
+    // atlas (2048x2048 -> 2048x4096, imagem original nas duas metades) e
+    // deixando invisível todo texto daquelas fontes (painel do Modo Foto em
+    // branco). Também não se reescreve Font/Texture2D dentro do mesmo
+    // SerializedFile: o typetree do UnityPy lê do buffer do arquivo, então
+    // `set_raw_data` não aparece na leitura seguinte.
+    const fontOutDir = path.join(buildDir, "font_out");
+    const resSForFont = fs.existsSync(origAssets + ".resS")
+      ? origAssets + ".resS"
+      : (meta.gameDir ? path.join(meta.gameDir, dataDir, "resources.assets.resS") : "");
+    if (opts.font !== false && fs.existsSync(origAssets) && resSForFont && fs.existsSync(resSForFont)) {
+      const fontSrcDir = path.join(buildDir, "font_src");
+      const baseFile = path.join(fontSrcDir, path.basename(origAssets));
+      fs.mkdirSync(fontSrcDir, { recursive: true });
+      if (!fs.existsSync(baseFile) || fs.statSync(baseFile).size !== fs.statSync(origAssets).size) {
+        fs.copyFileSync(origAssets, baseFile);
+      }
+      if (!fs.existsSync(baseFile + ".resS")) fs.copyFileSync(resSForFont, baseFile + ".resS");
+      const fontJson = path.join(outDir, "font_report.json");
+      const fontArgs = [path.join(PROJECT_ROOT, "scripts", "unity-patch-font.py"),
+        "--project-slug", ctx.slug, "--game-dir", origTree, "--assets", baseFile,
+        "--out-dir", fontOutDir, "--apply", "--json", fontJson, "--quiet"];
+      if (meta.fontRebuildAccents === true) fontArgs.push("--rebuild-accents");
+      const font = spawnSync(pickPython(), fontArgs,
+      { encoding: "utf8", cwd: PROJECT_ROOT, timeout: 30 * 60 * 1000 });
+      const fontOut = path.join(fontOutDir, path.basename(origAssets));
+      // O .resS acompanha a cópia só para leitura do atlas (3,8 GB): o resultado
+      // fica inline, então o companheiro e os .bak saem antes de seguir.
+      for (const ext of [".resS", ".bak", ".resS.bak"]) fs.rmSync(fontOut + ext, { force: true });
+      if (font.status !== 0 || !fs.existsSync(fontOut)) {
+        const detail = ((font.stderr || "") + (font.stdout || "")).slice(-400);
+        throw new Error(`patch de fonte falhou (exit ${font.status}): ${detail}`);
+      }
+      // A base já tem fonte pristina + glifos; os TextAssets/tabela traduzidos
+      // voltam por cima dela, com o mesmo insumo do build_translation_patch.
+      const valuesFile = path.join(buildDir, "injection_values.json");
+      const tablesDir = path.join(ctx.dirs.baseDir, "03_translated", "tables");
+      const hasTablesDir = fs.existsSync(tablesDir) && fs.readdirSync(tablesDir).some((f) => f.endsWith(".xml"));
+      fs.mkdirSync(path.dirname(patchedAssets), { recursive: true });
+      if (fs.existsSync(valuesFile)) {
+        // Só TextAsset entram aqui: a tabela de UI (UITable) tem etapa própria
+        // logo abaixo (`unity-l10n-table.py`), e reaplicá-la sobre a base
+        // pristina reabria o overflow de slot que a tabela do projeto resolve.
+        const reinjectValues = path.join(buildDir, "reinject_values.json");
+        try {
+          const todas = JSON.parse(fs.readFileSync(valuesFile, "utf8"));
+          const soTextos = (Array.isArray(todas) ? todas : []).filter((v) => String(v.table || "") !== "UITable");
+          fs.writeFileSync(reinjectValues, JSON.stringify(soTextos, null, 1), "utf8");
+        } catch {
+          fs.copyFileSync(valuesFile, reinjectValues);
+        }
+        const reArgs = [path.join(PROJECT_ROOT, "scripts", "unity-textasset-patch.py"),
+          "--src", fontOut, "--out", patchedAssets, "--values", reinjectValues,
+          "--ui-lang", String(meta.uiLang || "en"),
+          "--report", path.join(outDir, "reinject_report.json"),
+          "--emit-records", path.join(buildDir, "build_records.jsonl")];
+        if (hasTablesDir) reArgs.push("--tables-dir", tablesDir);
+        const re = spawnSync(pickPython(), reArgs,
+        { encoding: "utf8", cwd: PROJECT_ROOT, timeout: 30 * 60 * 1000 });
+        if (re.status !== 0) {
+          const detail = ((re.stderr || "") + (re.stdout || "")).slice(-400);
+          throw new Error(`reinjecao de texto sobre a base pristina falhou (exit ${re.status}): ${detail}`);
+        }
+      } else {
+        fs.copyFileSync(fontOut, patchedAssets);
+      }
+    }
     // Menu/opções/minigames vêm de uma tabela zh/en/ja no próprio .assets: sem
     // esta etapa o jogo em inglês continua em inglês mesmo com tudo traduzido.
     const uiMap = path.join(ctx.dirs.baseDir, "05_review", "ui_table_pt.json");
@@ -790,33 +860,10 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
     const resS = fs.existsSync(resOrig + ".resS")
       ? resOrig + ".resS"
       : (meta.gameDir ? path.join(meta.gameDir, resRel + ".resS") : "");
-    let fontPatched = false;
-    if (fs.existsSync(resPatched) && fs.existsSync(resOrig) && resS && fs.existsSync(resS) && opts.font !== false) {
-      const copied = !fs.existsSync(resPatched + ".resS");
-      if (copied) fs.copyFileSync(resS, resPatched + ".resS");
-      const fontJson = path.join(outDir, "font_report.json");
-      const fontArgs = [path.join(PROJECT_ROOT, "scripts", "unity-patch-font.py"),
-        "--project-slug", ctx.slug, "--game-dir", origTree, "--assets", resPatched,
-        "--out-dir", path.dirname(resPatched), "--apply", "--json", fontJson, "--quiet",
-        // Fonte SEMPRE a partir do pristino: o 06_build/patch sobrevive entre
-        // builds, e patchear por cima do atlas já patchado reinjetava os mesmos
-        // glifos e dobrava/duplicava o atlas — todo texto dessas fontes bitmap
-        // saía invisível no jogo. Só Font e os atlas voltam ao original; tabela
-        // de UI e rótulos já traduzidos ficam.
-        "--reset-from", resOrig];
-      // Projeto que sofreu com acentuado vindo da célula CJK liga o redesenho
-      // dos acentos existentes (project.json: fontRebuildAccents).
-      if (meta.fontRebuildAccents === true) fontArgs.push("--rebuild-accents");
-      const font = spawnSync(pickPython(), fontArgs,
-      { encoding: "utf8", cwd: PROJECT_ROOT, timeout: 30 * 60 * 1000 });
-      if (copied) fs.rmSync(resPatched + ".resS", { force: true });
-      for (const ext of [".bak", ".resS.bak"]) fs.rmSync(resPatched + ext, { force: true });
-      if (font.status !== 0) {
-        const detail = ((font.stderr || "") + (font.stdout || "")).slice(-400);
-        throw new Error(`patch de fonte falhou (exit ${font.status}): ${detail}`);
-      }
-      fontPatched = true;
-    }
+    // A injeção de glifos acontece no topo do build, sobre a cópia pristina
+    // (`06_build/font_src` -> `06_build/font_out`), e o resultado vira a base do
+    // arquivo; aqui só se referencia o caminho para o resto do pipeline.
+    if (fs.existsSync(resPatched + ".resS")) fs.rmSync(resPatched + ".resS", { force: true });
     // Texto que está DENTRO de imagem não tem string para traduzir: prompts
     // "Hold down [E] to pick up", "[Q] End", "to sell/revive" são texturas.
     // `04_textures/ui/<NomeDaTexture2D>.png` substitui a textura no build com a
@@ -861,14 +908,16 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
       }
       if (!fs.existsSync(origFile)) continue;
       fs.mkdirSync(path.dirname(patchedFile), { recursive: true });
-      if (!fs.existsSync(patchedFile)) fs.copyFileSync(origFile, patchedFile);
+      // Cada build parte do backup: patchear o arquivo já patchado reinjetava os
+      // acentos e dobrava o atlas, o mesmo defeito do resources.assets.
+      fs.copyFileSync(origFile, patchedFile);
+      fs.rmSync(patchedFile + ".resS", { force: true });
       const sideS = fs.existsSync(origFile + ".resS") ? origFile + ".resS"
         : (gameFile && fs.existsSync(gameFile + ".resS") ? gameFile + ".resS" : "");
       const copiedS = sideS && !fs.existsSync(patchedFile + ".resS");
       if (copiedS) fs.copyFileSync(sideS, patchedFile + ".resS");
       const extraArgs = [path.join(PROJECT_ROOT, "scripts", "unity-patch-font.py"),
-        "--assets", patchedFile, "--out-dir", path.dirname(patchedFile), "--apply", "--quiet",
-        "--reset-from", origFile];
+        "--assets", patchedFile, "--out-dir", path.dirname(patchedFile), "--apply", "--quiet"];
       if (meta.fontRebuildAccents === true) extraArgs.push("--rebuild-accents");
       // fontDonors: doador por arquivo extra (project.json, caminho relativo a
       // projects/<slug>/). Um TTF do próprio jogo deixa o glifo mesclado com o
