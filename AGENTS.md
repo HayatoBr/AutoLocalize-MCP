@@ -426,11 +426,15 @@ e apagava os originais, v0.23.3). Ícone (v0.23.4): `icone_do_jogo` monta o
     `.ico` dos `RT_ICON` do `.exe` do jogo (blobs originais, 16→256 px) e o
     `.nsi` recebe `Icon`/`UninstallIcon`/`MUI_ICON`/`MUI_UNICON`; sem `pefile`
     no `tools/env`, cai no `.NET` via PowerShell. O blob de `RT_ICON` é DIB
-    cru — `Image.open` direto nele devolve vazio. **Sem Python (v0.24.0):** o
-    payload leva `aplicar_patch.exe` (o próprio `scripts/unity-offset-patch.py`
-    empacotado com PyInstaller em `tools/portable/`) e o NSIS roda esse
-    binário; `py -3` fica só como fallback. Portar para NSIS puro não dá:
-    `FileOpen` só aceita `r|w|a` e os trechos cobrem 9,48 GB. Recusa compilar com erro aberto
+    cru — `Image.open` direto nele devolve vazio. **VPatch (v0.25.0):** o build
+    gera um `.pat` por arquivo com `GenPat.exe` (vem no NSIS, `Bin/`) a partir de
+    `06_build/_backup_jogo_original` → `06_build/patch`, grava `<n>.pat` +
+    `patches.ini` no payload e o `.nsi` aplica com
+    `vpatch::vpatchfile` (`OK` = substitui, `OK, new version already installed`
+    = segue, resto = restaura o backup e aborta com `SetErrorLevel 2`). O CRC do
+    `.pat` é a validação de versão; não há applier Python/PyInstaller embarcado
+    nem `py -3`. Portar o patch para NSIS puro não dá: `FileOpen` só aceita
+    `r|w|a` e os trechos cobrem 9,48 GB. Recusa compilar com erro aberto
     em `logs/errors.jsonl`; `force: true` empacota mesmo assim e devolve os
     pendentes. `build_translation_patch` e `build_offset_patch` **nunca** chamam
     esta tool: durante a tradução a saída é `06_build/patch` ou

@@ -5,7 +5,17 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.24.1 · 29 tools · 91/91 testes**.
+> Atual: **v0.25.0 · 29 tools · 91/91 testes**.
+
+## ✅ Instalador por VPatch — feito (v0.25.0, 29 tools, 91 testes)
+
+O `.exe` deixa de depender de Python/PyInstaller: o build roda `GenPat.exe`
+(do próprio NSIS) de `_backup_jogo_original` para `06_build/patch`, gera
+`<n>.pat` + `patches.ini` como payload (~80 MB no Bloody Spell, contra 1,2 GB
+do applier) e o `.nsi` aplica com `vpatch::vpatchfile`. `OK` substitui o
+arquivo; `OK, new version already installed` segue adiante; qualquer outra
+resposta restaura o backup e aborta com `SetErrorLevel 2`, sem `MessageBox`
+em modo silencioso. Instalador medido: 433 MB → ~85 MB.
 
 ## ✅ Instalador sem Python — feito (v0.24.0, 29 tools, 91 testes)
 

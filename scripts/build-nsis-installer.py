@@ -20,9 +20,11 @@ O que ele produz:
 Modos:
 
 * `patch`  — copia a árvore `06_build/patch/` inteira sobre o jogo;
-* `offset` — empacota `06_build/offset_patch/` (manifesto + `files/` + applier) e
-  roda o applier validando `orig_md5`/versão do jogo; aborta com mensagem clara
-  se a instalação não for a esperada.
+* `offset` — gera um `.pat` (VPatch/GenPat) por arquivo a partir de
+  `06_build/_backup_jogo_original` → `06_build/patch` e o `.nsi` aplica com
+  `vpatch::vpatchfile`, que valida o CRC do arquivo do jogador; instalação de
+  outra versão aborta com mensagem clara. Não exige Python no PC do jogador e
+  o payload é só o diff (~80 MB no Bloody Spell).
 
 Uso:
     py -3 scripts/build-nsis-installer.py --project-slug bloodyspell
@@ -354,10 +356,20 @@ Section "Instalação" SecInstall
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\@@REGKEY@@" "DisplayVersion" "${PATCH_VERSION}"
 SectionEnd
 
-Section "Uninstall"
-  DetailPrint "Restaurando os arquivos originais..."
+Function RestaurarBackup
   ClearErrors
 @@RESTAURACAO@@
+FunctionEnd
+
+; No desinstalador o NSIS exige função com prefixo un.: duplicamos o bloco.
+Function un.RestaurarBackup
+  ClearErrors
+@@RESTAURACAO_UN@@
+FunctionEnd
+
+Section "Uninstall"
+  DetailPrint "Restaurando os arquivos originais..."
+  Call un.RestaurarBackup
   ; Se alguma restauração falhar, o backup NÃO pode ser apagado: sem isso o
   ; jogador perde os originais e fica com a tradução pela metade.
   ${If} ${Errors}
@@ -403,20 +415,63 @@ def bloco_instalacao(modo: str, source_dir: str) -> str:
         )
     return r'''  SetOutPath "$INSTDIR\${PAYLOAD_DIR}"
   File /r "@@PAYLOAD@@\*"
-  DetailPrint "Aplicando o patch de offsets (valida a versão do jogo)..."
-  ; Sem Python na máquina do jogador: o payload traz `aplicar_patch.exe`
-  ; (PyInstaller, mesma lógica do .py). O `py -3` fica só como último recurso.
-  ${If} ${FileExists} "$INSTDIR\${PAYLOAD_DIR}\aplicar_patch.exe"
-    nsExec::ExecToStack '"$INSTDIR\${PAYLOAD_DIR}\aplicar_patch.exe" apply --manifest "$INSTDIR\${PAYLOAD_DIR}\patch_offsets.jsonl" --game-dir "$INSTDIR"'
-  ${Else}
-    nsExec::ExecToStack '"$SYSDIR\cmd.exe" /C py -3 "$INSTDIR\${PAYLOAD_DIR}\aplicar_patch.py" apply --manifest "$INSTDIR\${PAYLOAD_DIR}\patch_offsets.jsonl" --game-dir "$INSTDIR"'
-  ${EndIf}
-  Pop $0
-  Pop $1
-  ${If} $0 != 0
-    MessageBox MB_ICONSTOP|MB_OK "O patch não pôde ser aplicado (código $0).$\r$\nA instalação do jogo não é a versão esperada.$\r$\nOs arquivos originais estão guardados em $INSTDIR\${BACKUP_DIR}."
+  SetOutPath "$INSTDIR"
+  CreateDirectory "$INSTDIR\${PAYLOAD_DIR}\tmp"
+  ; VPatch: um .pat por arquivo, aplicado por CRC. Instalação de outra versão
+  ; não casa e o loop aborta ANTES de deixar a tradução pela metade.
+  ReadINIStr $1 "$INSTDIR\${PAYLOAD_DIR}\patches.ini" patches count
+  ${If} $1 == ""
+    DetailPrint "índice de patches ausente"
+    MessageBox MB_ICONSTOP|MB_OK "O pacote está incompleto (patches.ini ausente). Reinstale a tradução."
     Abort
   ${EndIf}
+  DetailPrint "Aplicando a tradução em $1 arquivo(s)..."
+  StrCpy $5 0   ; aplicados
+  StrCpy $6 0   ; já traduzidos
+  StrCpy $7 0   ; falhou
+  StrCpy $8 ""  ; arquivo da falha
+  ${For} $0 1 $1
+    ReadINIStr $2 "$INSTDIR\${PAYLOAD_DIR}\patches.ini" patches $0
+    ${If} $2 == ""
+      ${Break}
+    ${EndIf}
+    StrCpy $3 "$INSTDIR\${PAYLOAD_DIR}\tmp\$0.out"
+    Delete "$3"
+    ClearErrors
+    vpatch::vpatchfile "$INSTDIR\${PAYLOAD_DIR}\$0.pat" "$INSTDIR\$2" "$3"
+    Pop $4
+    ${If} $4 == "OK"
+      Delete "$INSTDIR\$2"
+      Rename "$3" "$INSTDIR\$2"
+      ${If} ${Errors}
+        StrCpy $7 1
+        StrCpy $8 "$2"
+        ${Break}
+      ${EndIf}
+      IntOp $5 $5 + 1
+    ${ElseIf} $4 == "OK, new version already installed"
+      IntOp $6 $6 + 1
+    ${Else}
+      DetailPrint "patch recusado em $2: $4"
+      StrCpy $7 1
+      StrCpy $8 "$2"
+      ${Break}
+    ${EndIf}
+  ${Next}
+  ${If} $7 == 1
+    Call RestaurarBackup
+    ${IfNot} ${Errors}
+      RMDir /r "$INSTDIR\${BACKUP_DIR}"
+    ${EndIf}
+    RMDir /r "$INSTDIR\${PAYLOAD_DIR}"
+    DetailPrint "tradução cancelada em $8"
+    ${IfNot} ${Silent}
+      MessageBox MB_ICONSTOP|MB_OK "A instalação do jogo não é a versão esperada (arquivo: $8).$\r$\nNada foi alterado: os arquivos originais foram restaurados.$\r$\nNo Steam, use $\"Verificar integridade dos arquivos$\" e instale de novo."
+    ${EndIf}
+    SetErrorLevel 2
+    Abort
+  ${EndIf}
+  DetailPrint "tradução aplicada: $5 arquivo(s); $6 já estavam traduzidos"
   SetOutPath "$INSTDIR"
   RMDir /r "$INSTDIR\${PAYLOAD_DIR}"
   DetailPrint "patch aplicado"'''
@@ -466,6 +521,7 @@ def montar_nsi(ctx: dict) -> str:
         .replace("@@BACKUP@@", bloco_backup(ctx["files"]))
         .replace("@@INSTALACAO@@", instalacao)
         .replace("@@RESTAURACAO@@", bloco_restauracao(ctx["files"]))
+        .replace("@@RESTAURACAO_UN@@", bloco_restauracao(ctx["files"]))
         .replace("@@REGKEY@@", f"TraducaoPTBR_{ctx['slug']}")
         .replace("@@PAYLOAD@@", ctx.get("payload_dir", ctx["source_dir"]))
     )
@@ -588,51 +644,62 @@ def icone_do_jogo(exe_path: str, out_ico: str) -> str:
     return _icone_powershell(exe_path, out_ico)
 
 
-def preparar_patcher_portatil(origem: str, destino: str) -> tuple[str, str]:
-    """Compila o applier Python num `.exe` autocontido (PyInstaller).
+def achar_genpat() -> str:
+    """`GenPat.exe` que vem junto do NSIS (`Bin/`), usado para gerar os .pat."""
+    nsis = setup_nsis.ensure_nsis(install=False)
+    if nsis.get("ok"):
+        candidato = os.path.join(os.path.dirname(str(nsis.get("path") or "")), "GenPat.exe")
+        if os.path.exists(candidato):
+            return candidato
+    for raiz in (os.path.join(ROOT, "tools", "nsis"),):
+        for dirpath, _dirs, files in os.walk(raiz):
+            for nome in files:
+                if nome.lower() == "genpat.exe":
+                    return os.path.join(dirpath, nome)
+    return ""
 
-    O jogador da comunidade não tem Python: sem isso o NSIS precisaria de
-    `py -3`. O binário é o MESMO `unity-offset-patch.py` (sem reimplementar a
-    lógica), em cache em `tools/portable/` e recompilado quando a origem muda.
+
+def preparar_patches_vpatch(base: str, files: list[str], destino: str) -> dict:
+    """Gera um `.pat` por arquivo alterado: original → tradução.
+
+    O original vem de `06_build/_backup_jogo_original` (pristino), nunca do jogo
+    já traduzido. O `.pat` carrega o CRC do arquivo de origem, então
+    `vpatch::vpatchfile` recusa instalação de outra versão sem código nosso.
+
+    Saída: `destino/<n>.pat` + `destino/patches.ini` (`[patches] count=N` e
+    `n=rel`), lidos pelo NSIS com `ReadINIStr`.
     """
-    if not os.path.exists(origem):
-        return "", f"applier ausente: {origem}"
-    if os.path.exists(destino) and os.path.getmtime(destino) >= os.path.getmtime(origem):
-        return destino, "cache"
-    py = os.path.join(ROOT, "tools", "env", "Scripts", "python.exe")
-    if not os.path.exists(py):
-        py = sys.executable
-    os.makedirs(os.path.dirname(destino), exist_ok=True)
-    cmd = [py, "-m", "PyInstaller", "--onefile", "--noconfirm", "--clean",
-           "--name", "aplicar_patch",
-           "--distpath", os.path.dirname(destino),
-           "--workpath", os.path.join(ROOT, "temp", "pyinstaller-build"),
-           "--specpath", os.path.join(ROOT, "temp", "pyinstaller-build"),
-           origem]
-    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
-    if proc.returncode != 0 or not os.path.exists(destino):
-        return "", ((proc.stdout or "") + (proc.stderr or ""))[-800:]
-    return destino, "built"
-
-
-def preparar_payload(offset_dir: str, destino: str) -> str:
-    """Copia só o necessário do offset_patch (manifesto, files/, applier)."""
+    origem = os.path.join(base, "06_build", "_backup_jogo_original")
+    traduzido = os.path.join(base, "06_build", "patch")
+    if not os.path.isdir(origem):
+        raise RuntimeError("06_build/_backup_jogo_original ausente: sem os originais não há .pat")
+    genpat = achar_genpat()
+    if not genpat:
+        raise RuntimeError("GenPat.exe não encontrado (vem com o NSIS 3.x em Bin/)")
     if os.path.isdir(destino):
         shutil.rmtree(destino)
     os.makedirs(destino, exist_ok=True)
-    obrigatorios = ["patch_offsets.jsonl", "aplicar_patch.py"]
-    for nome in obrigatorios:
-        origem = os.path.join(offset_dir, nome)
-        if os.path.exists(origem):
-            shutil.copy2(origem, os.path.join(destino, nome))
-    for dirpath, _dirs, files in os.walk(offset_dir):
-        rel_dir = os.path.relpath(dirpath, offset_dir)
-        if rel_dir.split(os.sep)[0] == "files":
-            alvo_dir = os.path.join(destino, rel_dir)
-            os.makedirs(alvo_dir, exist_ok=True)
-            for nome in files:
-                shutil.copy2(os.path.join(dirpath, nome), os.path.join(alvo_dir, nome))
-    return destino
+    linhas: list[str] = []
+    total = 0
+    for i, rel in enumerate(sorted(files), 1):
+        src = os.path.join(origem, rel)
+        dst = os.path.join(traduzido, rel)
+        for caminho in (src, dst):
+            if not os.path.exists(caminho):
+                raise RuntimeError(f"arquivo ausente para o .pat: {caminho}")
+        pat = os.path.join(destino, f"{i}.pat")
+        proc = subprocess.run([genpat, src, dst, pat], capture_output=True, text=True,
+                              encoding="utf-8", errors="replace")
+        if proc.returncode != 0 or not os.path.exists(pat) or os.path.getsize(pat) == 0:
+            detalhe = ((proc.stdout or "") + (proc.stderr or "")).strip()[-300:]
+            raise RuntimeError(f"GenPat falhou em {rel}: {detalhe}")
+        total += os.path.getsize(pat)
+        linhas.append(f"{i}={rel}")
+    # ReadINIStr lê ANSI: os caminhos do pacote são ASCII (BloodySpell_Data/...).
+    ini = "\r\n".join(["[patches]", f"count={len(linhas)}", *linhas]) + "\r\n"
+    with open(os.path.join(destino, "patches.ini"), "w", encoding="ascii", newline="") as fh:
+        fh.write(ini)
+    return {"patches": len(linhas), "bytes": total, "dir": destino, "genpat": genpat}
 
 
 def main(argv=None) -> int:
@@ -700,15 +767,15 @@ def main(argv=None) -> int:
                 credits["tools"].append(item)
                 conhecidos.add(item["name"])
 
-    patcher, patcher_status = "", ""
+    vpatch: dict = {}
     if modo == "offset":
         files = arquivos_offset(source_dir)
-        payload_dir = preparar_payload(source_dir, os.path.join(base, "06_build", "installer", "payload"))
-        patcher, patcher_status = preparar_patcher_portatil(
-            os.path.join(os.path.dirname(os.path.abspath(__file__)), "unity-offset-patch.py"),
-            os.path.join(ROOT, "tools", "portable", "aplicar_patch.exe"))
-        if patcher:
-            shutil.copy2(patcher, os.path.join(payload_dir, "aplicar_patch.exe"))
+        payload_dir = os.path.join(base, "06_build", "installer", "payload")
+        try:
+            vpatch = preparar_patches_vpatch(base, files, payload_dir)
+        except Exception as exc:
+            print(json.dumps({"ok": False, "mode": modo, "error": str(exc)}, ensure_ascii=False))
+            return 2
     else:
         files = arquivos_arvore(source_dir)
         payload_dir = ""
@@ -752,8 +819,7 @@ def main(argv=None) -> int:
     report = {
         "ok": False, "mode": modo, "installerPath": out_exe, "nsiPath": nsi_path,
         "md5": "", "sizeBytes": 0, "credits": credits, "files": len(files),
-        "icon": ctx["icon"], "portablePatcher": bool(patcher),
-        **({} if patcher or modo != "offset" else {"portablePatcherError": patcher_status[-400:]}),
+        "icon": ctx["icon"], "vpatch": vpatch,
         "builtAt": datetime.now(timezone.utc).isoformat(),
     }
 

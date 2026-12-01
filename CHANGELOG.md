@@ -6,6 +6,24 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.25.0:** **instalador por VPatch.** O payload deixa de levar o applier
+(`aplicar_patch.exe`, PyInstaller) e os 1,2 GB de `files/` que viajavam
+inteiros: o build gera um `.pat` por arquivo com `GenPat.exe` (vem no NSIS,
+`Bin/`) a partir de `06_build/_backup_jogo_original` → `06_build/patch`, grava
+`<n>.pat` + `patches.ini` no payload (79 MB no Bloody Spell, 806 s de geração)
+e o `.nsi` aplica no laço com `vpatch::vpatchfile`, que confere o CRC do
+original. Respostas tratadas: `OK` (substitui o arquivo via `Rename`),
+`OK, new version already installed` (idempotente, soma em "já traduzidos") e
+qualquer outra (restaura o backup, remove payload e sai com `SetErrorLevel 2`;
+`MessageBox` só com interface, para o `/S` dos testes não travar). A restauração
+virou função compartilhada (`RestaurarBackup` e `un.RestaurarBackup`) usada
+pelo desinstalador e pelo rollback. Ciclo real numa cópia de 148 arquivos com
+PATH sem Python: 148/148 aplicados, 148/148 no backup, 148/148 restaurados e,
+com o último arquivo corrompido, exit 2 em 355 s, 147/147 restaurados e 0
+arquivos traduzidos sobrando. Instalador: **25.301.065 B** (433 MB antes),
+MD5 `ab1639a0f98555572bd1f8dbbec5a263`; geração dos 148 `.pat` leva ~13 min e
+produz 83.165.383 B de diff. 91 testes.
+
 **v0.24.1:** `scripts/unity-texture-override.py` perdeu `--out-dir`. Depois da
 refatoração para `--assets` repetível o script grava no próprio arquivo recebido
 e nunca leu a flag — opção que não faz nada confunde quem monta o comando. Os

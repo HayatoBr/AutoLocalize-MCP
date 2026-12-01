@@ -2406,6 +2406,15 @@ function makeNsisFixture() {
   ].join("\n") + "\n");
   fs.writeFileSync(path.join(off, "aplicar_patch.py"), "print('applier')\n");
   fs.writeFileSync(path.join(off, "files", "Game_Data", "sharedassets0.assets"), "assets PTBR!!");
+  // VPatch: o .pat sai de _backup_jogo_original -> patch, nunca do jogo atual.
+  const orig = path.join(nsisApi, "06_build", "_backup_jogo_original", "Game_Data");
+  const build = path.join(nsisApi, "06_build", "patch", "Game_Data");
+  fs.mkdirSync(orig, { recursive: true });
+  fs.mkdirSync(build, { recursive: true });
+  fs.writeFileSync(path.join(orig, "level0"), "level0 original");
+  fs.writeFileSync(path.join(orig, "sharedassets0.assets"), "assets original");
+  fs.writeFileSync(path.join(build, "level0"), "level0 traduzido!");
+  fs.writeFileSync(path.join(build, "sharedassets0.assets"), "assets PTBR!!");
 }
 makeNsisFixture();
 
@@ -2436,6 +2445,12 @@ makeNsisFixture();
   assert.strictEqual(r.status, 0, r.stderr || r.stdout);
   const rep = JSON.parse(r.stdout.trim().split(/\r?\n/).pop());
   assert(rep.ok && rep.mode === "offset" && rep.files === 2, JSON.stringify(rep));
+  assert(rep.vpatch && rep.vpatch.patches === 2, JSON.stringify(rep.vpatch));
+  const payloadDir = path.join(nsisApi, "06_build", "installer", "payload");
+  assert(fs.existsSync(path.join(payloadDir, "1.pat")) && fs.existsSync(path.join(payloadDir, "2.pat")),
+    "um .pat por arquivo no payload");
+  const iniPatches = fs.readFileSync(path.join(payloadDir, "patches.ini"), "latin1");
+  assert(iniPatches.includes("count=2") && iniPatches.includes("1=Game_Data\\level0"), iniPatches);
   const raw = fs.readFileSync(rep.nsiPath);
   assert.deepStrictEqual([...raw.subarray(0, 3)], [0xef, 0xbb, 0xbf], "o .nsi precisa de BOM utf-8");
   const nsi = raw.toString("utf8");
@@ -2448,11 +2463,22 @@ makeNsisFixture();
   assert(nsi.includes("Desinstalar_Traducao.exe") && nsi.includes('Section "Uninstall"'));
   // O desinstalador tem de copiar do backup QUANDO ele existe: o idioma
   // `IfFileExists ... +2 0` pulava a cópia e depois apagava o backup.
-  const uninst = nsi.slice(nsi.indexOf('Section "Uninstall"'));
+  // A restauração virou `Function un.RestaurarBackup` (reusada no rollback);
+  // o bloco do desinstalador começa nela.
+  const uninst = nsi.slice(nsi.indexOf("Function un.RestaurarBackup"));
   assert(uninst.includes('CopyFiles /SILENT "$INSTDIR\\${BACKUP_DIR}\\Game_Data\\level0" "$INSTDIR\\Game_Data\\level0"'),
     uninst.slice(0, 400));
   assert(!uninst.includes('IfFileExists "$INSTDIR\\${BACKUP_DIR}'), "restauro não pode pular o CopyFiles");
   assert(uninst.includes("${If} ${Errors}") && uninst.includes("Abort"), "falha no restauro precisa abortar antes de apagar o backup");
+  // VPatch: laço por índice, resposta idempotente e abort com versão errada.
+  assert(nsi.includes("vpatch::vpatchfile"), "aplicação por VPatch no .nsi");
+  assert(nsi.includes('ReadINIStr $1 "$INSTDIR\\${PAYLOAD_DIR}\\patches.ini" patches count'));
+  assert(nsi.includes("OK, new version already installed"), "VPatch idempotente precisa ser tratado");
+  assert(nsi.includes("Function RestaurarBackup") && nsi.includes("Call RestaurarBackup"),
+    "restauração compartilhada entre falha do patch e desinstalador");
+  assert(nsi.includes("SetErrorLevel 2"), "falha em modo silencioso precisa sair com código 2");
+  assert(!nsi.includes("aplicar_patch.exe") && !nsi.includes("py -3"),
+    "VPatch não deve mais depender do applier Python/exe");
   ok(".nsi: BOM utf-8, Unicode true, créditos, Steam/bibliotecas, backup dinâmico e restauro no desinstalador");
 }
 
