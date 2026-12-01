@@ -344,6 +344,15 @@ corrigido".
     só a coluna ZH não muda a tela — use `scripts/unity-l10n-table.py` com
     `05_review/ui_table_pt.json` (mapa **do projeto**). A reescrita preserva o
     tamanho do objeto, então não abrevie para caber. Layout: catálogo, §5.3.
+    **Largura (v0.27.0):** o rótulo vive numa caixa fixa do prefab, então string
+    PT mais larga que a original aparece cortada na tela (`Teclado` → `Tecado`).
+    `scripts/unity-ui-width-scan.py` — chamado pelo `build_offset_patch` logo
+    depois do `apply` da tabela — compara cada chave com o `.assets` pristino
+    (ideograma = 2 colunas, latino = 1), grava
+    `06_build/offset_patch/ui_width_report.json` e, acima de `--max-ratio 1.6` e
+    `--max-delta 3` colunas, emite `E_UI_TABLE_WIDTH`: o `validate_patch` reprova
+    com o mesmo código e o gate do instalador recusa. `opts.uiWidth.fail` falha o
+    próprio build; `opts.uiWidth.maxRatio`/`maxDelta` ajustam o orçamento.
 19d. **Literais do `Assembly-CSharp.dll`** (dicas de carregamento, popup de sync,
     atalhos): reescrever **no mesmo tamanho** (`scripts/unity-dll-strings.py` +
     `05_review/dll_strings_pt.json`), senão os `ldstr` seguintes deslocam.

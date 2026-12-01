@@ -357,6 +357,21 @@ inline) — o applier confere `orig_md5`, copia e é idempotente. A tabela de UI
 voltou a usar palavras completas (`Controles`, `Inimigo`, `Equipamento`,
 `Ordenar`, `Habilidade passiva`) em 37 entradas. `npm test` 75/75.
 
+## ✅ Largura da tabela de UI (rótulo cortado) — feito (v0.27.0, 29 tools, 92 testes)
+
+O rótulo da tabela de UI é desenhado numa caixa fixa do prefab: a tradução não
+ganha espaço quando cresce, e uma chave mais larga que a original aparece cortada
+no jogo (`Teclado` → `Tecado`) sem nenhum aviso — o QA cobria só `Dialog` e
+`MsgTips`. `scripts/unity-ui-width-scan.py` (o antigo `temp/cmp_ui_lengths.py`,
+promovido) compara o `.assets` pristino com o do build chave por chave, em
+colunas visíveis, e falha acima de `--max-ratio 1.6`/`--max-delta 3`
+(`--min-columns 4` ignora rótulos curtos). O `build_offset_patch` roda o scanner
+logo depois da tabela, grava `06_build/offset_patch/ui_width_report.json`, expõe
+`uiWidth` e emite `E_UI_TABLE_WIDTH` (erro aberto que o gate do instalador
+recusa); `validate_patch` reprova com o mesmo código. Primeiro passe no Bloody
+Spell: 328 chaves comparadas, 12 reprovadas (`Adv/notes02` 16→30 colunas,
+`msg/net/cantCreateRoom` 18→30, `gamerMsg/05` 12→22).
+
 ## ✅ Tabela de UI do `.assets` (menu/opções em PT) — feito (v0.16.0, 27 tools, 73 testes)
 
 O menu principal, as opções e os minigames não saem de `TextAsset` nem de

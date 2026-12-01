@@ -665,6 +665,23 @@ export function auditBuiltPackage(ctx, opts = {}) {
   }
   parsed.skipped = false;
   parsed.auditFile = outFile;
+  // Largura da tabela de UI: o build grava o relatório ao lado do patch de
+  // offsets. Aqui ele entra na auditoria com o mesmo código do build — o slot do
+  // prefab não cresce, então string mais larga que a original sai cortada na tela.
+  const uiWidthFile = path.join(buildDir, "offset_patch", "ui_width_report.json");
+  if (fs.existsSync(uiWidthFile)) {
+    try {
+      const uw = JSON.parse(fs.readFileSync(uiWidthFile, "utf8"));
+      parsed.uiTableWidth = { ok: uw.ok !== false, violations: uw.violations || 0,
+        compared: uw.compared || 0, limits: uw.limits || null,
+        worst: (uw.worst || []).slice(0, 8) };
+      if (uw.ok === false) {
+        parsed.ok = false;
+        parsed.checks = parsed.checks || {};
+        parsed.checks.uiTableWidth = parsed.uiTableWidth;
+      }
+    } catch { /* relatório ilegível: vale a auditoria do binário */ }
+  }
   return parsed;
 }
 

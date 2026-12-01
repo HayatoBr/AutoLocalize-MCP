@@ -2623,6 +2623,30 @@ makeNsisFixture();
   }
 }
 
-const TOTAL = 91;
+// 92. scanner de largura da tabela de UI: orçamento por coluna, sem falso positivo
+{
+  const o = runPy([
+    "import importlib.util, json",
+    "spec = importlib.util.spec_from_file_location('uw', 'scripts/unity-ui-width-scan.py')",
+    "uw = importlib.util.module_from_spec(spec); spec.loader.exec_module(uw)",
+    "orig = {'a/b': ['键', 'Keys'], 'c/d': ['键', 'Settings'], 'e/f': ['键', 'Grid']}",
+    "build = {'a/b': ['键', 'Teclado'], 'c/d': ['键', 'Configurações do jogo'], 'e/f': ['键', 'Grid']}",
+    "r = uw.evaluate(orig, build)",
+    "print(json.dumps({'ok': r['ok'], 'n': r['violations'], 'compared': r['compared'],",
+    "  'keys': [v['key'] for v in r['worst']], 'reasons': sorted({v['reason'] for v in r['worst']}),",
+    "  'cols': uw.visible_width('çãõáé'), 'cjk': uw.visible_width('滤镜强度')}))",
+  ].join("\n"));
+  if (!o) ok("scanner de largura da tabela de UI (SKIP: sem python)");
+  else {
+    assert(o.ok === false && o.n === 2 && o.compared === 3, JSON.stringify(o));
+    assert(o.keys.includes("a/b") && o.keys.includes("c/d"), JSON.stringify(o.keys));
+    assert(!o.keys.includes("e/f"), "valor igual ao original nao pode acusar");
+    assert(o.reasons.length === 1 && o.reasons[0] === "largura", JSON.stringify(o.reasons));
+    assert(o.cols === 5 && o.cjk === 8, JSON.stringify(o));
+    ok("scanner de largura da tabela de UI (orçamento por coluna, sem falso positivo)");
+  }
+}
+
+const TOTAL = 92;
 assert.strictEqual(pass, TOTAL, `esperava ${TOTAL} testes, rodei ${pass}`);
 console.log(`\n${pass}/${TOTAL} testes passaram.`);

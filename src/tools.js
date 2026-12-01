@@ -545,6 +545,7 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
   let idsSynced = [];
   let assetsManifestSynced = 0;
   let uiTextures = [];
+  let uiWidth = null;
   const hasAssets = fs.existsSync(origAssets) && fs.existsSync(patchedAssets);
   if (hasAssets) args.push("--assets-orig", origAssets, "--assets-patched", patchedAssets);
   // Diff direto contra a arvore empacotada: garante resultado byte-exato.
@@ -560,6 +561,32 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
         "apply", "--assets", patchedAssets, "--map", uiMap, "--column", "1"],
       { encoding: "utf8", cwd: PROJECT_ROOT, timeout: 10 * 60 * 1000 });
       if (ui.status !== 0) throw new Error(`tabela de UI falhou (exit ${ui.status}): ${((ui.stderr || "") + (ui.stdout || "")).slice(-400)}`);
+      // Largura das chaves da tabela: o rótulo é desenhado numa caixa fixa do
+      // prefab, então PT mais largo que o original aparece cortado na tela
+      // (`Teclado` saindo `Tecado`). O relatório fica ao lado do patch de offsets,
+      // vira erro aberto (o gate do instalador recusa) e a auditoria reprova;
+      // `opts.uiWidth.fail` transforma em falha dura do próprio build.
+      const uiWidthFile = path.join(outDir, "ui_width_report.json");
+      const limitesLargura = opts.uiWidth || {};
+      const scan = spawnSync(pickPython(), [path.join(PROJECT_ROOT, "scripts", "unity-ui-width-scan.py"),
+        "--orig", origAssets, "--build", patchedAssets, "--column", "1",
+        "--max-ratio", String(limitesLargura.maxRatio ?? 1.6),
+        "--max-delta", String(limitesLargura.maxDelta ?? 3),
+        "--json", uiWidthFile, "--no-fail"],
+      { encoding: "utf8", cwd: PROJECT_ROOT, timeout: 10 * 60 * 1000 });
+      try { uiWidth = JSON.parse(fs.readFileSync(uiWidthFile, "utf8")); } catch { uiWidth = null; }
+      if (!uiWidth) throw new Error(`scanner de largura da tabela de UI falhou (exit ${scan.status}): ${((scan.stderr || "") + (scan.stdout || "")).slice(-400)}`);
+      if (uiWidth.ok === false) {
+        const piores = (uiWidth.worst || []).slice(0, 3)
+          .map((v) => `${v.key} '${v.source}'->'${v.target}' (${v.columns_source}->${v.columns_target} col)`).join("; ");
+        const msg = `tabela de UI: ${uiWidth.violations} chave(s) mais larga(s) que o original (${piores})`;
+        logEvent(ctx.slug, {
+          stage: "06_build", severity: "error", code: CODES.UI_TABLE_WIDTH,
+          target: { file: "resources.assets" }, message: msg, auto_fixed: false,
+          suggested_action: "encurte o valor em 05_review/ui_table_pt.json (o slot do prefab nao cresce) e rode build_offset_patch de novo",
+        });
+        if (limitesLargura.fail === true) throw new Error(msg);
+      }
     }
     // Rótulos UILabel de PREFAB dentro dos .assets (kind=assets-ui): mesmo layout
     // `u32 + UTF-8` dos rótulos de cena, mas fora dos `level*`. Ficavam
@@ -1111,6 +1138,11 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
     assetsLabelsManifestSynced: assetsManifestSynced,
     dllExtra: dllExtraReports,
     uiTextures,
+    uiWidth: uiWidth && { ok: uiWidth.ok, column: uiWidth.column, compared: uiWidth.compared,
+      violations: uiWidth.violations, limits: uiWidth.limits,
+      worst: (uiWidth.worst || []).slice(0, 8).map((v) => ({ key: v.key, source: v.source,
+        target: v.target, columns_source: v.columns_source, columns_target: v.columns_target,
+        delta: v.delta, ratio: v.ratio, reason: v.reason })) },
     payloadBytes: report.payload_bytes, files: (report.files || []).length, assetsDiff: hasAssets,
     fullFiles: report.full_files || [],
     message: `Patch de offsets: ${report.entries} entrada(s) em ${(report.files || []).length} arquivo(s), payload ${(report.payload_bytes / 1024).toFixed(0)} KB${(report.full_files || []).length ? ` + ${(report.full_bytes / 1048576).toFixed(0)} MB de arquivo completo (fonte)` : ""}.`,

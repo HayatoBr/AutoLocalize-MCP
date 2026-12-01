@@ -199,7 +199,11 @@ para o fallback de OCR) e ComfyUI em `C:\ComfyUI` com `main.py`.
   Antes do diff, aplica `05_review/ui_table_pt.json` na tabela de UI do
   `.assets` (menu, opções e minigames vivem numa tabela `zh/en/ja`; com o jogo
   em inglês, só traduzir a coluna ZH não muda a tela) via
-  `scripts/unity-l10n-table.py`, preservando o tamanho do objeto.
+  `scripts/unity-l10n-table.py`, preservando o tamanho do objeto. Em seguida,
+  `scripts/unity-ui-width-scan.py` compara chave por chave com o `.assets`
+  original e registra `E_UI_TABLE_WIDTH` quando o PT passa do orçamento — o
+  rótulo é desenhado numa caixa fixa, então string mais larga sai cortada na tela
+  (`Teclado` virando `Tecado`).
   Depois da tabela, aplica o mapa `05_review/dll_strings_pt.json` nos literais
   UTF-16 do `Assembly-CSharp.dll` (`scripts/unity-dll-strings.py`, heap `#US`,
   mesmo tamanho — o token `ldstr` é offset absoluto, então tradução menor é

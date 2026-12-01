@@ -6,6 +6,26 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.27.0:** **largura da tabela de UI conferida no build e no QA.** O rótulo do
+menu vive numa caixa fixa do prefab: a tradução não ganha espaço quando cresce e
+uma entrada mais larga que a original sai cortada na tela (`Teclado` virando
+`Tecado`) sem nada reclamar — o QA só media `Dialog`/`MsgTips`. O scanner que
+estava solto em `temp/cmp_ui_lengths.py` virou `scripts/unity-ui-width-scan.py`:
+abre o `.assets` pristino e o do build, reusa o parser de
+`unity-l10n-table.py`, casa as linhas por chave e compara a coluna exibida
+(padrão 1 = en) em colunas visíveis (ideograma = 2, latino = 1), com
+`--max-ratio 1.6`/`--max-delta 3`/`--min-columns 4` e saída `--json`. O
+`build_offset_patch` o roda logo depois do `apply` da tabela, grava
+`06_build/offset_patch/ui_width_report.json`, devolve `uiWidth` no resultado e,
+quando alguma chave passa do orçamento, emite `E_UI_TABLE_WIDTH` (erro aberto →
+o gate do instalador recusa); `opts.uiWidth.fail` falha o próprio build.
+`validate_patch` lê o relatório e reprova com o mesmo código (`checks.uiTableWidth`
++ `uiTableWidth` na resposta). No Bloody Spell o primeiro passe comparou 328
+chaves e reprovou 12 (pior: `Adv/notes02` 16→30 colunas, `msg/net/cantCreateRoom`
+18→30, `enterGame/HellMode` `Rogue`→`Modo Rogue` 5→10) — dívida real que agora
+aparece. 92 testes (novo: orçamento por coluna, sem falso positivo em valor
+igual ao original).
+
 **v0.26.2:** **aviso de finalização em textura.** O `Hold down [E] to end the
 enemy` continuava em inglês no jogo: não é string (varredura em `.assets`, DLL,
 `TextAsset` e `level*` não acha nada), é a `Texture2D` `zhongjiejipc_en` (teclado)
