@@ -4,10 +4,15 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-**Versão:** v0.23.2 · **29 tools MCP** · **90 testes** — os mesmos valores de
+**Versão:** v0.23.3 · **29 tools MCP** · **90 testes** — os mesmos valores de
 `package.json` e `STATUS.md`.
 
 - **29 tools MCP** (stdio) e **90 testes** locais que rodam **sem GPU**.
+- **Desinstalador restaura de verdade** (v0.23.3): o `IfFileExists ... +2 0`
+  pulava o `CopyFiles` justamente quando o backup existia, então o
+  `Desinstalar_Traducao.exe` apagava o `_Backup_Traducao` sem devolver os
+  originais. Agora a restauração usa `${If} ${FileExists}` e, se alguma cópia
+  falhar, aborta **antes** de remover o backup.
 - **Créditos com fonte única** (v0.23.2): autor padrão, catálogo de ferramentas
   e ferramentas por etapa vivem em `core/credits.json`, lido pelo JS
   (`src/project-manager.js`), pelo espelho Python (`scripts/project_paths.py`)

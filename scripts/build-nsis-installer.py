@@ -355,7 +355,14 @@ SectionEnd
 
 Section "Uninstall"
   DetailPrint "Restaurando os arquivos originais..."
+  ClearErrors
 @@RESTAURACAO@@
+  ; Se alguma restauração falhar, o backup NÃO pode ser apagado: sem isso o
+  ; jogador perde os originais e fica com a tradução pela metade.
+  ${If} ${Errors}
+    MessageBox MB_ICONSTOP|MB_OK "Não foi possível restaurar todos os arquivos. O backup foi mantido em $INSTDIR\${BACKUP_DIR} — copie os arquivos de volta manualmente."
+    Abort
+  ${EndIf}
   RMDir /r "$INSTDIR\${PAYLOAD_DIR}"
   RMDir /r "$INSTDIR\${BACKUP_DIR}"
   Delete "$INSTDIR\Desinstalar_Traducao.exe"
@@ -376,10 +383,14 @@ def bloco_backup(files: list[str]) -> str:
 
 
 def bloco_restauracao(files: list[str]) -> str:
+    # `IfFileExists ... +2 0` pulava o CopyFiles exatamente quando o backup
+    # existia, então o desinstalador apagava o backup sem restaurar nada. O
+    # LogicLib deixa explícito: restaura só quando o arquivo do backup existe.
     linhas = []
     for rel in files:
-        linhas.append(f'  IfFileExists "$INSTDIR\\${{BACKUP_DIR}}\\{rel}" +2 0')
+        linhas.append(f'  ${{If}} ${{FileExists}} "$INSTDIR\\${{BACKUP_DIR}}\\{rel}"')
         linhas.append(f'    CopyFiles /SILENT "$INSTDIR\\${{BACKUP_DIR}}\\{rel}" "$INSTDIR\\{rel}"')
+        linhas.append('  ${EndIf}')
     return "\n".join(linhas) if linhas else "  ; backup vazio"
 
 

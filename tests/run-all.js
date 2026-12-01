@@ -2446,7 +2446,14 @@ makeNsisFixture();
   assert(nsi.includes("CreateDirectory \"$INSTDIR\\${BACKUP_DIR}\\Game_Data\""));
   assert(nsi.includes("IfFileExists \"$INSTDIR\\${BACKUP_DIR}\\Game_Data\\level0\""));
   assert(nsi.includes("Desinstalar_Traducao.exe") && nsi.includes('Section "Uninstall"'));
-  ok(".nsi: BOM utf-8, Unicode true, créditos, Steam/bibliotecas e backup dinâmico");
+  // O desinstalador tem de copiar do backup QUANDO ele existe: o idioma
+  // `IfFileExists ... +2 0` pulava a cópia e depois apagava o backup.
+  const uninst = nsi.slice(nsi.indexOf('Section "Uninstall"'));
+  assert(uninst.includes('CopyFiles /SILENT "$INSTDIR\\${BACKUP_DIR}\\Game_Data\\level0" "$INSTDIR\\Game_Data\\level0"'),
+    uninst.slice(0, 400));
+  assert(!uninst.includes('IfFileExists "$INSTDIR\\${BACKUP_DIR}'), "restauro não pode pular o CopyFiles");
+  assert(uninst.includes("${If} ${Errors}") && uninst.includes("Abort"), "falha no restauro precisa abortar antes de apagar o backup");
+  ok(".nsi: BOM utf-8, Unicode true, créditos, Steam/bibliotecas, backup dinâmico e restauro no desinstalador");
 }
 
 // 88. compilação real do .exe (MD5 streaming) + gate de release bloqueando com erros abertos

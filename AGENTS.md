@@ -1,4 +1,4 @@
-# Regras de Execução Autônoma — AutoLocalize-MCP (v0.23.2+)
+# Regras de Execução Autônoma — AutoLocalize-MCP (v0.23.3+)
 
 O usuário **não** fará revisão manual de glossário nem edição de strings: ele só
 roda o teste final dentro do jogo. Execute o pipeline abaixo do início ao fim,
@@ -419,7 +419,10 @@ corrigido".
     os créditos na tela de boas-vindas, busca automática do jogo (Steam via
     registro + **todas** as bibliotecas do `libraryfolders.vdf`, GOG, Epic) ou
     seleção manual, `_Backup_Traducao` que nunca sobrescreve backup existente e
-    `Desinstalar_Traducao.exe` que restaura tudo. Recusa compilar com erro aberto
+    `Desinstalar_Traducao.exe` que restaura tudo (restauração com
+    `${If} ${FileExists}` do backup e **aborto antes de apagar o backup** se
+    alguma cópia falhar — `IfFileExists ... +2 0` aqui pulava a restauração
+e apagava os originais, v0.23.3). Recusa compilar com erro aberto
     em `logs/errors.jsonl`; `force: true` empacota mesmo assim e devolve os
     pendentes. `build_translation_patch` e `build_offset_patch` **nunca** chamam
     esta tool: durante a tradução a saída é `06_build/patch` ou

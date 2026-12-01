@@ -6,6 +6,19 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.23.3:** **desinstalador restaura o `_Backup_Traducao`.** O teste real do
+`.exe` numa cópia da pasta do jogo mostrou que a instalação estava certa
+(148/148 aplicados, 148/148 no backup) mas o `Desinstalar_Traducao.exe /S`
+restaurava **0/148** e ainda apagava o backup. Causa: `bloco_restauracao`
+repetia o idioma do backup (`IfFileExists ... +2 0`), que pula o `CopyFiles`
+exatamente quando o arquivo **existe** — ou seja, nunca copiava de volta. Agora
+a restauração usa `${If} ${FileExists}` e, se alguma cópia falhar, a seção
+`Uninstall` mostra o erro e aborta **antes** de remover `_Backup_Traducao`,
+`_Traducao_PTBR` e o desinstalador (antes o jogador perdia os originais).
+Teste 87 passou a conferir o `CopyFiles` na seção `Uninstall` e o aborto; teste
+real repetido: 148/148 restaurados, backup/payload/desinstalador/chave
+removidos. 90 testes.
+
 **v0.23.2:** **créditos com fonte única.** O autor padrão e o catálogo de
 ferramentas estavam duplicados em `src/project-manager.js`
 (`normalizeCredits`/`KNOWN_TOOLS`) e em `scripts/project_paths.py`

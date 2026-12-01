@@ -5,7 +5,17 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.23.2 · 29 tools · 90/90 testes**.
+> Atual: **v0.23.3 · 29 tools · 90/90 testes**.
+
+## ✅ Desinstalador restaura o backup — feito (v0.23.3, 29 tools, 90 testes)
+
+Teste real numa cópia da pasta do jogo (148 arquivos, 10,3 GiB): a instalação
+passou (148/148 aplicados, 148/148 no `_Backup_Traducao`), mas o
+`Desinstalar_Traducao.exe /S` deixou **0/148 restaurados** e apagou o backup. O
+idioma `IfFileExists ... +2 0` pulava o `CopyFiles` exatamente quando o backup
+existia. Agora `bloco_restauracao` usa `${If} ${FileExists}` e a seção
+`Uninstall` aborta (mantendo o backup) se alguma cópia falhar; teste 87 confere
+os dois no `.nsi` e o teste real foi repetido até 148/148 restaurados.
 
 ## ✅ Créditos com fonte única (`core/credits.json`) — feito (v0.23.2, 29 tools, 90 testes)
 
