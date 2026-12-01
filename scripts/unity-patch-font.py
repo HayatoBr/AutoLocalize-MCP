@@ -1260,6 +1260,16 @@ def reset_fonts_from_pristine(sf, pristine_path: str) -> dict:
         pid = int(getattr(getattr(pdf, "m_Texture", None), "m_PathID", 0) or 0)
         if pid:
             atlas_ids.add(pid)
+    expected = {}
+    for pid in atlas_ids:
+        po = p_sf.objects.get(pid)
+        if po is None:
+            continue
+        try:
+            pt = po.read()
+            expected[pid] = (int(getattr(pt, "m_Width", 0)), int(getattr(pt, "m_Height", 0)))
+        except Exception:
+            continue
     restored, failed = [], []
     for obj in list(sf.objects.values()):
         alvo = obj.type.name == "Font" or (obj.type.name == "Texture2D" and obj.path_id in atlas_ids)
@@ -1270,21 +1280,51 @@ def reset_fonts_from_pristine(sf, pristine_path: str) -> dict:
             continue
         try:
             obj.set_raw_data(origem.get_raw_data())
+            # `set_raw_data` só alimenta a escrita: o typetree continua lendo do
+            # reader do arquivo (`reset()` faz seek no buffer original). Sem
+            # reposicionar o reader, a leitura devolve o objeto ANTIGO e o atlas
+            # duplicado volta — foi o que aconteceu no primeiro reset.
+            try:
+                from UnityPy.streams import EndianBinaryReader
+
+                obj.reader = EndianBinaryReader(obj.data, 0)
+                obj.byte_start = 0
+                obj.byte_size = len(obj.data)
+            except Exception:  # pragma: no cover
+                pass
             if obj.type.name == "Texture2D":
                 # Materializa o atlas pristino inline: os pixels moraram no
-                # .resS do jogo, e a checagem de célula vazia precisa vê-los
-                # (sem isso o injetor acha que o acento existe e não injeta).
-                tex = obj.read()
-                img = tex.image
-                if img is not None:
-                    tex.image = img
-                    inline_texture(tex)
-                    tex.save()
+                # .resS do jogo, e a checagem de célula vazia precisa vê-los.
+                # Se o stream não estiver disponível, segue streamed (o injetor
+                # lê o .resS do próprio alvo).
+                try:
+                    tex = obj.read()
+                    img = tex.image
+                    if img is not None:
+                        tex.image = img
+                        inline_texture(tex)
+                        tex.save()
+                except Exception:  # pragma: no cover
+                    pass
             restored.append(obj.path_id)
         except Exception as exc:  # noqa: BLE001
             failed.append({"pathId": obj.path_id, "erro": str(exc)})
-    return {"ok": bool(restored), "restored": len(restored), "atlasIds": len(atlas_ids),
-            "failed": failed[:5]}
+    # Prova de que o reset pegou: reler o alvo tem de mostrar as dimensões do
+    # pristino. Se não mostrar, o injetor está vendo o atlas antigo e dobraria de
+    # novo — melhor o build reclamar alto do que entregar texto invisível.
+    divergentes = []
+    for pid, dims in expected.items():
+        try:
+            atual = sf.objects[pid].read()
+            if (int(atual.m_Width), int(atual.m_Height)) != dims:
+                divergentes.append({"pathId": pid, "esperado": dims,
+                                    "lido": (int(atual.m_Width), int(atual.m_Height))})
+        except Exception:
+            continue
+    return {"ok": bool(restored) and not divergentes, "restored": len(restored),
+            "atlasIds": len(atlas_ids), "verified": len(expected) - len(divergentes),
+            "divergentes": divergentes[:5], "failed": failed[:5],
+            "reason": "reset nao refletiu na leitura do alvo" if divergentes else ""}
 
 
 def process_assets(path: str, charset: list, args) -> dict:
@@ -1303,6 +1343,18 @@ def process_assets(path: str, charset: list, args) -> dict:
     if reset_from and os.path.exists(reset_from):
         reset = reset_fonts_from_pristine(sf, reset_from)
         if reset.get("ok"):
+            # O typetree lê do buffer do arquivo: só um ambiente novo enxerga os
+            # bytes recém-copiados (sem isso o injetor continua vendo o atlas
+            # antigo e dobra de novo). Grava o reset e recarrega do disco.
+            try:
+                data = sf.save()
+                with open(path, "wb") as fh:
+                    fh.write(data)
+                env = load_assets(path)
+                files = [f for f in env.files.values() if hasattr(f, "objects")]
+                sf = files[0]
+            except Exception as exc:  # noqa: BLE001
+                warnings.append(f"reset gravado mas nao recarregado: {exc}")
             changed = True
         else:
             warnings.append(f"reset de fontes falhou: {reset.get('reason') or reset.get('failed')}")
