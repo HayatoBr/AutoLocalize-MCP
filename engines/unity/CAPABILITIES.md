@@ -89,6 +89,18 @@ desloca offsets) → 3. rótulos de cena (`level*`) → 4. literais do DLL → 5
   `sharedassets1/2.assets`. Cada arquivo listado é copiado do pristino, recebe
   `patch_font` e viaja inteiro (`--full-file`), porque o atlas embutido muda o
   tamanho.
+- **Varredura (`patch_font --scan`)**: percorre todos os `.assets` do jogo
+  (resources, `sharedassets*`, `level*`) e devolve, por fonte, tipo, `missing`,
+  `blank` e `metricDrift`/`maxRatio`. No Bloody Spell: 210 arquivos, 42 fontes em 8
+  arquivos (`level*` não define `Font`); `GameServer_Data/` é o servidor dedicado e
+  não renderiza UI.
+- **Fonte fora do `resources.assets`**: `fontExtraAssets` lista o arquivo (custa o
+  `.assets` inteiro no pacote) e `fontDonors` escolhe o doador **por arquivo** — um
+  TTF do próprio jogo mantém o estilo (menu caligráfico com Arial fica evidente).
+  Menu da oficina do Bloody Spell: `迷你简雪君` em `sharedassets0.assets`.
+- **Métrica depois do merge**: o glifo mesclado herda o `hmtx` do doador; se o
+  doador é CJK, o acento volta com 1 em. `patch_ttf_font` normaliza **de novo**
+  após o merge (`metricDriftMerged`) — só o avanço denuncia, o contorno é do doador.
 - **`validate_patch`** mede presença (`fontCoverage`) **e** métrica
   (`accent_metric_drift` → `artifact.fontMetricDrift`, issue `font-metric-drift` /
   `W_FONT_METRIC_DRIFT`); glifo presente com métrica errada não passa mais.

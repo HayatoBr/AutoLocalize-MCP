@@ -5,7 +5,27 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.19.1 · 28 tools · 82/82 testes**.
+> Atual: **v0.19.2 · 28 tools · 83/83 testes**.
+
+## ✅ Varredura de fontes + fonte do menu da oficina — feito (v0.19.2, 28 tools, 83 testes)
+
+- **`patch_font --scan`**: percorre todos os `.assets` do jogo (resources,
+  `sharedassets*` e `level*`) e devolve por fonte tipo, cobertura PT-BR, célula
+  vazia e acento com avanço ≥1,5× a letra base (`maxRatio`). No Bloody Spell:
+  210 arquivos, 42 fontes em 8 arquivos (5 no cliente, 1 no servidor dedicado).
+- **Fonte do menu da oficina = `迷你简雪君`** (TTF em `sharedassets0.assets`): sem
+  `ô/ã/â/ç/õ` e acentos em célula de 1 em — era o "Dem nio" e o "Ess ê ncia".
+  `fontExtraAssets` passou a incluir `sharedassets0.assets` e `fontDonors` usa o
+  `STXINGKA` do próprio jogo como doador, mantendo o traço caligráfico.
+- **Métrica depois do merge**: glifo mesclado herda o `hmtx` do doador; doador CJK
+  devolvia 1 em e o vão voltava. `patch_ttf_font` normaliza de novo depois do
+  merge (`metricDriftMerged`).
+- **`patch_font` sozinho agora enxerga `fontExtraAssets`** (antes só o build de
+  offsets corrigia `sharedassets*`).
+- **Verificado**: build 1401 entradas/148 arquivos/4 full files (zip 612 MB,
+  `cb104e8da8107096ef2ebc5bbd6ea425`); apply 1401/1401, 0 problemas; MD5 jogo =
+  build nos 4 `.assets`; `validate_patch` `ok:true` (`fontMetricDrift` 0 em 14
+  fontes, cobertura 1.0); nova varredura do jogo: **0 drift** no cliente.
 
 ## ✅ AGENTS.md sem detalhe de engine — feito (v0.19.1, 28 tools, 82 testes)
 

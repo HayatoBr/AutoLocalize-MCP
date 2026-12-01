@@ -6,6 +6,23 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.19.2:** **varredura de fontes e fonte do menu da oficina.** O menu da
+Oficina (títulos de Sangue) usa o TTF `迷你简雪君` em `sharedassets0.assets`, fora do
+`resources.assets`: ele não tinha `ô/ã/â/ç/õ` ("Dem nio") e guardava os acentos em
+célula de 1 em ("Ess ê ncia" com vão). `patch_font` ganhou `--scan`, que percorre
+todos os `.assets` (resources, `sharedassets*`, `level*`) e reporta por fonte
+glifo ausente, célula vazia e acento ≥1,5× a letra base; `find_assets` passou a
+incluir `fontExtraAssets` (antes só o build de offsets via esses arquivos); e
+`fontDonors` escolhe o doador por arquivo, para o glifo mesclado usar um TTF do
+próprio jogo (`STXINGKA`) e manter o traço caligráfico em vez de Arial. O glifo
+mesclado herda o `hmtx` do doador (CJK = 1 em), então `patch_ttf_font` normaliza a
+métrica **depois** do merge (`metricDriftMerged`). Bloody Spell: 22 glifos
+mesclados e 49 métricas alinhadas em `迷你简雪君`/`STXINGKA`/`STXINWEI`; build 1401
+entradas/148 arquivos/4 full files (zip 612 MB); apply 1401/1401; MD5 jogo = build;
+`validate_patch` `ok:true` com `fontMetricDrift` 0; nova varredura: 0 drift no
+cliente (só `GameServer_Data` do servidor dedicado segue original, não renderiza
+UI). Testes 82 → 83.
+
 **v0.19.1:** **AGENTS.md sem repetição de detalhe de engine.** O protocolo
 carregava o porquê de cada superfície Unity (19b-quater a 19d, métrica de acento,
 `fontExtraAssets`), duplicando o que o catálogo da engine já descrevia. Os blocos

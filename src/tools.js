@@ -751,6 +751,18 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
       const extraArgs = [path.join(PROJECT_ROOT, "scripts", "unity-patch-font.py"),
         "--assets", patchedFile, "--out-dir", path.dirname(patchedFile), "--apply", "--quiet"];
       if (meta.fontRebuildAccents === true) extraArgs.push("--rebuild-accents");
+      // fontDonors: doador por arquivo extra (project.json, caminho relativo a
+      // projects/<slug>/). Um TTF do próprio jogo deixa o glifo mesclado com o
+      // estilo certo — Arial dentro de um menu caligráfico fica evidente — e
+      // evita trocar o doador dos .assets de fonte bitmap. O resources.assets
+      // continua com o doador padrão.
+      const donorRel = (meta.fontDonors || {})[String(nome)] || "";
+      if (donorRel) {
+        const donorAbs = path.isAbsolute(donorRel)
+          ? donorRel
+          : path.join(PROJECT_ROOT, "projects", ctx.slug, donorRel);
+        if (fs.existsSync(donorAbs)) extraArgs.push("--donor-font", donorAbs);
+      }
       const extraRun = spawnSync(pickPython(), extraArgs,
       { encoding: "utf8", cwd: PROJECT_ROOT, timeout: 30 * 60 * 1000 });
       if (copiedS) fs.rmSync(patchedFile + ".resS", { force: true });

@@ -1,4 +1,4 @@
-# Regras de Execução Autônoma — AutoLocalize-MCP (v0.19.1+)
+# Regras de Execução Autônoma — AutoLocalize-MCP (v0.19.2+)
 
 O usuário **não** fará revisão manual de glossário nem edição de strings: ele só
 roda o teste final dentro do jogo. Execute o pipeline abaixo do início ao fim,
@@ -326,7 +326,12 @@ corrigido".
     avanço de célula (1 em) e bearing deslocado; o glifo sai centrado e a palavra
     abre vão (`atr á s`, `Ess ê ncia`). Antes de encurtar string: `patch_font` +
     `validate_patch` (`fontMetricDrift`/`fontCoverage`); só entra acento que avança
-    ≥1,5× a base e fonte latina não é tocada. Detalhe/causas: catálogo, §5.2.
+    ≥1,5× a base e fonte latina não é tocada. Diagnóstico: `patch_font --scan`
+    varre **todos** os `.assets` (resources, `sharedassets*`, `level*`) e lista, por
+    fonte, glifo ausente, célula vazia e acento ≥1,5× a base; fonte fora do
+    `resources.assets` entra por `fontExtraAssets` e `fontDonors` escolhe o doador
+    **por arquivo** (TTF do próprio jogo mantém o estilo do glifo mesclado).
+    Detalhe/causas: catálogo, §5.2.
 19c. **Tabela de UI do `.assets`** (`zh`/`en`/`ja` com o jogo em inglês): traduzir
     só a coluna ZH não muda a tela — use `scripts/unity-l10n-table.py` com
     `05_review/ui_table_pt.json` (mapa **do projeto**). A reescrita preserva o

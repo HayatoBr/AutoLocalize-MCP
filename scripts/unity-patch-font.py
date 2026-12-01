@@ -800,6 +800,14 @@ def patch_ttf_font(font, chars: list, donor_path: str = "", apply: bool = True,
         result["error"] = ("não foi possível mesclar os glifos do doador sem perder os glifos "
                            "originais (fonte grande/CJK?); a fonte foi preservada")
         return result
+    # O glifo mesclado herda a métrica do DOADOR: doador CJK devolve o acentuado
+    # com avanço de célula (1 em) e o vão volta na palavra. Normaliza de novo,
+    # agora sobre o resultado do merge.
+    merged_norm, merged_fixed = normalize_ttf_metrics(bytes(data))
+    if merged_fixed:
+        data = merged_norm
+        result["fixedMetrics"] = int(result.get("fixedMetrics") or 0) + len(merged_fixed)
+        result["metricDriftMerged"] = [d["char"] for d in merged_fixed]
     setattr(font, "m_FontData", list(data))
     after = ttf_codepoints(bytes(data))
     result.update({
@@ -969,6 +977,13 @@ def find_assets(game_dir: str, project_slug: str, explicit: list, limit: int = 0
                     p = os.path.join(game_dir, rel)
                     if os.path.exists(p) and p.endswith(".assets"):
                         candidates.append(p)
+            # fontExtraAssets: fonte fora do resources.assets (menus, carregamento)
+            # também precisa entrar aqui — sem isso `patch_font` sozinho nunca
+            # corrigia sharedassets*, só o build de offsets.
+            for rel in meta.get("fontExtraAssets") or []:
+                p = rel if os.path.isabs(rel) else os.path.join(game_dir, rel)
+                if os.path.exists(p) and p.endswith(".assets"):
+                    candidates.append(p)
         except Exception:
             pass
     if not candidates and game_dir and os.path.isdir(game_dir):
@@ -1108,6 +1123,124 @@ def process_assets(path: str, charset: list, args) -> dict:
     return {"env": env, "sf": sf, "fonts": fonts, "warnings": warnings, "changed": changed}
 
 
+# ---------------------------------------------------------------------------
+# Varredura (diagnóstico de leitura): todas as fontes de todos os .assets
+# ---------------------------------------------------------------------------
+
+def _ratio(old: float, new: float) -> float:
+    return round(old / new, 3) if new else 0.0
+
+
+def scan_font(data, tex, chars: list) -> dict:
+    """Diagnóstico de uma Font, sem tocar em nada.
+
+    Responde o que o build precisa saber: tipo (bitmap/TTF), cobertura dos
+    acentos PT-BR, célula vazia no atlas e acento cujo avanço é >= 1,5x o da
+    letra base (métrica de célula CJK — abre vão na palavra: "Ess ê ncia").
+    """
+    fd = bytes(getattr(data, "m_FontData", []) or b"")
+    name = str(getattr(data, "m_Name", ""))
+    if len(fd) > 100:
+        cps = ttf_codepoints(fd)
+        drift = ttf_accent_drift(fd)
+        ratios = [_ratio(d["oldAdvance"], d["advance"]) for d in drift]
+        return {"type": "ttf-embedded", "name": name, "fontBytes": len(fd),
+                "present": len(cps),
+                "missing": [c for c in chars if ord(c) not in cps],
+                "blank": [], "metricDrift": [d["char"] for d in drift],
+                "drift": drift, "maxRatio": max(ratios) if ratios else 0.0}
+    rects = list(getattr(data, "m_CharacterRects", None) or [])
+    present = {int(r.index) for r in rects}
+    by_index = {int(r.index): r for r in rects}
+    try:
+        atlas = tex.image if tex is not None else None
+    except Exception:
+        atlas = None
+    drift = accent_metric_drift(rects)
+    ratios = [_ratio(d["oldAdvance"], d["advance"]) for d in drift]
+    blank = [c for c in chars if ord(c) in present and atlas is not None
+             and not cell_has_ink(atlas, by_index[ord(c)])]
+    return {"type": "bitmap-font", "name": name, "fontBytes": len(fd),
+            "present": len(present), "glyphs": len(rects),
+            "missing": [c for c in chars if ord(c) not in present],
+            "blank": blank, "metricDrift": [d["char"] for d in drift],
+            "drift": drift, "maxRatio": max(ratios) if ratios else 0.0,
+            "atlas": list(atlas.size) if atlas is not None else None,
+            "fontSize": float(getattr(data, "m_FontSize", 0) or 0)}
+
+
+def scan_assets(path: str, chars: list, include_tmp: bool = False) -> dict:
+    info = {"file": path, "fonts": [], "warnings": []}
+    try:
+        env = load_assets(path)
+    except Exception as exc:
+        info["warnings"].append(str(exc))
+        return info
+    files = [f for f in env.files.values() if hasattr(f, "objects")]
+    if not files:
+        info["warnings"].append("sem SerializedFile")
+        return info
+    sf = files[0]
+    for obj in list(sf.objects.values()):
+        if obj.type.name != "Font":
+            continue
+        try:
+            data = obj.read()
+        except Exception as exc:
+            info["warnings"].append(f"Font {obj.path_id}: {exc}")
+            continue
+        tex = None
+        try:
+            pp = getattr(getattr(data, "m_Texture", None), "m_PathID", 0)
+            if pp:
+                tex = sf.objects[pp].read()
+        except Exception as exc:
+            info["warnings"].append(f"atlas {getattr(data, 'm_Name', '')}: {exc}")
+        entry = scan_font(data, tex, chars)
+        entry["pathId"] = obj.path_id
+        info["fonts"].append(entry)
+    if include_tmp:
+        for obj in list(sf.objects.values()):
+            if obj.type.name != "MonoBehaviour":
+                continue
+            try:
+                data = obj.read()
+            except Exception:
+                continue
+            if not hasattr(data, "m_CharacterTable") or not hasattr(data, "m_GlyphTable"):
+                continue
+            cps = tmp_codepoints(data)
+            info["fonts"].append({
+                "type": "tmp-font", "pathId": obj.path_id,
+                "name": str(getattr(data, "m_Name", f"tmp-{obj.path_id}")),
+                "present": len(cps),
+                "missing": [c for c in chars if ord(c) not in cps],
+                "blank": [], "metricDrift": [], "drift": [], "maxRatio": 0.0})
+    return info
+
+
+def scan_report(game_dir: str, assets: list, charset: list, include_tmp: bool = False) -> dict:
+    """Varre cada .assets e resume o que precisa de patch de fonte."""
+    chars = sorted(set(PT_BR_CHARS[:41]) | set(charset))
+    report = {"ok": True, "scan": True, "gameDir": game_dir,
+              "charset": "".join(chars), "assets": [], "flagged": []}
+    for path in assets:
+        entry = scan_assets(path, chars, include_tmp=include_tmp)
+        rel = os.path.relpath(path, game_dir) if game_dir else os.path.basename(path)
+        entry["file"] = rel
+        report["assets"].append(entry)
+        for f in entry["fonts"]:
+            if f.get("missing") or f.get("blank") or f.get("maxRatio", 0) >= 1.5:
+                report["flagged"].append({
+                    "file": rel, "name": f["name"], "type": f["type"],
+                    "pathId": f.get("pathId"),
+                    "missing": "".join(f.get("missing") or []),
+                    "blank": "".join(f.get("blank") or []),
+                    "metricDrift": "".join(f.get("metricDrift") or []),
+                    "maxRatio": f.get("maxRatio", 0)})
+    return report
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Injeta glifos PT-BR em fontes Unity (Font bitmap/TTF e TMP).")
     parser.add_argument("--game-dir", default="")
@@ -1127,6 +1260,9 @@ def main(argv=None) -> int:
                         help="redesenha os acentuados bitmap que vieram da célula CJK "
                              "(traço/afastamento diferente) e, no TTF, devolve o hmtx dos "
                              "acentuados ao avanço/bearing da letra base")
+    parser.add_argument("--scan", action="store_true",
+                        help="varre todas as fontes (.assets) e reporta acento com "
+                             "avanço >= 1,5x a base, célula vazia e glifo ausente; não grava")
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--json", default="")
     parser.add_argument("--quiet", action="store_true")
@@ -1153,6 +1289,29 @@ def main(argv=None) -> int:
     apply = bool(args.apply) and not args.dry_run
     args.apply = apply
     args.donor = pick_donor(args.donor_font)
+
+    if args.scan:
+        targets = find_assets(game_dir, args.project_slug, args.assets, args.limit)
+        if game_dir and os.path.isdir(game_dir):
+            # varredura completa: resources.assets, sharedassets* e level*
+            for p in find_assets(game_dir, "", [], 0):
+                if p not in targets:
+                    targets.append(p)
+        report = scan_report(game_dir, targets, charset, include_tmp=args.include_tmp)
+        if args.json:
+            target = os.path.abspath(args.json)
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with open(target, "w", encoding="utf-8") as fh:
+                json.dump(report, fh, indent=1, ensure_ascii=False)
+        if not args.quiet:
+            print(json.dumps({
+                "ok": report["ok"], "scan": True,
+                "assets": len(report["assets"]),
+                "fonts": sum(len(a["fonts"]) for a in report["assets"]),
+                "flagged": report["flagged"][:40],
+                "warnings": [w for a in report["assets"] for w in a["warnings"]][:5],
+            }, ensure_ascii=False))
+        return 0
 
     assets = find_assets(game_dir, args.project_slug, args.assets, args.limit)
     result = {

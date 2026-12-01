@@ -2246,6 +2246,54 @@ function runPy(code, args = []) {
   fs.rmSync(dir, { recursive: true, force: true });
   ok("RESUMO.md (etiqueta de escopo por correção + seção de descobertas reutilizáveis)");
 }
+// 83. patch_font --scan: relatório de fonte (drift >= 1,5x, glifo ausente) e
+// acento mesclado de doador CJK normalizado depois do merge
+{
+  const o = runPy([
+    "import importlib.util, io, json, os, tempfile",
+    "from types import SimpleNamespace as NS",
+    "from fontTools.ttLib import TTFont",
+    "spec = importlib.util.spec_from_file_location('pf', 'scripts/unity-patch-font.py')",
+    "pf = importlib.util.module_from_spec(spec); spec.loader.exec_module(pf)",
+    "donor = pf.pick_donor('')",
+    "if not donor: print(json.dumps({'donor': False})); raise SystemExit",
+    "# alvo: 'ã' apagado do cmap e 'á' com avanço de célula CJK (2x a base)",
+    "tt = TTFont(donor); cmap = tt.getBestCmap(); hmtx = tt['hmtx']",
+    "for t in tt['cmap'].tables: t.cmap.pop(ord('ã'), None)",
+    "bw, blsb = hmtx[cmap[ord('a')]]",
+    "hmtx[cmap[ord('á')]] = (bw * 2, blsb + 30)",
+    "buf = io.BytesIO(); tt.save(buf); alvo = buf.getvalue()",
+    "scan = pf.scan_font(NS(m_FontData=list(alvo), m_Name='alvo'), None, ['á', 'ã', 'a'])",
+    "# doador também com 'ã' em célula CJK: o glifo mesclado não pode herdar o avanço",
+    "tt2 = TTFont(donor); cm2 = tt2.getBestCmap(); h2 = tt2['hmtx']",
+    "aw, alsb = h2[cm2[ord('a')]]",
+    "h2[cm2[ord('ã')]] = (aw * 2, alsb + 20)",
+    "buf2 = io.BytesIO(); tt2.save(buf2)",
+    "tmp = tempfile.NamedTemporaryFile(delete=False, suffix='.ttf'); tmp.write(buf2.getvalue()); tmp.close()",
+    "font = NS(m_FontData=list(alvo), m_Name='alvo')",
+    "res = pf.patch_ttf_font(font, ['ã'], tmp.name, apply=True, rebuild=True)",
+    "os.unlink(tmp.name)",
+    "tt3 = TTFont(io.BytesIO(bytes(font.m_FontData)), lazy=True)",
+    "cm3 = tt3.getBestCmap(); h3 = tt3['hmtx']",
+    "adv = {'a': h3[cm3[ord('a')]][0], 'ã': h3[cm3[ord('ã')]][0] if cm3.get(ord('ã')) else None,",
+    "       'á': h3[cm3[ord('á')]][0]}",
+    "print(json.dumps({'donor': True, 'scanDrift': ''.join(scan.get('metricDrift') or []),",
+    "  'scanMissing': ''.join(scan.get('missing') or []), 'ratio': scan.get('maxRatio'),",
+    "  'dataGrew': len(alvo) > 1000, 'injected': res.get('injected'), 'adv': adv,",
+    "  'codes': ord('ã') in pf.ttf_codepoints(bytes(font.m_FontData))}))",
+  ].join("\n"));
+  if (!o) ok("patch_font --scan (SKIP: sem python)");
+  else if (o.donor === false) ok("patch_font --scan (SKIP: sem fonte doadora)");
+  else {
+    assert(o.scanDrift === "á", JSON.stringify(o));
+    assert(o.scanMissing === "ã", JSON.stringify(o));
+    assert(o.ratio >= 1.9, `razão máxima: ${o.ratio}`);
+    assert(o.injected === 1 && o.codes === true, JSON.stringify(o));
+    assert(o.adv["ã"] === o.adv["a"] && o.adv["á"] === o.adv["a"],
+      `acento mesclado manteve o avanço do doador: ${JSON.stringify(o.adv)}`);
+    ok("patch_font --scan (drift >= 1,5x e glifo ausente reportados; acento mesclado volta ao avanço da base)");
+  }
+}
 // limpeza dos projetos de teste
 {
   const pmc = await import("../src/project-manager.js");
@@ -2258,6 +2306,6 @@ function runPy(code, args = []) {
       for (const d of ["gameA", "gameB", "fake-unity-proj", "scene-game", "offset-fullfile", "journal-game", "journal-game2", "scene-all-matches"]) fs.rmSync(path.join(root, "temp", d), { recursive: true, force: true });
   pmc.clearActive();
 }
-const TOTAL = 82;
+const TOTAL = 83;
 assert.strictEqual(pass, TOTAL, `esperava ${TOTAL} testes, rodei ${pass}`);
 console.log(`\n${pass}/${TOTAL} testes passaram.`);

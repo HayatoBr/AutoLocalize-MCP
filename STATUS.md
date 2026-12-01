@@ -1,6 +1,6 @@
 # AutoLocalize-MCP — STATUS
 
-**Versão:** 0.19.1 · **Tools MCP:** 28 · **Testes:** 82/82 (`npm test`, sem GPU)
+**Versão:** 0.19.2 · **Tools MCP:** 28 · **Testes:** 83/83 (`npm test`, sem GPU)
 
 > Histórico detalhado por versão/validação: `CHANGELOG.md`.
 > Capacidades vigentes: `core/CAPABILITIES.md` + `engines/<engine>/CAPABILITIES.md`.
@@ -82,9 +82,13 @@ fontes, offset patch): `engines/unity/CAPABILITIES.md`.
   regra de patch com regex errada só é pega por `W_STALE_PATCH`.
 - **`qa_rules` suprime por `checkType` + pattern/when**: supressão ampla esconde
   achados do tipo inteiro.
-- **Acento em fonte CJK**: bitmap e TTF são corrigidos por `patch_font`; fonte
-  fora do `resources.assets` só entra por `fontExtraAssets` (custa o `.assets`
-  inteiro no pacote).
+- **Acento em fonte CJK**: bitmap e TTF são corrigidos por `patch_font`
+  (`--rebuild-accents`); fonte fora do `resources.assets` entra por
+  `fontExtraAssets` (custa o `.assets` inteiro no pacote) e `fontDonors`
+  escolhe o doador por arquivo. `patch_font --scan` varre todos os `.assets`
+  (resources, `sharedassets*`, `level*`) e reporta acento ≥1,5× a base, célula
+  vazia e glifo ausente. `GameServer_Data/` (servidor dedicado) não é patchado:
+  não renderiza UI.
 - **Telemetria cresce append-only** (`events.jsonl` não é rotacionado).
 - **Projetos ficam fora do git** (dados de jogo): `.gitignore` exclui `projects/`,
   `temp/`, `node_modules/`, `tools/env/` e binários de `tools/`.
