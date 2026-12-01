@@ -6,6 +6,31 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.26.0:** **DLL do editor da Oficina.** O `'1.主角音效'` que sobrava em
+chinês no editor da Oficina não está no assembly do jogo: o editor roda
+`GameServer_Data/Managed/Assembly-CSharp.dll`, um assembly separado (10,75 MB,
+5.705 literais, 331 com CJK, 326 sem mapa). Entrou `project.json -> dllExtra`:
+o `build_offset_patch` copia o pristino do backup (ou do jogo), aplica
+`05_review/dll_strings_extra_pt.json` com o mesmo `unity-dll-strings.py apply`
+e grava em `06_build/patch`; o `.pat` do VPatch só entra se o arquivo mudar.
+Também caiu um bug de caminho no diff da árvore: `build_tree_entries`
+prefixava `rel` (`BloodySpell_Data`) em arquivo de fora da pasta do jogo, e o
+DLL do editor virava `BloodySpell_Data/GameServer_Data/...` no manifesto; agora
+usa o caminho relativo real (`GameServer_Data/...`). **Limite medido:** os dois
+assemblies não têm folga (o `#US` do GameServer termina no último byte, 2 bytes
+livres, e nenhuma das 5.705 entradas fica sem `ldstr`) e a realocação precisa de
+um doador mais curto no mesmo mapa — que não existe — então só cabe tradução
+com o mesmo número de caracteres do original: `'1.主角音效'` → `'1.Sons'`,
+`'音效'` → `'FX'`, `'无'` → `'—'` (3 aplicados, tamanho do DLL preservado,
+`verify: ok`). A lista de monstros do editor (`小狗`, `BOSS小鲤`, …) exige
+doador/espaço e fica declarada como pendência. Pacote: **149 arquivos** (148 +
+DLL do editor), 1.405 entradas, payload 242 KB + 1.195 MB de arquivo completo;
+149 `.pat` = 83.423.771 B; instalador **25.296.406 B**, MD5
+`0c691354d9d77045171727212be59ffc`. Ciclo numa cópia de 149 arquivos com PATH
+sem Python: 149/149 aplicados em 204 s, backup 149/149, desinstalação
+149/149 restaurados e, com o DLL do editor corrompido, exit 2 em 355 s com
+rollback 148/148 e 0 arquivos traduzidos sobrando. 91 testes.
+
 **v0.25.0:** **instalador por VPatch.** O payload deixa de levar o applier
 (`aplicar_patch.exe`, PyInstaller) e os 1,2 GB de `files/` que viajavam
 inteiros: o build gera um `.pat` por arquivo com `GenPat.exe` (vem no NSIS,

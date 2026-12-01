@@ -518,6 +518,7 @@ function buildStructuredPackage(ctx, values, opts = {}) {
  * distribuir os ~6,4 GB de cenas inteiras. Requer o build já feito.
  */
 export function toolBuildOffsetPatch(projectSlug, opts = {}) {
+  const dllExtraReports = [];
   const ctx = projectContext(projectSlug ?? opts.project);
   if (!ctx.legacy) registerStageTools(ctx.slug, "06_build");
   const creditosOffsets = ctx.legacy ? { translator: "", tools: [] } : readCredits(ctx.slug);
@@ -709,6 +710,45 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
           fs.writeFileSync(dllJson, JSON.stringify(parsed, null, 1), "utf8");
           dllApplied = parsed.applied || 0;
         } catch { dllApplied = 0; }
+      }
+    }
+    // DLLs extras (`project.json -> dllExtra`): o editor da Oficina roda
+    // GameServer_Data/Assembly-CSharp.dll, que tem os próprios literais. Mesmo
+    // tratamento do assembly principal, com mapa próprio; o `.pat` de VPatch só
+    // inclui o arquivo se ele realmente mudar.
+    const dllExtraMap = path.join(ctx.dirs.baseDir, "05_review", "dll_strings_extra_pt.json");
+    const dllExtras = Array.isArray(meta.dllExtra) ? meta.dllExtra.filter(Boolean) : [];
+    if (dllExtras.length && fs.existsSync(dllExtraMap)) {
+      for (const rel of dllExtras) {
+        const relDll = String(rel).replace(/\//g, path.sep);
+        const pristineExtra = path.join(backupTree, relDll);
+        const targetExtra = path.join(patchTree, relDll);
+        if (!fs.existsSync(pristineExtra) && meta.gameDir) {
+          const fromGame = path.join(meta.gameDir, relDll);
+          if (fs.existsSync(fromGame)) {
+            fs.mkdirSync(path.dirname(pristineExtra), { recursive: true });
+            fs.copyFileSync(fromGame, pristineExtra);
+          }
+        }
+        if (!fs.existsSync(pristineExtra)) continue;
+        fs.mkdirSync(path.dirname(targetExtra), { recursive: true });
+        fs.copyFileSync(pristineExtra, targetExtra);
+        const run = spawnSync(pickPython(), [path.join(PROJECT_ROOT, "scripts", "unity-dll-strings.py"),
+          "apply", "--dll", pristineExtra, "--out", targetExtra, "--map", dllExtraMap],
+        { encoding: "utf8", cwd: PROJECT_ROOT, timeout: 5 * 60 * 1000 });
+        if (run.status !== 0) {
+          throw new Error(`literais do DLL extra ${rel} falharam (exit ${run.status}): ${((run.stdout || "") + (run.stderr || "")).slice(-400)}`);
+        }
+        let parsed = {};
+        try { parsed = JSON.parse((run.stdout || "").trim().split("\n").pop()); } catch { parsed = {}; }
+        dllExtraReports.push({
+          file: String(rel).replace(/\\/g, "/"),
+          applied: parsed.applied || 0,
+          relocated: (parsed.relocated || []).length,
+          missing: parsed.missing || [],
+          tooLong: parsed.tooLong || [],
+          bytes: parsed.bytesAfter || 0,
+        });
       }
     }
     // Fontes: o atlas bitmap não cobre â/ã/ç/ô/õ e os acentos existentes usam a
@@ -1069,6 +1109,7 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
       applied: a.applied || 0, unchanged: a.unchanged || 0, missed: a.missed || 0,
       alreadyTranslated: a.alreadyTranslated || 0, ids: a.ids || 0, error: a.error })),
     assetsLabelsManifestSynced: assetsManifestSynced,
+    dllExtra: dllExtraReports,
     uiTextures,
     payloadBytes: report.payload_bytes, files: (report.files || []).length, assetsDiff: hasAssets,
     fullFiles: report.full_files || [],

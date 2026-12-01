@@ -339,7 +339,10 @@ def build_tree_entries(orig_dir: str, build_dir: str, rel: str, skip=()):
             orig_path = os.path.join(orig_dir, sub.replace("/", os.sep))
             if not os.path.exists(orig_path):
                 continue
-            relf = sub if (not rel or sub.startswith(rel + "/")) else f"{rel}/{sub}"
+            # ``sub`` ja e o caminho relativo a raiz do jogo (a raiz do build
+            # espelha a raiz do jogo, inclusive pastas fora de ``rel``, como
+            # ``GameServer_Data``): o prefixo ``rel`` corrompia esses caminhos.
+            relf = sub
             if relf in skip:
                 continue
             out.extend(assets_entries(orig_path, patched_path, relf))

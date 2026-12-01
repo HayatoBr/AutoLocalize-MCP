@@ -59,5 +59,6 @@ As 29 tools do servidor se dividem em 21 de pipeline (tabela do §1) e 8 de apoi
 ## 5. Fora do projeto (versionado no repo)
 
 `core/`, `engines/<engine>/`, `scripts/`, `src/` e os docs do MCP. O que é do jogo
-(glossário, traduções, `ui_table_pt.json`, `dll_strings_pt.json`, `RESUMO.md`,
+(glossário, traduções, `ui_table_pt.json`, `dll_strings_pt.json`,
+`dll_strings_extra_pt.json`, `RESUMO.md`,
 `logs/`) fica em `projects/<slug>/` — nunca é promovido como regra global.

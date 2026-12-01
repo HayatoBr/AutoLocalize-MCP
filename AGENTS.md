@@ -353,7 +353,17 @@ corrigido".
     espaços, o texto novo vira uma entrada `#US` completa na folga e o operando
     do `ldstr` (token `0x70xxxxxx`) é reescrito para o novo offset
     (`relocated`/`compacted` no relatório). Sem folga suficiente, o literal é
-    recusado (`noRoom`) em vez de escrever por cima de outro. O emit
+    recusado (`noRoom`) em vez de escrever por cima de outro. **DLLs extras
+    (v0.26.0):** o editor da Oficina roda `GameServer_Data/Managed/
+    Assembly-CSharp.dll`, com literais próprios (`'1.主角音效'`, lista de
+    monstros). `project.json -> dllExtra: ["<caminho relativo>"]` copia o
+    pristino do backup (ou do jogo), aplica `05_review/dll_strings_extra_pt.json`
+    e grava em `06_build/patch`; o `.pat` só entra se o arquivo mudar. **Sem
+    folga não há realocação:** o heap `#US` desse DLL está lotado (2 bytes
+    livres, nenhuma entrada sem `ldstr`), então só cabe tradução com o mesmo
+    número de caracteres do original (`'1.主角音效'` → `'1.Sons'`, `'音效'` →
+    `'FX'`, `'无'` → `'—'`); nomes de monstro em PT-BR exigem folga de doador,
+    que esse assembly não tem. O emit
     recusa origem não pristina e o `.assets` que cresce viaja inteiro
     (`replace_file`). Detalhe: catálogo, §5.4.
 

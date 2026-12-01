@@ -5,7 +5,21 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.25.0 · 29 tools · 91/91 testes**.
+> Atual: **v0.26.0 · 29 tools · 91/91 testes**.
+
+## ✅ DLL do editor da Oficina — feito (v0.26.0, 29 tools, 91 testes)
+
+O `'1.主角音效'` que sobrava em chinês no editor não estava no assembly do jogo:
+`GameServer_Data/Managed/Assembly-CSharp.dll` tem heap `#US` próprio. Entrou
+`project.json -> dllExtra` (lista de DLLs extras, mapa
+`05_review/dll_strings_extra_pt.json`, mesmo `unity-dll-strings.py apply`), o
+caminho do diff da árvore deixou de prefixar `BloodySpell_Data` em arquivos de
+fora da pasta do jogo e o `.pat` só nasce quando o DLL muda. **Limite medido:**
+nos dois assemblies não existe folga (2 bytes no fim do `#US`, zero entrada sem
+`ldstr`), então a realocação não tem doador e só cabe tradução com o mesmo
+número de caracteres (`'1.主角音效'` → `'1.Sons'`, `'音效'` → `'FX'`, `'无'` →
+`'—'`); a lista de monstros do editor continua em chinês até existir um doador
+ou crescer o stream (fora do escopo atual).
 
 ## ✅ Instalador por VPatch — feito (v0.25.0, 29 tools, 91 testes)
 

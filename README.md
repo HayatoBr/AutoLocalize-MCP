@@ -202,7 +202,10 @@ para o fallback de OCR) e ComfyUI em `C:\ComfyUI` com `main.py`.
   Depois da tabela, aplica o mapa `05_review/dll_strings_pt.json` nos literais
   UTF-16 do `Assembly-CSharp.dll` (`scripts/unity-dll-strings.py`, heap `#US`,
   mesmo tamanho — o token `ldstr` é offset absoluto, então tradução menor é
-  completada com espaços) e roda `patch_font` no `.assets` do build, que injeta
+  completada com espaços). O mesmo tratamento vale para os DLLs listados em
+  `project.json -> dllExtra` (no Bloody Spell, o `Assembly-CSharp.dll` de
+  `GameServer_Data`, que é o editor da Oficina) com o mapa
+  `05_review/dll_strings_extra_pt.json`. Depois roda `patch_font` no `.assets` do build, que injeta
   `â ã ç ô õ` e realinha a métrica dos acentos à letra base (sem isso o menu
   mostra `Essê ncia`/`Dem nio`). Como o atlas da fonte passa a ser inline, o
   `resources.assets` cresce ~79 MB e vai **inteiro** em `files/` na entrada
