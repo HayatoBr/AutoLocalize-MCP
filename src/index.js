@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** AutoLocalize-MCP v0.18.4 — 28 tools (pipeline estruturado + telemetria events.jsonl, patches declarativos, promote_fix, patch_font e project_journal). */
+/** AutoLocalize-MCP v0.19.0 — 28 tools (pipeline estruturado + telemetria events.jsonl, patches declarativos, promote_fix, patch_font e project_journal). */
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -58,6 +58,8 @@ server.tool("project_journal", {
   projectSlug: z.string().optional(),
   action: z.enum(["add", "list", "summary"]).optional(),
   stage: z.string().optional(),
+  scope: z.string().optional(),
+  escopo: z.string().optional(),
   area: z.string().optional(),
   problem: z.string().optional(),
   cause: z.string().optional(),

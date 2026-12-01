@@ -5,7 +5,24 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.18.8 · 28 tools · 80/80 testes**.
+> Atual: **v0.19.0 · 28 tools · 82/82 testes**.
+
+## ✅ Catálogo de capacidades + `scope` no diário + docs enxutos — feito (v0.19.0, 28 tools, 82 testes)
+
+- **Catálogos**: `core/CAPABILITIES.md` (etapa/problema → tool → entrada/saída →
+  regra crítica) e `engines/unity/CAPABILITIES.md` (sintoma/superfície → script →
+  como funciona/restrição), densos e versionados; o `AGENTS.md` §0 passou a mandar
+  ler só `AGENTS.md` → catálogos → `projects/<slug>/RESUMO.md`.
+- **`project_journal(scope)`**: `project` (padrão) | `global` | `engine:<nome>`, gravado
+  no `fixes.jsonl`; entrada antiga sem o campo é lida como `project` sem reescrever
+  o diário. `RESUMO.md` etiqueta o escopo em cada correção e ganhou a seção
+  “Descobertas reutilizáveis (`global` / `engine:*`)”, lembrando que mapas do jogo
+  (`ui_table_pt.json`, `dll_strings_pt.json`) continuam isolados.
+- **Docs enxutos**: histórico de versões/validações migrou do `STATUS.md` (775
+  linhas) para o novo `CHANGELOG.md`; o `STATUS.md` ficou com estado atual,
+  arquitetura ativa, resumo das capacidades e limitações.
+- **Verificado**: `npm test` 82/82 (testes 81/82: scope gravado/lido com fallback e
+  renderização do resumo), `RESUMO.md` do Bloody Spell regerado sem perda.
 
 ## ✅ Acento com célula CJK no TTF embutido (intro/diálogo) — feito (v0.18.8, 28 tools, 80 testes)
 

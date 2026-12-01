@@ -2191,6 +2191,61 @@ function runPy(code, args = []) {
     ok("patch_font métricas de acento em TTF (acento volta ao avanço/bearing da base, idempotente)");
   }
 }
+// 81. project_journal: scope (project/global/engine:<x>) gravado e lido, com fallback para entrada antiga
+{
+  const pm = await import("../src/project-manager.js");
+  const dir = path.join(root, "temp", "journal-scope");
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  const slug = "journal-scope-" + Date.now();
+  pm.initProject({ gameDir: dir, projectName: slug, sourceLang: "en" });
+  pm.toolProjectJournal({ projectSlug: slug, area: "fonte", problem: "acento CJK", fix: "normaliza hmtx", scope: "engine:unity" });
+  pm.toolProjectJournal({ projectSlug: slug, area: "qa", problem: "regra universal", fix: "qa_rule global", escopo: "GLOBAL" });
+  pm.toolProjectJournal({ projectSlug: slug, area: "build", problem: "slot do jogo", fix: "encurtar" });
+  pm.toolProjectJournal({ projectSlug: slug, area: "build", problem: "escopo invalido", fix: "cai em project", scope: "outro-jogo" });
+  const journalPath = path.join(root, "projects", slug, "logs", "fixes.jsonl");
+  // entrada da v0.18.x, sem `scope`: precisa ser lida como "project" sem reescrever o diário
+  fs.appendFileSync(journalPath, JSON.stringify({ ts: "2026-01-01T00:00:00.000Z", project: slug,
+    stage: "manual", area: "legado", problem: "sem campo", cause: "", fix: "antiga",
+    files: [], verification: "", next: "" }) + "\n", "utf8");
+  const before = fs.readFileSync(journalPath, "utf8");
+  const list = pm.toolProjectJournal({ projectSlug: slug, action: "list", limit: 10 });
+  const scopes = list.entries.map((e) => e.scope);
+  assert(JSON.stringify(scopes) === JSON.stringify(["engine:unity", "global", "project", "project", "project"]),
+    JSON.stringify(scopes));
+  assert(fs.readFileSync(journalPath, "utf8") === before, "ler o diário não pode reescrevê-lo");
+  assert(pm.normalizeJournalScope("engine:Unity") === "engine:unity", "scope engine deve ir para minúsculas");
+  assert(pm.normalizeJournalScope("") === "project" && pm.normalizeJournalScope("outro-jogo") === "project",
+    "escopo desconhecido deveria cair em project");
+  fs.rmSync(path.join(root, "projects", slug), { recursive: true, force: true });
+  fs.rmSync(dir, { recursive: true, force: true });
+  ok("project_journal scope (engine:unity/global/project, entrada antiga lida como project, diário intacto)");
+}
+// 82. RESUMO.md: etiqueta de escopo no cabeçalho + seção de descobertas reutilizáveis
+{
+  const pm = await import("../src/project-manager.js");
+  const dir = path.join(root, "temp", "journal-scope2");
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  const slug = "journal-reuse-" + Date.now();
+  pm.initProject({ gameDir: dir, projectName: slug, sourceLang: "en" });
+  pm.toolProjectJournal({ projectSlug: slug, area: "fonte", problem: "acento CJK", fix: "normaliza hmtx", scope: "engine:unity" });
+  pm.toolProjectJournal({ projectSlug: slug, area: "qa", problem: "regra universal", fix: "qa_rule global", scope: "global" });
+  pm.toolProjectJournal({ projectSlug: slug, area: "build", problem: "slot do jogo", fix: "encurtar o rótulo" });
+  const r = pm.toolProjectJournal({ projectSlug: slug, action: "summary" });
+  const md = fs.readFileSync(r.summaryPath, "utf8");
+  assert(md.includes("`engine:unity` · ") && md.includes("`global` · "), md.slice(0, 1200));
+  assert(/### \d{4}-\d{2}-\d{2} · `project` · build/.test(md), "cabeçalho sem etiqueta de escopo");
+  assert(md.includes("## Descobertas reutilizáveis"), "seção de descobertas reutilizáveis ausente");
+  const sec = md.slice(md.indexOf("## Descobertas reutilizáveis"), md.indexOf("## Mapas e listas do projeto"));
+  assert(sec.includes("acento CJK") && sec.includes("regra universal"), sec);
+  assert(!sec.includes("slot do jogo"), "correção do próprio jogo não pode entrar na seção de reuso");
+  assert(sec.includes("ui_table_pt.json") && sec.includes("projects/<slug>/"),
+    "seção deveria lembrar que os mapas locais ficam no projeto");
+  fs.rmSync(path.join(root, "projects", slug), { recursive: true, force: true });
+  fs.rmSync(dir, { recursive: true, force: true });
+  ok("RESUMO.md (etiqueta de escopo por correção + seção de descobertas reutilizáveis)");
+}
 // limpeza dos projetos de teste
 {
   const pmc = await import("../src/project-manager.js");
@@ -2203,6 +2258,6 @@ function runPy(code, args = []) {
       for (const d of ["gameA", "gameB", "fake-unity-proj", "scene-game", "offset-fullfile", "journal-game", "journal-game2", "scene-all-matches"]) fs.rmSync(path.join(root, "temp", d), { recursive: true, force: true });
   pmc.clearActive();
 }
-const TOTAL = 80;
+const TOTAL = 82;
 assert.strictEqual(pass, TOTAL, `esperava ${TOTAL} testes, rodei ${pass}`);
 console.log(`\n${pass}/${TOTAL} testes passaram.`);

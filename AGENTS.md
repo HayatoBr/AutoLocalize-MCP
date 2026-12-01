@@ -1,4 +1,4 @@
-# Regras de Execução Autônoma — AutoLocalize-MCP (v0.18.8+)
+# Regras de Execução Autônoma — AutoLocalize-MCP (v0.19.0+)
 
 O usuário **não** fará revisão manual de glossário nem edição de strings: ele só
 roda o teste final dentro do jogo. Execute o pipeline abaixo do início ao fim,
@@ -21,8 +21,10 @@ roda o teste final dentro do jogo. Execute o pipeline abaixo do início ao fim,
 >
 > **Regra permanente de memória do projeto (v0.18.0+):** toda correção feita
 > (build, normalizer, fonte, mapa, entrega, patch de offsets) termina com
-> `project_journal(projectSlug, problem, cause, fix, files, verification)`,
-> que grava `projects/<slug>/logs/fixes.jsonl` (append-only) e regenera
+> `project_journal(projectSlug, problem, cause, fix, files, verification,
+> scope)` — `scope` é `"project"` (padrão, só este jogo), `"global"` (vale para
+> todo jogo) ou `"engine:unity"` (vale para a engine) —, que grava
+> `projects/<slug>/logs/fixes.jsonl` (append-only) e regenera
 > `projects/<slug>/RESUMO.md`. Ao abrir um projeto já existente, leia o
 > `RESUMO.md` **antes** de decidir qualquer coisa: é ele que guarda o porquê
 > das decisões, os mapas do projeto e o último build — o `STATUS.md` só tem
@@ -31,12 +33,15 @@ roda o teste final dentro do jogo. Execute o pipeline abaixo do início ao fim,
 ## 0. Onde ficam as coisas
 
 ```text
+CHANGELOG.md                       histórico de versões/validações (não precisa reler)
 core/                              regras universais (versionadas no repo)
+  CAPABILITIES.md                  catálogo: etapa/problema -> tool -> regra crítica
   glossary.base.json               termos globais promovidos (promote_fix)
   patches.global.jsonl             normalizadores PT-BR (cascata camada 1)
   qa_rules.json                    QA declarativo (cascata camada 1)
   qa_limits.json                   orçamento de largura medido do slot (colunas)
 engines/<engine>/                  regras estruturais por engine (camada 2)
+  CAPABILITIES.md                  catálogo: sintoma/superfície -> script -> restrição
   patches.engine.jsonl
   qa_rules.json
 projects/<slug>/
@@ -45,10 +50,23 @@ projects/<slug>/
   04_textures/   05_review/patches.jsonl   06_build/
   logs/events.jsonl               telemetria append-only (fonte do STATUS.md)
   logs/errors.jsonl               espelho só dos eventos severity=error
-  logs/fixes.jsonl                diário de correções (project_journal, append-only)
+  logs/fixes.jsonl                diário de correções (project_journal, append-only, com `scope`)
   RESUMO.md                       resumo/contexto gerado (o que o STATUS não mostra)
   STATUS.md                       gerado pelo MCP (nunca editar à mão)
 ```
+
+### 0.0 Leitura de abertura (contexto mínimo)
+
+Ao iniciar ou abrir **qualquer** projeto, leia só isto, nesta ordem:
+
+1. `AGENTS.md` (este protocolo enxuto);
+2. `core/CAPABILITIES.md` + `engines/<engine>/CAPABILITIES.md` (catálogo
+   etapa/problema → tool/script → restrição);
+3. `projects/<slug>/RESUMO.md`, se o projeto já existir (o porquê das decisões,
+   mapas locais e último build).
+
+Não é preciso reler o histórico de versões: ele mora em `CHANGELOG.md`. O
+`projects/<slug>/STATUS.md` só tem contagens e é regerado a cada etapa.
 
 ### 0.1 Memória do projeto (`project_journal`)
 
@@ -58,9 +76,14 @@ mapa cobre a tabela de UI, qual fonte precisou de glifo, qual patch reescreve o
 `.assets` inteiro. Por isso:
 
 1. `project_journal(projectSlug, action: "add", problem, cause, fix, files,
-   verification, area, next)` — uma entrada por correção, com o problema (o
-   sintoma exato: "Essê ncia", "Tip: em inglês"), a causa (fonte sem `â`/`ã`,
-   literal no DLL, slot de cena) e a verificação (comando/arquivo e resultado);
+   verification, area, next, scope)` — uma entrada por correção, com o problema
+   (o sintoma exato: "Essê ncia", "Tip: em inglês"), a causa (fonte sem `â`/`ã`,
+   literal no DLL, slot de cena), a verificação (comando/arquivo e resultado) e o
+   **escopo**: `"project"` quando vale só para este jogo, `"global"` quando é
+   descoberta universal, `"engine:<nome>"` quando é da engine. O `RESUMO.md`
+   mostra a etiqueta em cada correção e repete o que é reutilizável numa seção
+   própria (mapas do jogo, como `ui_table_pt.json`/`dll_strings_pt.json`,
+   continuam isolados no projeto);
 2. o mesmo comando regenera `RESUMO.md`: correções da mais recente para a mais
    antiga, inventário de `03_translated/*.jsonl` e `05_review/*.json` (entradas e
    tamanho), build atual (MD5) e próximo passo;

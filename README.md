@@ -4,11 +4,18 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-- **28 tools MCP** (stdio) e **80 testes** locais que rodam **sem GPU**.
-- **Memória por projeto** (v0.18.0): `project_journal` grava cada correção em
-  `projects/<slug>/logs/fixes.jsonl` (append-only) e regenera
+- **28 tools MCP** (stdio) e **82 testes** locais que rodam **sem GPU**.
+- **Catálogos de capacidades** (v0.19.0): `core/CAPABILITIES.md` (etapa/problema →
+  tool → regra) e `engines/<engine>/CAPABILITIES.md` (sintoma no jogo → script →
+  restrição). É o que o agente lê ao abrir um projeto, junto do `AGENTS.md`
+  enxuto e do `projects/<slug>/RESUMO.md` — histórico fica em `CHANGELOG.md`.
+- **Memória por projeto** (v0.18.0, escopo v0.19.0): `project_journal` grava cada
+  correção em `projects/<slug>/logs/fixes.jsonl` (append-only) e regenera
   `projects/<slug>/RESUMO.md` com o porquê das decisões, os mapas/listas do
-  projeto e o build atual — o `STATUS.md` só tinha contagens.
+  projeto e o build atual — o `STATUS.md` só tinha contagens. Cada entrada leva
+  `scope`: `project` (padrão, só este jogo), `global` (vale para todo jogo) ou
+  `engine:<nome>`; o resumo etiqueta cada correção e repete as descobertas
+  reutilizáveis numa seção própria (mapas do jogo continuam isolados).
 - **Literais do DLL + fontes no pacote** (v0.17.0): as dicas da tela de
   carregamento, o popup de sincronização e os atalhos do tutorial
   (`' Next`/`' End`) não estão em `TextAsset`/tabela: são literais C# em UTF-16
@@ -101,7 +108,7 @@ reaproveita essas traduções e só manda ao Ollama o que ainda não existe.
 npm install
 # dependências Python do pipeline (PIL, OCR, download de modelos)
 tools\env\Scripts\python.exe -m pip install -r requirements.txt
-npm test      # 80 testes, sem GPU e sem ComfyUI ativo
+npm test      # 82 testes, sem GPU e sem ComfyUI ativo
 npm start     # sobe o servidor MCP (stdio: Claude Desktop / app MCP)
 ```
 
@@ -698,13 +705,16 @@ Regra permanente do projeto: **todo passo atualiza os quatro arquivos juntos** �
 evento ou camada de patch novos só entram no código com `AGENTS.md` atualizado.
 Cada rodada registra o que mudou, o que foi verificado (comando/resultado), o que
 não foi e o próximo passo. Versão, número de tools e de testes devem bater nos
-três arquivos e no `package.json`.
+quatro arquivos e no `package.json`. O histórico detalhado de versões e
+validações mora em `CHANGELOG.md`; o `STATUS.md` fica só com o estado atual.
 
 ## Estrutura
 
 ```
-core/                regras universais (glossary.base.json, patches.global.jsonl, qa_rules.json)
-engines/<engine>/    camada por engine (patches.engine.jsonl, qa_rules.json)
+core/                regras universais (glossary.base.json, patches.global.jsonl,
+                     qa_rules.json, qa_limits.json) + CAPABILITIES.md
+engines/<engine>/    camada por engine (patches.engine.jsonl, qa_rules.json,
+                     CAPABILITIES.md)
 src/                 tools MCP (index.js) + lógica (logger.js, patcher.js, promote.js, ...)
 scripts/             extratores/patchers Unity (Python) + project_paths.py
   unity-locate-surfaces.py   descoberta de superfícies (TextAsset + MonoBehaviour)

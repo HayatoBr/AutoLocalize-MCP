@@ -158,13 +158,30 @@ export function projectPaths(slugOrName) {
   };
 }
 
+/**
+ * Escopo de uma entrada do diário: "project" (só este jogo, padrão), "global"
+ * (descoberta universal) ou "engine:<nome>" (vale para toda engine, ex.:
+ * "engine:unity"). Valor desconhecido cai em "project" — melhor guardar sem
+ * etiqueta do que inventar reuso.
+ */
+export function normalizeJournalScope(value) {
+  const raw = String(value || "").trim().toLowerCase();
+  if (!raw) return "project";
+  if (raw === "project" || raw === "global") return raw;
+  const m = /^engine:([a-z0-9][a-z0-9_-]{0,23})$/.exec(raw);
+  return m ? `engine:${m[1]}` : "project";
+}
+
 /** Diário do projeto: log append-only de correções + RESUMO.md legível. */
 export function readJournal(slugOrName) {
   const p = projectPaths(slugOrName);
   if (!fs.existsSync(p.journal)) return [];
   return fs.readFileSync(p.journal, "utf8").split("\n").filter(Boolean)
     .map((line) => { try { return JSON.parse(line); } catch { return null; } })
-    .filter(Boolean);
+    .filter(Boolean)
+    // entradas antigas (v0.18.x) não têm `scope`: leem como "project" sem
+    // reescrever o arquivo append-only.
+    .map((e) => ({ ...e, scope: normalizeJournalScope(e.scope ?? e.escopo) }));
 }
 
 export function addJournalEntry(slugOrName, input = {}) {
@@ -177,6 +194,7 @@ export function addJournalEntry(slugOrName, input = {}) {
     ts: nowIso(),
     project: meta.slug,
     stage: String(input.stage || "manual"),
+    scope: normalizeJournalScope(input.scope ?? input.escopo),
     area: String(input.area || "geral"),
     problem,
     cause: String(input.cause || ""),
@@ -242,7 +260,8 @@ export function writeProjectSummary(slugOrName) {
     lines.push("_Nenhuma ainda. Registre com `project_journal` (problem/cause/fix/verification) sempre que cair uma correção._", "");
   } else {
     for (const e of entries.slice().reverse().slice(0, 60)) {
-      lines.push(`### ${e.ts.slice(0, 10)} · ${e.area} — ${e.problem}`);
+      const scope = normalizeJournalScope(e.scope ?? e.escopo);
+      lines.push(`### ${e.ts.slice(0, 10)} · \`${scope}\` · ${e.area} — ${e.problem}`);
       lines.push("");
       if (e.cause) lines.push(`- **Causa:** ${e.cause}`);
       lines.push(`- **Correção:** ${e.fix}`);
@@ -251,6 +270,21 @@ export function writeProjectSummary(slugOrName) {
       if (e.next) lines.push(`- **Próximo:** ${e.next}`);
       lines.push("");
     }
+  }
+  // Descoberta com scope `global`/`engine:<x>` vale para os próximos jogos; o
+  // que é mapa do jogo (ui_table_pt.json, dll_strings_pt.json, glossário) fica
+  // isolado em projects/<slug>/ e não é promovido por aqui.
+  const reusable = entries.filter((e) => normalizeJournalScope(e.scope ?? e.escopo) !== "project");
+  lines.push("## Descobertas reutilizáveis (`global` / `engine:*`)", "");
+  lines.push("> Mapas específicos do jogo (`05_review/ui_table_pt.json`, `dll_strings_pt.json`, glossário) continuam em `projects/<slug>/`; só o que está listado aqui vale para outros jogos.", "");
+  if (!reusable.length) {
+    lines.push("_Nenhuma ainda — registre com `project_journal(scope: \"engine:unity\" | \"global\")` quando a descoberta valer para outros jogos._", "");
+  } else {
+    for (const e of reusable.slice().reverse()) {
+      const scope = normalizeJournalScope(e.scope ?? e.escopo);
+      lines.push(`- \`${scope}\` · ${e.ts.slice(0, 10)} · ${e.area} — ${e.problem} → ${e.fix}`);
+    }
+    lines.push("");
   }
   lines.push("## Mapas e listas do projeto", "", "| Arquivo | Entradas | Tamanho |", "| --- | --- | --- |");
   for (const a of artifacts) {
