@@ -5,7 +5,17 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.23.4 · 29 tools · 91/91 testes**.
+> Atual: **v0.24.0 · 29 tools · 91/91 testes**.
+
+## ✅ Instalador sem Python — feito (v0.24.0, 29 tools, 91 testes)
+
+Portar o applier para NSIS puro não é viável: `FileOpen` só aceita `r|w|a`
+(sem leitura/escrita aleatória) e os trechos cobrem 144 arquivos / 9,48 GB —
+uma cópia byte a byte seriam bilhões de instruções. A solução foi empacotar o
+próprio `unity-offset-patch.py` com PyInstaller (`tools/portable/aplicar_patch.exe`,
+7,35 MB, sem reimplementar a lógica); o payload do instalador leva o binário e
+o NSIS o executa, com `py -3` só como último recurso. Ciclo real repetido com
+PATH sem Python: 148/148 aplicados e 148/148 restaurados.
 
 ## ✅ Ícone do jogo no instalador — feito (v0.23.4, 29 tools, 91 testes)
 

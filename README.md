@@ -4,10 +4,14 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-**Versão:** v0.23.4 · **29 tools MCP** · **91 testes** — os mesmos valores de
+**Versão:** v0.24.0 · **29 tools MCP** · **91 testes** — os mesmos valores de
 `package.json` e `STATUS.md`.
 
 - **29 tools MCP** (stdio) e **91 testes** locais que rodam **sem GPU**.
+- **Instalador não exige Python** (v0.24.0): o payload leva
+  `aplicar_patch.exe` (o mesmo `unity-offset-patch.py` empacotado com
+  PyInstaller, ~7 MB) e o NSIS roda esse binário; `py -3` fica só como último
+  recurso. Instalar num PC limpo deixou de depender de Python instalado.
 - **Ícone do jogo no instalador** (v0.23.4): o `.ico` é montado dos `RT_ICON`
   do executável (16→256 px, sem reencode), vira `Icon`/`UninstallIcon` e
   `MUI_ICON`/`MUI_UNICON` no `.nsi`. Sem `pefile`, cai no `.NET`

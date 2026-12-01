@@ -1,4 +1,4 @@
-# Regras de Execução Autônoma — AutoLocalize-MCP (v0.23.4+)
+# Regras de Execução Autônoma — AutoLocalize-MCP (v0.24.0+)
 
 O usuário **não** fará revisão manual de glossário nem edição de strings: ele só
 roda o teste final dentro do jogo. Execute o pipeline abaixo do início ao fim,
@@ -426,7 +426,11 @@ e apagava os originais, v0.23.3). Ícone (v0.23.4): `icone_do_jogo` monta o
     `.ico` dos `RT_ICON` do `.exe` do jogo (blobs originais, 16→256 px) e o
     `.nsi` recebe `Icon`/`UninstallIcon`/`MUI_ICON`/`MUI_UNICON`; sem `pefile`
     no `tools/env`, cai no `.NET` via PowerShell. O blob de `RT_ICON` é DIB
-    cru — `Image.open` direto nele devolve vazio. Recusa compilar com erro aberto
+    cru — `Image.open` direto nele devolve vazio. **Sem Python (v0.24.0):** o
+    payload leva `aplicar_patch.exe` (o próprio `scripts/unity-offset-patch.py`
+    empacotado com PyInstaller em `tools/portable/`) e o NSIS roda esse
+    binário; `py -3` fica só como fallback. Portar para NSIS puro não dá:
+    `FileOpen` só aceita `r|w|a` e os trechos cobrem 9,48 GB. Recusa compilar com erro aberto
     em `logs/errors.jsonl`; `force: true` empacota mesmo assim e devolve os
     pendentes. `build_translation_patch` e `build_offset_patch` **nunca** chamam
     esta tool: durante a tradução a saída é `06_build/patch` ou

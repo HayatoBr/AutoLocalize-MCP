@@ -6,6 +6,20 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.24.0:** **instalador sem Python.** O `.exe` chamava `py -3
+"aplicar_patch.py"` via `nsExec`, então uma máquina sem Python abortava a
+instalação depois de já ter copiado o backup. Portar o applier para NSIS puro
+foi descartado com teste no próprio compilador: `FileOpen` aceita só `r|w|a`
+(não há leitura/escrita aleatória no mesmo arquivo) e os 1.399 trechos cobrem
+144 arquivos / 9,48 GB — copiar byte a byte seria inviável (`FileReadByte`
+existe, mas cada byte é uma instrução). A solução foi empacotar o MESMO
+`unity-offset-patch.py` com PyInstaller em `tools/portable/aplicar_patch.exe`
+(7,35 MB, zero divergência de lógica): o payload do instalador leva o binário
+e o NSIS executa `aplicar_patch.exe apply --manifest ... --game-dir ...`, com
+`py -3` só como fallback; `installer.json` reporta `portablePatcher`. Ciclo
+real repetido numa cópia da pasta do jogo com PATH sem `py`/`python`:
+148/148 aplicados, 148/148 no backup e 148/148 restaurados. 91 testes.
+
 **v0.23.4:** **ícone do jogo no instalador.** O `.nsi` saía sem `MUI_ICON` e o
 `.exe` com o ícone padrão do NSIS. Não era só dependência faltando: o código
 iterava `DIRECTORY_ENTRY_RESOURCE` como lista (o correto é `.entries`, o

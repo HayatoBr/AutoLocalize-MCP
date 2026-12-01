@@ -404,11 +404,17 @@ def bloco_instalacao(modo: str, source_dir: str) -> str:
     return r'''  SetOutPath "$INSTDIR\${PAYLOAD_DIR}"
   File /r "@@PAYLOAD@@\*"
   DetailPrint "Aplicando o patch de offsets (valida a versão do jogo)..."
-  nsExec::ExecToStack '"$SYSDIR\cmd.exe" /C py -3 "$INSTDIR\${PAYLOAD_DIR}\aplicar_patch.py" apply --manifest "$INSTDIR\${PAYLOAD_DIR}\patch_offsets.jsonl" --game-dir "$INSTDIR"'
+  ; Sem Python na máquina do jogador: o payload traz `aplicar_patch.exe`
+  ; (PyInstaller, mesma lógica do .py). O `py -3` fica só como último recurso.
+  ${If} ${FileExists} "$INSTDIR\${PAYLOAD_DIR}\aplicar_patch.exe"
+    nsExec::ExecToStack '"$INSTDIR\${PAYLOAD_DIR}\aplicar_patch.exe" apply --manifest "$INSTDIR\${PAYLOAD_DIR}\patch_offsets.jsonl" --game-dir "$INSTDIR"'
+  ${Else}
+    nsExec::ExecToStack '"$SYSDIR\cmd.exe" /C py -3 "$INSTDIR\${PAYLOAD_DIR}\aplicar_patch.py" apply --manifest "$INSTDIR\${PAYLOAD_DIR}\patch_offsets.jsonl" --game-dir "$INSTDIR"'
+  ${EndIf}
   Pop $0
   Pop $1
   ${If} $0 != 0
-    MessageBox MB_ICONSTOP|MB_OK "O patch não pôde ser aplicado (código $0).$\r$\nA instalação do jogo não é a versão esperada, ou o Python 3 (py) não está disponível.$\r$\nOs arquivos originais estão guardados em $INSTDIR\${BACKUP_DIR}."
+    MessageBox MB_ICONSTOP|MB_OK "O patch não pôde ser aplicado (código $0).$\r$\nA instalação do jogo não é a versão esperada.$\r$\nOs arquivos originais estão guardados em $INSTDIR\${BACKUP_DIR}."
     Abort
   ${EndIf}
   SetOutPath "$INSTDIR"
@@ -582,6 +588,33 @@ def icone_do_jogo(exe_path: str, out_ico: str) -> str:
     return _icone_powershell(exe_path, out_ico)
 
 
+def preparar_patcher_portatil(origem: str, destino: str) -> tuple[str, str]:
+    """Compila o applier Python num `.exe` autocontido (PyInstaller).
+
+    O jogador da comunidade não tem Python: sem isso o NSIS precisaria de
+    `py -3`. O binário é o MESMO `unity-offset-patch.py` (sem reimplementar a
+    lógica), em cache em `tools/portable/` e recompilado quando a origem muda.
+    """
+    if not os.path.exists(origem):
+        return "", f"applier ausente: {origem}"
+    if os.path.exists(destino) and os.path.getmtime(destino) >= os.path.getmtime(origem):
+        return destino, "cache"
+    py = os.path.join(ROOT, "tools", "env", "Scripts", "python.exe")
+    if not os.path.exists(py):
+        py = sys.executable
+    os.makedirs(os.path.dirname(destino), exist_ok=True)
+    cmd = [py, "-m", "PyInstaller", "--onefile", "--noconfirm", "--clean",
+           "--name", "aplicar_patch",
+           "--distpath", os.path.dirname(destino),
+           "--workpath", os.path.join(ROOT, "temp", "pyinstaller-build"),
+           "--specpath", os.path.join(ROOT, "temp", "pyinstaller-build"),
+           origem]
+    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if proc.returncode != 0 or not os.path.exists(destino):
+        return "", ((proc.stdout or "") + (proc.stderr or ""))[-800:]
+    return destino, "built"
+
+
 def preparar_payload(offset_dir: str, destino: str) -> str:
     """Copia só o necessário do offset_patch (manifesto, files/, applier)."""
     if os.path.isdir(destino):
@@ -667,9 +700,15 @@ def main(argv=None) -> int:
                 credits["tools"].append(item)
                 conhecidos.add(item["name"])
 
+    patcher, patcher_status = "", ""
     if modo == "offset":
         files = arquivos_offset(source_dir)
         payload_dir = preparar_payload(source_dir, os.path.join(base, "06_build", "installer", "payload"))
+        patcher, patcher_status = preparar_patcher_portatil(
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), "unity-offset-patch.py"),
+            os.path.join(ROOT, "tools", "portable", "aplicar_patch.exe"))
+        if patcher:
+            shutil.copy2(patcher, os.path.join(payload_dir, "aplicar_patch.exe"))
     else:
         files = arquivos_arvore(source_dir)
         payload_dir = ""
@@ -713,7 +752,8 @@ def main(argv=None) -> int:
     report = {
         "ok": False, "mode": modo, "installerPath": out_exe, "nsiPath": nsi_path,
         "md5": "", "sizeBytes": 0, "credits": credits, "files": len(files),
-        "icon": ctx["icon"],
+        "icon": ctx["icon"], "portablePatcher": bool(patcher),
+        **({} if patcher or modo != "offset" else {"portablePatcherError": patcher_status[-400:]}),
         "builtAt": datetime.now(timezone.utc).isoformat(),
     }
 
