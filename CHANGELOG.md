@@ -6,6 +6,18 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.23.2:** **créditos com fonte única.** O autor padrão e o catálogo de
+ferramentas estavam duplicados em `src/project-manager.js`
+(`normalizeCredits`/`KNOWN_TOOLS`) e em `scripts/project_paths.py`
+(`read_credits`/`write_credits`), e a entrada do NSIS aparecia também no script
+do instalador — instalador, `LEIA-ME` e `STATUS` podiam divergir sem ninguém
+notar. Agora `core/credits.json` é a única fonte (`defaultAuthor`, `tools`,
+`stageTools`), lida pelo JS, pelo espelho Python (com `normalize_credits` na
+mesma regra: dedupe por `name` + autor/papel/etapa vindos do catálogo) e por
+`build-nsis-installer.py`; o `DEFAULT_AUTHOR` morto do script do instalador
+saiu. O teste 90 compara os dois lados e falha se o literal do autor ou
+`Nullsoft & NSIS` reaparecer em `src/`/`scripts/`: 90 no total.
+
 **v0.23.1:** **erro de slot stale deixa de bloquear o release.** O build que
 estoura o slot emite `E_INJECT_SIZE_MISMATCH`, mas o build seguinte — com
 `overflow == 0` — não fechava nada, então `build_nsis_installer` pedia

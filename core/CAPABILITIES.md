@@ -22,7 +22,7 @@ Para o que é específico de Unity, ver `engines/unity/CAPABILITIES.md`.
 
 | Camada | Arquivo | Serve para |
 | --- | --- | --- |
-| 1 global | `core/patches.global.jsonl`, `core/qa_rules.json`, `core/glossary.base.json`, `core/qa_limits.json` | normalizadores/QA/termos que valem para **todo** jogo |
+| 1 global | `core/patches.global.jsonl`, `core/qa_rules.json`, `core/glossary.base.json`, `core/qa_limits.json`, `core/credits.json` | normalizadores/QA/termos que valem para **todo** jogo; `credits.json` é a **fonte única** do autor padrão, catálogo de ferramentas e ferramentas por etapa (JS e Python leem daqui — nunca reescreva no código) |
 | 2 engine | `engines/<engine>/patches.engine.jsonl`, `engines/<engine>/qa_rules.json` | regra estrutural da engine (layout, slots, formatos) |
 | 3 projeto | `projects/<slug>/05_review/patches.jsonl`, `qa_rules.json`, `qa_limits.json` | mapa/teto medido **daquele** jogo (vence as outras camadas) |
 

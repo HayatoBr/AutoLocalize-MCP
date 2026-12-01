@@ -5,7 +5,17 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.23.1 · 29 tools · 89/89 testes**.
+> Atual: **v0.23.2 · 29 tools · 90/90 testes**.
+
+## ✅ Créditos com fonte única (`core/credits.json`) — feito (v0.23.2, 29 tools, 90 testes)
+
+Autor padrão e catálogo de ferramentas estavam escritos três vezes (JS, espelho
+Python e script do instalador) e a entrada do NSIS, duas. Agora
+`core/credits.json` guarda `defaultAuthor`, `tools` e `stageTools`;
+`src/project-manager.js`, `scripts/project_paths.py` (com `normalize_credits` na
+mesma regra do JS: dedupe por `name` e preenchimento pelo catálogo) e
+`scripts/build-nsis-installer.py` leem o mesmo arquivo. Teste 90 falha se o
+literal do autor ou `Nullsoft & NSIS` reaparecer em `src/`/`scripts/`.
 
 ## ✅ Erro de slot stale fecha sozinho — feito (v0.23.1, 29 tools, 89 testes)
 

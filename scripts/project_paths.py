@@ -10,6 +10,10 @@ Fonte unica da semente de glossario: `projects/_shared/shared_glossary.json`,
 criado/gerido pelo JS. Este modulo NAO mantem copia da lista e NAO escreve
 `STATUS.md` (quem escreve e `project_status`, no JS).
 
+Fonte unica dos creditos: `core/credits.json` (autor padrao, catalogo de
+ferramentas e ferramentas por etapa). Este modulo NAO mantem copia: o mesmo
+arquivo alimenta o instalador, o LEIA-ME e o STATUS.
+
 Uso:
     python scripts/project_paths.py --project gujian-1 --json
     python scripts/project_paths.py --list
@@ -32,7 +36,61 @@ SHARED_GLOSSARY = os.path.join(SHARED_DIR, "shared_glossary.json")
 WORKSPACE_DIR = os.path.join(ROOT, "temp", "workspace")
 TRANSLATED_DIR = os.path.join(ROOT, "temp", "translated")
 
-DEFAULT_CREDIT_AUTHOR = "Lucas Daniel (Hibiki Hayato)"
+# Créditos: fonte única em `core/credits.json` (o mesmo arquivo que o JS lê em
+# `src/project-manager.js`). Autor padrão, catálogo de ferramentas e o que cada
+# etapa registra não são reescritos aqui — instalador, LEIA-ME e STATUS leem
+# sempre o mesmo catálogo.
+CREDITS_CATALOG_PATH = os.path.join(ROOT, "core", "credits.json")
+
+
+def _load_credits_catalog():
+    with open(CREDITS_CATALOG_PATH, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+CREDITS_CATALOG = _load_credits_catalog()
+DEFAULT_CREDIT_AUTHOR = str(CREDITS_CATALOG.get("defaultAuthor") or "").strip()
+KNOWN_TOOLS = CREDITS_CATALOG.get("tools") or {}
+STAGE_TOOLS = CREDITS_CATALOG.get("stageTools") or {}
+
+
+def tool_entry(name, author="", role="", stage=""):
+    """Entrada de crédito preenchida pelo catálogo (autor/papel/etapa)."""
+    known = KNOWN_TOOLS.get(name) or {}
+    return {
+        "name": str(name or "").strip(),
+        "author": str(author or known.get("author") or "").strip() or "desconhecido",
+        "role": str(role or known.get("role") or "").strip(),
+        "stage": str(stage or known.get("stage") or "manual"),
+    }
+
+
+def normalize_credits(credits=None):
+    """Mesma regra do `normalizeCredits` do JS: dedupe por `name` e
+    preenchimento de autor/papel/etapa pelo catálogo."""
+    c = credits if isinstance(credits, dict) else {}
+    tools = []
+    for raw in list(c.get("tools") or []):
+        if not isinstance(raw, dict):
+            continue
+        name = str(raw.get("name") or "").strip()
+        if not name:
+            continue
+        entry = tool_entry(name, raw.get("author"), raw.get("role"), raw.get("stage"))
+        i = next((k for k, t in enumerate(tools) if t["name"] == name), -1)
+        if i == -1:
+            tools.append(entry)
+        else:
+            merged = dict(tools[i])
+            for key, value in entry.items():
+                if value:
+                    merged[key] = value
+            tools[i] = merged
+    return {
+        "translator": str(c.get("translator") or "").strip() or DEFAULT_CREDIT_AUTHOR,
+        "reviewer": str(c.get("reviewer") or "").strip() or DEFAULT_CREDIT_AUTHOR,
+        "tools": tools,
+    }
 
 PROJECT_SUBDIRS = [
     "01_extracted",
@@ -176,22 +234,18 @@ def read_credits(slug):
             tools += [t for t in extras if isinstance(t, dict) and t.get("name") and t["name"] not in conhecidos]
         except Exception:
             pass
-    return {
-        "translator": (credits.get("translator") or DEFAULT_CREDIT_AUTHOR).strip(),
-        "reviewer": (credits.get("reviewer") or DEFAULT_CREDIT_AUTHOR).strip(),
+    return normalize_credits({
+        "translator": credits.get("translator"),
+        "reviewer": credits.get("reviewer"),
         "tools": tools,
-    }
+    })
 
 
 def write_credits(slug, credits):
     """Grava `credits` no project.json (mesmo formato do JS) e espelha em 06_build."""
     p = ensure_dirs(slug)
     meta = load_project(slug)
-    meta["credits"] = {
-        "translator": (credits.get("translator") or DEFAULT_CREDIT_AUTHOR).strip(),
-        "reviewer": (credits.get("reviewer") or DEFAULT_CREDIT_AUTHOR).strip(),
-        "tools": [t for t in (credits.get("tools") or []) if isinstance(t, dict) and t.get("name")],
-    }
+    meta["credits"] = normalize_credits(credits)
     meta["updatedAt"] = now_iso()
     with open(p["projectJson"], "w", encoding="utf-8") as fh:
         json.dump(meta, fh, ensure_ascii=False, indent=1)
@@ -238,11 +292,10 @@ def create_project(name, slug=None, activate=True, **meta):
         "gameDir": meta.get("gameDir", ""), "exePath": meta.get("exePath", ""),
         "engine": meta.get("engine", ""), "sourceLang": meta.get("sourceLang", "en"),
         "tone": meta.get("tone", "neutro"), "createdAt": ts, "updatedAt": ts, "schema": 1,
-        "credits": {
-            "translator": meta.get("translator") or DEFAULT_CREDIT_AUTHOR,
-            "reviewer": meta.get("reviewer") or DEFAULT_CREDIT_AUTHOR,
-            "tools": [],
-        },
+        "credits": normalize_credits({
+            "translator": meta.get("translator"),
+            "reviewer": meta.get("reviewer"),
+        }),
     }
     with open(p["projectJson"], "w", encoding="utf-8") as fh:
         json.dump(doc, fh, ensure_ascii=False, indent=1)

@@ -1,4 +1,4 @@
-# Regras de Execução Autônoma — AutoLocalize-MCP (v0.23.1+)
+# Regras de Execução Autônoma — AutoLocalize-MCP (v0.23.2+)
 
 O usuário **não** fará revisão manual de glossário nem edição de strings: ele só
 roda o teste final dentro do jogo. Execute o pipeline abaixo do início ao fim,
@@ -40,6 +40,8 @@ core/                              regras universais (versionadas no repo)
   patches.global.jsonl             normalizadores PT-BR (cascata camada 1)
   qa_rules.json                    QA declarativo (cascata camada 1)
   qa_limits.json                   orçamento de largura medido do slot (colunas)
+  credits.json                     fonte única dos créditos: autor padrão, catálogo de
+                                   ferramentas e ferramentas por etapa (JS e Python leem daqui)
 engines/<engine>/                  regras estruturais por engine (camada 2)
   CAPABILITIES.md                  catálogo: sintoma/superfície -> script -> restrição
   patches.engine.jsonl
@@ -424,13 +426,23 @@ corrigido".
     `06_build/offset_patch`, e o `.exe` só nasce quando o usuário confirma no
     chat que a tradução está consolidada (builds iterativos não geram instalador).
 19d. Créditos são contínuos e leves: `project.json -> credits`
-    (`translator`/`reviewer` padrão `Lucas Daniel (Hibiki Hayato)`) e
-    `credits.tools` recebe a ferramenta de terceiro a cada etapa (UnityPy,
-    QuickBMS, GodotPckTool, UnrealLocres, unrpa/unrpyc, PaddleOCR, ComfyUI/LaMa,
-    fontTools, NSIS), **sem duplicar por `name`**. `registerProjectTool(slug,
-    {name, author, role, stage})` e `05_review/credits_extra.json` (ou
-    `extraTools`) registram o que foi usado fora do MCP (UABEA, dnSpy, RAD Video
-    Tools…). Instalador e `LEIA-ME_PTBR*.txt` imprimem a lista.
+    (`translator`/`reviewer` padrão) e `credits.tools` recebe a ferramenta de
+    terceiro a cada etapa (UnityPy, QuickBMS, GodotPckTool, UnrealLocres,
+    unrpa/unrpyc, PaddleOCR, ComfyUI/LaMa, fontTools, NSIS), **sem duplicar por
+    `name`**. `registerProjectTool(slug, {name, author, role, stage})` e
+    `05_review/credits_extra.json` (ou `extraTools`) registram o que foi usado
+    fora do MCP (UABEA, dnSpy, RAD Video Tools…). Instalador e
+    `LEIA-ME_PTBR*.txt` imprimem a lista.
+    **Fonte única (v0.23.2):** autor padrão, catálogo de ferramentas e as
+    ferramentas por etapa vivem em `core/credits.json` — `src/project-manager.js`
+    (`DEFAULT_CREDIT_AUTHOR`/`KNOWN_TOOLS`/`STAGE_TOOLS`), `scripts/project_paths.py`
+    (`DEFAULT_CREDIT_AUTHOR`/`KNOWN_TOOLS`/`normalize_credits`) e
+    `scripts/build-nsis-installer.py` leem esse arquivo. **Nunca** reescreva o
+    autor, a entrada do NSIS ou a lista de etapas no JS/Python: instalador,
+    LEIA-ME e STATUS divergiriam. `normalize_credits` tem a mesma regra nos dois
+    lados (preenche autor/papel/etapa pelo catálogo e deduplica por `name`); o
+    teste 90 falha se o literal do autor ou `Nullsoft & NSIS` aparecer em
+    `src/`/`scripts/`.
 
 ## 8. Telemetria e códigos
 

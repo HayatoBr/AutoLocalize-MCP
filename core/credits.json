@@ -1,0 +1,26 @@
+{
+  "defaultAuthor": "Lucas Daniel (Hibiki Hayato)",
+  "stageTools": {
+    "01_extract": ["UnityPy"],
+    "04_textures": ["PaddleOCR", "ComfyUI", "LaMa"],
+    "06_build": ["UnityPy", "fontTools"],
+    "installer": ["NSIS (Nullsoft Scriptable Install System)"]
+  },
+  "tools": {
+    "UnityPy": { "author": "K0lb3", "role": "Extração e reinjeção de assets Unity", "stage": "01_extract" },
+    "QuickBMS": { "author": "Luigi Auriemma", "role": "Extração de arquivos/containers", "stage": "01_extract" },
+    "GodotPckTool": { "author": "hhyyrylainen", "role": "Extração/empacotamento .pck (Godot)", "stage": "01_extract" },
+    "UnrealLocres": { "author": "akintos", "role": "Extração/injeção .locres (Unreal)", "stage": "01_extract" },
+    "unrpa": { "author": "Lattyware", "role": "Extração de arquivos Ren'Py", "stage": "01_extract" },
+    "unrypc": { "author": "CensoredUsername", "role": "Decompilação Ren'Py", "stage": "01_extract" },
+    "PaddleOCR": { "author": "PaddlePaddle", "role": "OCR de texturas", "stage": "04_textures" },
+    "ComfyUI": { "author": "comfyanonymous", "role": "Inpainting de texturas", "stage": "04_textures" },
+    "LaMa": { "author": "advimman / saic-mdal", "role": "Inpainting de texturas", "stage": "04_textures" },
+    "fontTools": { "author": "fontTools Contributors", "role": "Injeção e ajuste de glifos TTF/OTF", "stage": "06_build" },
+    "NSIS (Nullsoft Scriptable Install System)": {
+      "author": "Nullsoft & NSIS Contributors",
+      "role": "Compilação do instalador .exe",
+      "stage": "06_build"
+    }
+  }
+}

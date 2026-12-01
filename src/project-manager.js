@@ -71,40 +71,36 @@ export const SHARED_GLOSSARY_SEED = [
 const META_KEYS = ["name", "gameDir", "exePath", "engine", "sourceLang", "tone", "textSurfaces", "uiLang"];
 
 /**
- * Créditos do projeto (v0.23.0).
+ * Créditos do projeto (v0.23.2).
  *
  * Todo projeto carrega `credits` em project.json: translator, reviewer e a lista
  * de ferramentas usadas (com autor e função). O registro é **contínuo** — cada
  * etapa do pipeline anota a biblioteca/ferramenta de terceiro que entrou em ação
  * (sem duplicar por nome) —, e só vira `.exe` quando o usuário confirma o gate
  * de release. O instalador NSIS e o LEIA-ME leem daqui.
+ *
+ * **Fonte única dos dados:** `core/credits.json` — o mesmo arquivo lido por
+ * `scripts/project_paths.py` e `scripts/build-nsis-installer.py`. Autor padrão,
+ * catálogo de ferramentas e ferramentas por etapa não podem ser reescritos em
+ * outro lugar (instalador, LEIA-ME e STATUS divergiriam).
  */
-export const DEFAULT_CREDIT_AUTHOR = "Lucas Daniel (Hibiki Hayato)";
+export const CREDITS_CATALOG_PATH = path.join(PROJECT_ROOT, "core", "credits.json");
+
+export const CREDITS_CATALOG = (() => {
+  try {
+    return JSON.parse(fs.readFileSync(CREDITS_CATALOG_PATH, "utf8"));
+  } catch (err) {
+    throw new Error(`catálogo de créditos ilegível (${CREDITS_CATALOG_PATH}): ${err.message}`);
+  }
+})();
+
+export const DEFAULT_CREDIT_AUTHOR = String(CREDITS_CATALOG.defaultAuthor || "").trim();
 
 /** Catálogo de ferramentas de terceiro com autor e papel no pipeline. */
-export const KNOWN_TOOLS = {
-  UnityPy: { author: "K0lb3", role: "Extração e reinjeção de assets Unity", stage: "01_extract" },
-  QuickBMS: { author: "Luigi Auriemma", role: "Extração de arquivos/containers", stage: "01_extract" },
-  GodotPckTool: { author: "hhyyrylainen", role: "Extração/empacotamento .pck (Godot)", stage: "01_extract" },
-  UnrealLocres: { author: "akintos", role: "Extração/injeção .locres (Unreal)", stage: "01_extract" },
-  unrpa: { author: "Lattyware", role: "Extração de arquivos Ren'Py", stage: "01_extract" },
-  unrypc: { author: "CensoredUsername", role: "Decompilação Ren'Py", stage: "01_extract" },
-  PaddleOCR: { author: "PaddlePaddle", role: "OCR de texturas", stage: "04_textures" },
-  ComfyUI: { author: "comfyanonymous", role: "Inpainting de texturas", stage: "04_textures" },
-  LaMa: { author: "advimman / saic-mdal", role: "Inpainting de texturas", stage: "04_textures" },
-  fontTools: { author: "fontTools Contributors", role: "Injeção e ajuste de glifos TTF/OTF", stage: "06_build" },
-  "NSIS (Nullsoft Scriptable Install System)": {
-    author: "Nullsoft & NSIS Contributors", role: "Compilação do instalador .exe", stage: "06_build",
-  },
-};
+export const KNOWN_TOOLS = CREDITS_CATALOG.tools || {};
 
 /** Ferramentas que cada etapa do pipeline marca automaticamente. */
-export const STAGE_TOOLS = {
-  "01_extract": ["UnityPy"],
-  "04_textures": ["PaddleOCR", "ComfyUI", "LaMa"],
-  "06_build": ["UnityPy", "fontTools"],
-  installer: ["NSIS (Nullsoft Scriptable Install System)"],
-};
+export const STAGE_TOOLS = CREDITS_CATALOG.stageTools || {};
 
 function normalizeCredits(raw, fallbackTools = []) {
   const c = raw && typeof raw === "object" ? raw : {};

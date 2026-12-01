@@ -51,8 +51,6 @@ except Exception:  # pragma: no cover
 import project_paths  # noqa: E402
 import setup_nsis  # noqa: E402
 
-DEFAULT_AUTHOR = "Lucas Daniel (Hibiki Hayato)"
-
 
 # --------------------------------------------------------------------------- #
 # utilidades
@@ -542,13 +540,11 @@ def main(argv=None) -> int:
 
     credits = project_paths.read_credits(slug)
     # O instalador usa o NSIS: a ferramenta entra nos créditos na primeira vez.
-    if not any(t.get("name") == "NSIS (Nullsoft Scriptable Install System)" for t in credits["tools"]):
-        credits["tools"].append({
-            "name": "NSIS (Nullsoft Scriptable Install System)",
-            "author": "Nullsoft & NSIS Contributors",
-            "role": "Compilação do instalador .exe",
-            "stage": "06_build",
-        })
+    # Nome, autor e papel vêm de core/credits.json (via project_paths), nunca
+    # de uma cópia neste script.
+    nsis_tool = "NSIS (Nullsoft Scriptable Install System)"
+    if not any(t.get("name") == nsis_tool for t in credits["tools"]):
+        credits["tools"].append(project_paths.tool_entry(nsis_tool))
     if args.translator:
         credits["translator"] = args.translator
     if args.reviewer:

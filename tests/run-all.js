@@ -2508,6 +2508,50 @@ makeNsisFixture();
   ok("overflow stale: build com overflow abre o erro e build ajustado fecha (auto_fixed)");
 }
 
-const TOTAL = 89;
+// 90. créditos: catálogo único (core/credits.json) lido por JS e Python
+{
+  const catalog = JSON.parse(fs.readFileSync(path.join(root, "core", "credits.json"), "utf8"));
+  assert.strictEqual(pm.DEFAULT_CREDIT_AUTHOR, catalog.defaultAuthor);
+  assert.deepStrictEqual(pm.KNOWN_TOOLS, catalog.tools);
+  assert.deepStrictEqual(pm.STAGE_TOOLS, catalog.stageTools);
+  // Nenhuma cópia do autor padrão/entrada NSIS fora do catálogo (o JS e o
+  // Python só leem `core/credits.json`).
+  const copias = [];
+  for (const dir of ["src", "scripts"]) {
+    for (const f of fs.readdirSync(path.join(root, dir))) {
+      const full = path.join(root, dir, f);
+      if (!/\\.(js|py)$/.test(f) || !fs.statSync(full).isFile()) continue;
+      const txt = fs.readFileSync(full, "utf8");
+      if (txt.includes("Lucas Daniel") || txt.includes("Nullsoft & NSIS")) copias.push(`${dir}/${f}`);
+    }
+  }
+  assert.deepStrictEqual(copias, [], `créditos duplicados fora de core/credits.json: ${copias.join(", ")}`);
+  const o = runPy([
+    "import json, sys",
+    "sys.path.insert(0, 'scripts')",
+    "import project_paths as pp",
+    "norm = pp.normalize_credits({'tools': [" +
+      "{'name': 'NSIS (Nullsoft Scriptable Install System)'}, " +
+      "{'name': 'UnityPy', 'stage': '06_build'}, " +
+      "{'name': 'UnityPy', 'role': 'x'}]})",
+    "print(json.dumps({'defaultAuthor': pp.DEFAULT_CREDIT_AUTHOR, 'known': sorted(pp.KNOWN_TOOLS),",
+    "  'stageTools': pp.STAGE_TOOLS, 'nsisAuthor': norm['tools'][0]['author'],",
+    "  'dedupe': len(norm['tools']), 'unityStage': norm['tools'][1]['stage'],",
+    "  'translator': norm['translator']}))",
+  ].join("\n"));
+  if (!o) ok("créditos: catálogo único core/credits.json (SKIP: sem python)");
+  else {
+    assert.strictEqual(o.defaultAuthor, catalog.defaultAuthor);
+    assert.deepStrictEqual(o.known, Object.keys(catalog.tools).sort(), JSON.stringify(o.known));
+    assert.deepStrictEqual(o.stageTools, catalog.stageTools);
+    assert.strictEqual(o.nsisAuthor, catalog.tools["NSIS (Nullsoft Scriptable Install System)"].author);
+    assert.strictEqual(o.dedupe, 2, `dedupe por name: ${o.dedupe}`);
+    assert.strictEqual(o.unityStage, catalog.tools.UnityPy.stage);
+    assert.strictEqual(o.translator, catalog.defaultAuthor);
+    ok("créditos: catálogo único (core/credits.json) lido por JS e Python, com dedupe");
+  }
+}
+
+const TOTAL = 90;
 assert.strictEqual(pass, TOTAL, `esperava ${TOTAL} testes, rodei ${pass}`);
 console.log(`\n${pass}/${TOTAL} testes passaram.`);
