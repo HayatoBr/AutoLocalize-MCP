@@ -50,6 +50,8 @@ export const CODES = {
   FONT_PATCHED: "I_FONT_PATCHED",
   FIX_PROMOTED: "I_FIX_PROMOTED",
   OFFSET_PATCH: "I_OFFSET_PATCH",
+  INSTALLER_BUILT: "I_INSTALLER_BUILT",
+  INSTALLER_BUILD_FAILED: "E_INSTALLER_BUILD_FAILED",
 };
 
 /** kind do QA -> código de telemetria (mantém os nomes estáveis entre versões). */

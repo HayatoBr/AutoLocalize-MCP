@@ -19,7 +19,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { CONFIG, PROJECT_ROOT } from "./config.js";
 import { buildGlossaryPrompt, buildGlossaryCandidates } from "./translation-guide.js";
-import { projectContext, addNeedsReview, touchProject, writeProjectStatus, projectSummary, PROJECTS_DIR, readActiveSlug } from "./project-manager.js";
+import { projectContext, addNeedsReview, touchProject, writeProjectStatus, projectSummary, PROJECTS_DIR, readActiveSlug, registerStageTools } from "./project-manager.js";
 import { assessTextUiSurfaces } from "./extract-plan.js";
 
 const TEX_DIR = path.join(PROJECT_ROOT, "scripts", "textures");
@@ -224,6 +224,7 @@ export async function toolTranslateTexturesBatch(manifestPath, outputDir, opts =
   let glossaryPrepass = null;
   const projectSlug = opts.projectSlug ?? opts.project;
   const ctx = projectContext(projectSlug);
+  if (!ctx.legacy) registerStageTools(ctx.slug, "04_textures");
   if (opts.glossaryFirst) {
     glossaryPrepass = await toolTextureGlossaryBuild(manifestPath, {
       limit: opts.glossarySample ?? 40,

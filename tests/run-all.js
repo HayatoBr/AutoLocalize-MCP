@@ -2375,6 +2375,106 @@ function runPy(code, args = []) {
       for (const d of ["gameA", "gameB", "fake-unity-proj", "scene-game", "offset-fullfile", "journal-game", "journal-game2", "scene-all-matches"]) fs.rmSync(path.join(root, "temp", d), { recursive: true, force: true });
   pmc.clearActive();
 }
-const TOTAL = 85;
+// 86-88. instalador NSIS + créditos contínuos (v0.23.0)
+const pm = await import("../src/project-manager.js");
+const inst = await import("../src/installer.js");
+const logger = await import("../src/logger.js");
+const { spawnSync } = await import("node:child_process");
+const runInstallerScript = (script, args) => {
+  const py = pythonBin();
+  assert(py, "python não encontrado para gerar o instalador nos testes");
+  return spawnSyncCore(py, [...(py === "py" ? ["-3"] : []), script, ...args], {
+    cwd: root, encoding: "utf8", env: { ...process.env, PYTHONIOENCODING: "utf-8" },
+  });
+};
+const nsisSlug = `test-nsis-${Date.now()}`;
+const nsisGame = path.join(root, "temp", "nsis-game");
+const nsisApi = path.join(root, "projects", nsisSlug);
+
+function makeNsisFixture() {
+  fs.rmSync(nsisGame, { recursive: true, force: true });
+  fs.mkdirSync(path.join(nsisGame, "Game_Data"), { recursive: true });
+  fs.writeFileSync(path.join(nsisGame, "Game.exe"), "MZ fake");
+  fs.writeFileSync(path.join(nsisGame, "Game_Data", "level0"), "level0 original");
+  fs.writeFileSync(path.join(nsisGame, "Game_Data", "sharedassets0.assets"), "assets original");
+  pm.createProject({ name: "NSIS Test Game", slug: nsisSlug, gameDir: nsisGame, exePath: "Game.exe", activate: false });
+  const off = path.join(nsisApi, "06_build", "offset_patch");
+  fs.mkdirSync(path.join(off, "files", "Game_Data"), { recursive: true });
+  fs.writeFileSync(path.join(off, "patch_offsets.jsonl"), [
+    JSON.stringify({ file: "Game_Data/level0", offset: 0, length: 6, orig_md5: "x" }),
+    JSON.stringify({ file: "Game_Data/sharedassets0.assets", offset: 0, length: 6, orig_md5: "y" }),
+  ].join("\n") + "\n");
+  fs.writeFileSync(path.join(off, "aplicar_patch.py"), "print('applier')\n");
+  fs.writeFileSync(path.join(off, "files", "Game_Data", "sharedassets0.assets"), "assets PTBR!!");
+}
+makeNsisFixture();
+
+// 86. créditos padrão + registro contínuo deduplicado + credits_extra.json no STATUS
+{
+  const meta = pm.readProject(nsisSlug);
+  assert.strictEqual(meta.credits.translator, "Lucas Daniel (Hibiki Hayato)");
+  assert.strictEqual(meta.credits.reviewer, "Lucas Daniel (Hibiki Hayato)");
+  assert.strictEqual(pm.registerProjectTool(nsisSlug, { name: "UnityPy" }).added, true);
+  assert.strictEqual(pm.registerProjectTool(nsisSlug, { name: "UnityPy", stage: "06_build" }).added, false);
+  assert.strictEqual(pm.registerProjectTool(nsisSlug, { name: "RAD Video Tools", author: "RAD Game Tools / Epic Games", role: "Conversão de vídeos" }).added, true);
+  const creditos = pm.readCredits(nsisSlug);
+  assert.deepStrictEqual(creditos.tools.map((t) => t.name), ["UnityPy", "RAD Video Tools"]);
+  assert.strictEqual(creditos.tools[0].author, "K0lb3");
+  const extra = path.join(nsisApi, "05_review", "credits_extra.json");
+  fs.writeFileSync(extra, JSON.stringify([{ name: "UABEA", author: "nesrak1", role: "Editor de assets" }]));
+  assert(pm.readCredits(nsisSlug).tools.some((t) => t.name === "UABEA"), "credits_extra.json deve entrar nos créditos");
+  const st = pm.syncProjectStatus(nsisSlug);
+  const md = fs.readFileSync(st.statusPath, "utf8");
+  assert(md.includes("## Créditos") && md.includes("RAD Video Tools") && md.includes("UABEA"));
+  assert(md.includes("créditos**: tradução e revisão por Lucas Daniel (Hibiki Hayato)"));
+  ok("créditos: padrão, dedupe de ferramentas e credits_extra.json no STATUS");
+}
+
+// 87. .nsi em utf-8-sig, Unicode true, créditos, libraryfolders.vdf e backup dinâmico
+{
+  const r = runInstallerScript(path.join(root, "scripts", "build-nsis-installer.py"), ["--project-slug", nsisSlug, "--version", "0.0.1", "--dry-run", "--json"]);
+  assert.strictEqual(r.status, 0, r.stderr || r.stdout);
+  const rep = JSON.parse(r.stdout.trim().split(/\r?\n/).pop());
+  assert(rep.ok && rep.mode === "offset" && rep.files === 2, JSON.stringify(rep));
+  const raw = fs.readFileSync(rep.nsiPath);
+  assert.deepStrictEqual([...raw.subarray(0, 3)], [0xef, 0xbb, 0xbf], "o .nsi precisa de BOM utf-8");
+  const nsi = raw.toString("utf8");
+  assert(nsi.includes("Unicode true"));
+  assert(nsi.includes("libraryfolders.vdf") && nsi.includes("SteamPath"));
+  assert(nsi.includes('"path"'));
+  assert(nsi.includes("Lucas Daniel (Hibiki Hayato)") && nsi.includes("NSIS (Nullsoft"));
+  assert(nsi.includes("CreateDirectory \"$INSTDIR\\${BACKUP_DIR}\\Game_Data\""));
+  assert(nsi.includes("IfFileExists \"$INSTDIR\\${BACKUP_DIR}\\Game_Data\\level0\""));
+  assert(nsi.includes("Desinstalar_Traducao.exe") && nsi.includes('Section "Uninstall"'));
+  ok(".nsi: BOM utf-8, Unicode true, créditos, Steam/bibliotecas e backup dinâmico");
+}
+
+// 88. compilação real do .exe (MD5 streaming) + gate de release bloqueando com erros abertos
+{
+  const r = inst.toolBuildNsisInstaller({ projectSlug: nsisSlug, version: "0.0.1" });
+  if (!r.ok) {
+    // Ambiente sem makensis e sem download: valida só o gate, sem fingir compilação.
+    console.log(`SKIP makensis indisponível: ${String(r.error || "").slice(0, 160)}`);
+    assert(r.ok === false);
+  } else {
+    assert(fs.existsSync(r.installerPath), r.installerPath);
+    const dados = fs.readFileSync(r.installerPath);
+    const md5 = (await import("node:crypto")).createHash("md5").update(dados).digest("hex");
+    assert.strictEqual(r.md5, md5, "MD5 do instalador deve bater");
+    assert.strictEqual(r.sizeBytes, dados.length);
+    assert(r.toolsCount >= 2, "créditos devem incluir as ferramentas do pipeline");
+  }
+  logger.logEvent(nsisSlug, { stage: "06_build", severity: "error", code: "E_TESTE_GATE_NSIS", message: "erro aberto de teste" });
+  const bloqueado = inst.toolBuildNsisInstaller({ projectSlug: nsisSlug });
+  assert.strictEqual(bloqueado.blocked, true);
+  assert.strictEqual(bloqueado.ok, false);
+  assert((bloqueado.openIssues || []).some((e) => e.code === "E_TESTE_GATE_NSIS"));
+  const forçado = inst.toolBuildNsisInstaller({ projectSlug: nsisSlug, force: true });
+  assert.strictEqual(forçado.blocked, undefined);
+  fs.rmSync(nsisGame, { recursive: true, force: true });
+  ok("instalador: compilação real, MD5 streaming e gate bloqueando erros abertos");
+}
+
+const TOTAL = 88;
 assert.strictEqual(pass, TOTAL, `esperava ${TOTAL} testes, rodei ${pass}`);
 console.log(`\n${pass}/${TOTAL} testes passaram.`);

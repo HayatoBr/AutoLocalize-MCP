@@ -1,8 +1,8 @@
-# Regras de Execução Autônoma — AutoLocalize-MCP (v0.22.0+)
+# Regras de Execução Autônoma — AutoLocalize-MCP (v0.23.0+)
 
 O usuário **não** fará revisão manual de glossário nem edição de strings: ele só
 roda o teste final dentro do jogo. Execute o pipeline abaixo do início ao fim,
-**sem pausas**, usando as 28 tools estruturadas do `AutoLocalize-MCP`.
+**sem pausas**, usando as 29 tools estruturadas do `AutoLocalize-MCP`.
 
 > **Regra permanente de Git (v0.14.7+):** ao concluir qualquer correção, melhoria
 > ou integração e confirmar `npm test` **100%**, rode `git status`, faça `git add`
@@ -403,6 +403,28 @@ corrigido".
     `logs/errors.jsonl` e `06_build/build_manifest.json`: informe o caminho exato
     do pacote em `06_build/`, o MD5 e os avisos que exigem observação visual no
     jogo.
+
+19c. `build_nsis_installer(projectSlug?, mode?, sourceDir?, outputDir?, version?,
+    translator?, reviewer?, extraTools?, extractIcon?, force?)` — **gate final de
+    release**: empacota `06_build/offset_patch` (`mode: "auto"` escolhe offset
+    quando existe `patch_offsets.jsonl`) ou `06_build/patch` num `.exe` NSIS com
+    os créditos na tela de boas-vindas, busca automática do jogo (Steam via
+    registro + **todas** as bibliotecas do `libraryfolders.vdf`, GOG, Epic) ou
+    seleção manual, `_Backup_Traducao` que nunca sobrescreve backup existente e
+    `Desinstalar_Traducao.exe` que restaura tudo. Recusa compilar com erro aberto
+    em `logs/errors.jsonl`; `force: true` empacota mesmo assim e devolve os
+    pendentes. `build_translation_patch` e `build_offset_patch` **nunca** chamam
+    esta tool: durante a tradução a saída é `06_build/patch` ou
+    `06_build/offset_patch`, e o `.exe` só nasce quando o usuário confirma no
+    chat que a tradução está consolidada (builds iterativos não geram instalador).
+19d. Créditos são contínuos e leves: `project.json -> credits`
+    (`translator`/`reviewer` padrão `Lucas Daniel (Hibiki Hayato)`) e
+    `credits.tools` recebe a ferramenta de terceiro a cada etapa (UnityPy,
+    QuickBMS, GodotPckTool, UnrealLocres, unrpa/unrpyc, PaddleOCR, ComfyUI/LaMa,
+    fontTools, NSIS), **sem duplicar por `name`**. `registerProjectTool(slug,
+    {name, author, role, stage})` e `05_review/credits_extra.json` (ou
+    `extraTools`) registram o que foi usado fora do MCP (UABEA, dnSpy, RAD Video
+    Tools…). Instalador e `LEIA-ME_PTBR*.txt` imprimem a lista.
 
 ## 8. Telemetria e códigos
 

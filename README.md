@@ -4,10 +4,18 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-**Versão:** v0.22.0 · **28 tools MCP** · **85 testes** — os mesmos valores de
+**Versão:** v0.23.0 · **29 tools MCP** · **88 testes** — os mesmos valores de
 `package.json` e `STATUS.md`.
 
-- **28 tools MCP** (stdio) e **85 testes** locais que rodam **sem GPU**.
+- **29 tools MCP** (stdio) e **88 testes** locais que rodam **sem GPU**.
+- **Instalador NSIS + créditos** (v0.23.0): `build_nsis_installer` é o
+  **gate final de release** — gera um `.exe` no padrão Tribo Gamer/GameVicio
+  com os créditos (tradução, revisão e ferramentas de terceiro) na tela de
+  boas-vindas, busca o jogo em todas as bibliotecas Steam (`libraryfolders.vdf`)
+  ou aceita a pasta manual, faz `_Backup_Traducao` sem sobrescrever backup
+  antigo e instala `Desinstalar_Traducao.exe`. Os créditos são registrados
+  durante todo o pipeline (`project.json -> credits`) e só viram `.exe`
+  quando você confirma que a tradução está consolidada.
 - **Catálogos de capacidades** (v0.19.0): `core/CAPABILITIES.md` (etapa/problema →
   tool → regra) e `engines/<engine>/CAPABILITIES.md` (sintoma no jogo → script →
   restrição). É o que o agente lê ao abrir um projeto, junto do `AGENTS.md`
@@ -140,14 +148,14 @@ reaproveita essas traduções e só manda ao Ollama o que ainda não existe.
 npm install
 # dependências Python do pipeline (PIL, OCR, download de modelos)
 tools\env\Scripts\python.exe -m pip install -r requirements.txt
-npm test      # 85 testes, sem GPU e sem ComfyUI ativo
+npm test      # 88 testes, sem GPU e sem ComfyUI ativo
 npm start     # sobe o servidor MCP (stdio: Claude Desktop / app MCP)
 ```
 
 Pré-requisitos: Node ≥ 18, Ollama com `qwen3.5:9b` (e `qwen3-vl:8b` opcional
 para o fallback de OCR) e ComfyUI em `C:\ComfyUI` com `main.py`.
 
-## As 28 tools
+## As 29 tools
 
 ### Texto e engine
 - `detect_engine(gameDir, projectSlug?)` — Unreal / Unity / Godot / RPG Maker /
@@ -207,6 +215,13 @@ para o fallback de OCR) e ComfyUI em `C:\ComfyUI` com `main.py`.
 - `apply_glossary(text)` / `clean_map(map)`.
 - `smoke_test_game(exePath, ..., projectSlug?)` — sobe o jogo, lê o `Player.log` e
   salva log + `smoke_result.json` em `06_build/`.
+- `build_nsis_installer(projectSlug?, mode?, version?, translator?, reviewer?,
+  extraTools?, force?)` — **só no release**: script `.nsi` em `utf-8-sig`
+  (`Unicode true`) com créditos, backup dinâmico e desinstalador, compilado
+  com `makensis /V2` (descoberto/instalado por `scripts/setup_nsis.py`);
+  devolve `{ok, mode, installerPath, nsiPath, md5, sizeBytes, credits}` e
+  emite `I_INSTALLER_BUILT`. Bloqueia se houver erro aberto em
+  `logs/errors.jsonl` (use `force: true` para empacotar assim mesmo).
 - `analyze_unknown_format(filePath)` — evidências locais + receita (REA se `REA_MCP_URL`).
 
 ### Glossário e tradução (ordem obrigatória)

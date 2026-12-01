@@ -70,6 +70,69 @@ export const SHARED_GLOSSARY_SEED = [
 
 const META_KEYS = ["name", "gameDir", "exePath", "engine", "sourceLang", "tone", "textSurfaces", "uiLang"];
 
+/**
+ * Créditos do projeto (v0.23.0).
+ *
+ * Todo projeto carrega `credits` em project.json: translator, reviewer e a lista
+ * de ferramentas usadas (com autor e função). O registro é **contínuo** — cada
+ * etapa do pipeline anota a biblioteca/ferramenta de terceiro que entrou em ação
+ * (sem duplicar por nome) —, e só vira `.exe` quando o usuário confirma o gate
+ * de release. O instalador NSIS e o LEIA-ME leem daqui.
+ */
+export const DEFAULT_CREDIT_AUTHOR = "Lucas Daniel (Hibiki Hayato)";
+
+/** Catálogo de ferramentas de terceiro com autor e papel no pipeline. */
+export const KNOWN_TOOLS = {
+  UnityPy: { author: "K0lb3", role: "Extração e reinjeção de assets Unity", stage: "01_extract" },
+  QuickBMS: { author: "Luigi Auriemma", role: "Extração de arquivos/containers", stage: "01_extract" },
+  GodotPckTool: { author: "hhyyrylainen", role: "Extração/empacotamento .pck (Godot)", stage: "01_extract" },
+  UnrealLocres: { author: "akintos", role: "Extração/injeção .locres (Unreal)", stage: "01_extract" },
+  unrpa: { author: "Lattyware", role: "Extração de arquivos Ren'Py", stage: "01_extract" },
+  unrypc: { author: "CensoredUsername", role: "Decompilação Ren'Py", stage: "01_extract" },
+  PaddleOCR: { author: "PaddlePaddle", role: "OCR de texturas", stage: "04_textures" },
+  ComfyUI: { author: "comfyanonymous", role: "Inpainting de texturas", stage: "04_textures" },
+  LaMa: { author: "advimman / saic-mdal", role: "Inpainting de texturas", stage: "04_textures" },
+  fontTools: { author: "fontTools Contributors", role: "Injeção e ajuste de glifos TTF/OTF", stage: "06_build" },
+  "NSIS (Nullsoft Scriptable Install System)": {
+    author: "Nullsoft & NSIS Contributors", role: "Compilação do instalador .exe", stage: "06_build",
+  },
+};
+
+/** Ferramentas que cada etapa do pipeline marca automaticamente. */
+export const STAGE_TOOLS = {
+  "01_extract": ["UnityPy"],
+  "04_textures": ["PaddleOCR", "ComfyUI", "LaMa"],
+  "06_build": ["UnityPy", "fontTools"],
+  installer: ["NSIS (Nullsoft Scriptable Install System)"],
+};
+
+function normalizeCredits(raw, fallbackTools = []) {
+  const c = raw && typeof raw === "object" ? raw : {};
+  const tools = [];
+  const push = (t) => {
+    if (!t || typeof t !== "object") return;
+    const name = String(t.name || "").trim();
+    if (!name) return;
+    const known = KNOWN_TOOLS[name] || {};
+    const entry = {
+      name,
+      author: String(t.author || known.author || "").trim() || "desconhecido",
+      role: String(t.role || known.role || "").trim(),
+      stage: String(t.stage || known.stage || "manual"),
+    };
+    const i = tools.findIndex((x) => x.name === name);
+    if (i === -1) tools.push(entry);
+    else tools[i] = { ...tools[i], ...Object.fromEntries(Object.entries(entry).filter(([, v]) => v)) };
+  };
+  for (const t of Array.isArray(c.tools) ? c.tools : []) push(t);
+  for (const name of fallbackTools) push({ name });
+  return {
+    translator: String(c.translator || "").trim() || DEFAULT_CREDIT_AUTHOR,
+    reviewer: String(c.reviewer || "").trim() || DEFAULT_CREDIT_AUTHOR,
+    tools,
+  };
+}
+
 function nowIso() {
   return new Date().toISOString();
 }
@@ -454,6 +517,11 @@ export function createProject(input = {}) {
     engine: input.engine || "",
     sourceLang: input.sourceLang || "en",
     tone: input.tone || "neutro",
+    credits: normalizeCredits({
+      translator: input.translator,
+      reviewer: input.reviewer,
+      tools: input.creditsTools,
+    }),
     createdAt: ts,
     updatedAt: ts,
     schema: 1,
@@ -511,6 +579,12 @@ export function initProject(input = {}) {
     const patch = { gameDir, engine: input.engine, exePath: input.exePath, tone: input.tone, sourceLang: input.sourceLang };
     if (input.projectName || input.name) patch.name = name;
     project = updateProject(slug, patch);
+    if (!project.credits || typeof project.credits !== "object") {
+      const creditos = writeCredits(slug, {
+        translator: input.translator, reviewer: input.reviewer, tools: input.creditsTools,
+      });
+      project = { ...project, credits: creditos };
+    }
   } else {
     project = createProject({ name, slug, gameDir, engine: input.engine, exePath: input.exePath, sourceLang: input.sourceLang, tone: input.tone, activate: false }).project;
   }
@@ -588,6 +662,75 @@ export function updateProject(slugOrName, patch = {}) {
   const p = projectPaths(slugOrName);
   fs.writeFileSync(p.projectJson, JSON.stringify(meta, null, 1), "utf8");
   return meta;
+}
+
+/**
+ * Créditos efetivos do projeto: padrão + `project.json -> credits` +
+ * `05_review/credits_extra.json` (ferramentas usadas fora do MCP).
+ */
+export function readCredits(slugOrName) {
+  const meta = readProject(slugOrName);
+  const p = projectPaths(slugOrName);
+  let extra = [];
+  try {
+    const doc = JSON.parse(fs.readFileSync(path.join(p.baseDir, "05_review", "credits_extra.json"), "utf8"));
+    extra = Array.isArray(doc) ? doc : doc.tools || [];
+  } catch { /* arquivo opcional */ }
+  const base = meta.credits && typeof meta.credits === "object" ? meta.credits : {};
+  return normalizeCredits({ ...base, tools: [...(Array.isArray(base.tools) ? base.tools : []), ...extra] });
+}
+
+/** Grava os créditos completos no project.json (idempotente). */
+export function writeCredits(slugOrName, credits = {}) {
+  const meta = readProject(slugOrName);
+  const p = projectPaths(slugOrName);
+  meta.credits = normalizeCredits(credits);
+  meta.updatedAt = nowIso();
+  fs.writeFileSync(p.projectJson, JSON.stringify(meta, null, 1), "utf8");
+  return meta.credits;
+}
+
+/**
+ * Registra uma ferramenta de terceiro nos créditos do projeto.
+ * Deduplica por `name` (mesma ferramenta em etapas diferentes continua uma linha:
+ * o papel/etapa mais recente completa a entrada, sem repetir autor).
+ */
+export function registerProjectTool(slugOrName, tool = {}) {
+  const nome = String(tool.name || "").trim();
+  if (!nome) return { ok: false, message: "registerProjectTool precisa de `name`." };
+  const credits = readCredits(slugOrName);
+  const known = KNOWN_TOOLS[nome] || {};
+  const entrada = {
+    name: nome,
+    author: String(tool.author || known.author || "").trim() || "desconhecido",
+    role: String(tool.role || known.role || "").trim(),
+    stage: String(tool.stage || known.stage || "manual"),
+  };
+  const i = credits.tools.findIndex((t) => t.name === nome);
+  const existia = i !== -1;
+  if (existia) {
+    credits.tools[i] = {
+      ...credits.tools[i],
+      author: credits.tools[i].author && credits.tools[i].author !== "desconhecido" ? credits.tools[i].author : entrada.author,
+      role: credits.tools[i].role || entrada.role,
+      stage: credits.tools[i].stage || entrada.stage,
+    };
+  } else {
+    credits.tools.push(entrada);
+  }
+  const salvo = writeCredits(slugOrName, credits);
+  return { ok: true, added: !existia, credits: salvo };
+}
+
+/** Marca todas as ferramentas de uma etapa (01_extract, 04_textures, 06_build, installer). */
+export function registerStageTools(slugOrName, stage, extra = []) {
+  const nomes = [...(STAGE_TOOLS[stage] || []), ...extra].filter(Boolean);
+  const marcas = [];
+  for (const nome of nomes) {
+    const r = registerProjectTool(slugOrName, { name: nome, stage });
+    if (r.ok && r.added) marcas.push(nome);
+  }
+  return { ok: true, stage, tools: nomes, added: marcas };
 }
 
 export function touchProject(slugOrName) {
@@ -836,6 +979,12 @@ function nextStepFor(s) {
 export function writeProjectStatus(slugOrName) {
   const meta = readProject(slugOrName);
   const p = projectPaths(slugOrName);
+  const credits = readCredits(slugOrName);
+  let instalador = null;
+  try {
+    instalador = JSON.parse(fs.readFileSync(path.join(p.build, "installer", "installer.json"), "utf8"));
+    if (!instalador || !instalador.installerPath) instalador = null;
+  } catch { instalador = null; }
   const s = projectSummary(p.slug);
   const ts = nowIso();
   const cov = s.coverage ? `${s.coverage}${s.orphans ? ` · ${s.orphans} órfão(s)` : ""}` : "ainda não rodou";
@@ -852,6 +1001,8 @@ export function writeProjectStatus(slugOrName) {
     `- **telemetria**: ${s.events.total} evento(s) · ${s.events.errors} erro(s) / ${s.events.warnings} aviso(s) · ${s.events.autoFixed} auto-corrigido(s) · abertos: ${s.events.openErrors}`,
     `- **resumo/contexto**: \`RESUMO.md\` (${readJournal(p.slug).length} correção(ões) registrada(s) via \`project_journal\`)`,
     `- **diário**: \`logs/fixes.jsonl\` (append-only, sobrevive a rebuild e a \`project_status\`)`,
+    `- **créditos**: tradução e revisão por ${credits.translator} · ${credits.tools.length} ferramenta(s) registrada(s)`,
+    ...(instalador ? [`- **instalador**: \`${instalador.installerPath}\` · MD5 \`${instalador.md5}\` · ${(instalador.sizeBytes / (1024 * 1024)).toFixed(1)} MB`] : []),
     "",
     "| Fase | Pasta | Conteúdo |",
     "| --- | --- | --- |",
@@ -868,6 +1019,12 @@ export function writeProjectStatus(slugOrName) {
     ...(s.events.openErrors
       ? ["## Erros abertos", "", ...s.events.open.slice(0, 8).map((e) => `- \`${e.code}\` ${[e.target?.table, e.target?.id, e.target?.field].filter(Boolean).join(":") || "(sem alvo)"} — ${e.message}`), ""]
       : []),
+    `## Créditos`,
+    "",
+    `- **Tradução**: ${credits.translator}`,
+    `- **Revisão**: ${credits.reviewer}`,
+    ...credits.tools.map((t) => `- ${t.name} — ${t.author}${t.role ? ` (${t.role})` : ""}`),
+    "",
     `## Próximo passo`,
     "",
     `- ${nextStepFor(s)}`,

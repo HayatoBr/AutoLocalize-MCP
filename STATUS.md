@@ -1,6 +1,6 @@
 # AutoLocalize-MCP — STATUS
 
-**Versão:** 0.22.0 · **Tools MCP:** 28 · **Testes:** 85/85 (`npm test`, sem GPU)
+**Versão:** 0.23.0 · **Tools MCP:** 29 · **Testes:** 88/88 (`npm test`, sem GPU)
 
 > Histórico detalhado por versão/validação: `CHANGELOG.md`.
 > Capacidades vigentes: `core/CAPABILITIES.md` + `engines/<engine>/CAPABILITIES.md`.
@@ -52,10 +52,13 @@
 | Glossário | `build_glossary`, `apply_glossary`, `promote_fix` |
 | Tradução | `translate_texts`, `apply_patches`, `review_translation`, `resolve_review` |
 | Texturas | `texture_glossary_build`, `translate_texture`, `translate_textures_batch`, `import_canva_texture` |
-| Build/entrega | `build_translation_patch`, `build_offset_patch`, `patch_font`, `validate_patch`, `smoke_test_game` |
+| Build/entrega | `build_translation_patch`, `build_offset_patch`, `patch_font`, `validate_patch`, `smoke_test_game`, `build_nsis_installer` |
 
-Somatório: 4 + 8 + 3 + 4 + 4 + 5 = **28 tools**, as mesmas registradas em
-`src/index.js` (20 de pipeline + 8 de apoio, ver `core/CAPABILITIES.md` §4).
+Somatório: 4 + 8 + 3 + 4 + 4 + 6 = **29 tools**, as mesmas registradas em
+`src/index.js` (21 de pipeline + 8 de apoio, ver `core/CAPABILITIES.md` §4).
+`build_nsis_installer` é o **gate final de release**: nunca é chamado pelos
+builds (`build_translation_patch`/`build_offset_patch` continuam sendo a
+entrega de trabalho) e só roda quando a tradução está consolidada.
 
 Detalhe de entrada/saída e regra crítica por etapa: `core/CAPABILITIES.md`.
 Superfícies Unity (TextAsset, UITable, `zh/en/ja`, cena, dicas, Modo Foto, DLL,

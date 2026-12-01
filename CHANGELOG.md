@@ -6,6 +6,29 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.23.0:** **instalador NSIS como gate de release + créditos contínuos.**
+Distribuir o patch para a comunidade exigia explicar cópia de pastas; agora a
+29ª tool `build_nsis_installer` compila um `.exe` (NSIS 3.10, `.nsi` em
+utf-8-sig com `Unicode true`) com a página de créditos, localização do jogo na
+Steam (registro + **todas** as bibliotecas do `libraryfolders.vdf`), GOG e
+Epic ou seleção manual, `_Backup_Traducao` que não sobrescreve backup
+existente e `Desinstalar_Traducao.exe` que restaura os originais. Dois modos:
+`patch` (árvore `06_build/patch`) e `offset` (manifesto + `files/` + applier,
+validando a versão do jogo). `scripts/setup_nsis.py` descobre o `makensis`
+(MAKENSIS_PATH/NSIS_DIR → PATH → `Program Files` → `tools/nsis`) e instala
+via winget ou pacote portátil quando falta; o MD5 é calculado em blocos de
+1 MiB. A tool recusa compilar com erro aberto (`force: true` insiste) e emite
+`I_INSTALLER_BUILT`/`E_INSTALLER_BUILD_FAILED`; `build_translation_patch` e
+`build_offset_patch` **nunca** a chamam — é gate final, acionado só quando o
+usuário confirma que a tradução está consolidada. Em paralelo, o registro de
+créditos passou a ser contínuo: `project.json -> credits` guarda
+tradução/revisão (padrão `Lucas Daniel (Hibiki Hayato)`) e cada ferramenta de
+terceiro usada na etapa (UnityPy, fontTools, PaddleOCR, ComfyUI/LaMa, NSIS…),
+sem duplicar por nome, com `registerProjectTool`, `05_review/credits_extra.json`
+e `extraTools`; instalador, `LEIA-ME_PTBR.txt` e `STATUS.md` imprimem a lista.
+Testes novos cobrem créditos/dedupe, o `.nsi` (BOM, `Unicode true`, vdf,
+backup em subpastas) e a compilação real com MD5 + gate: 88 no total.
+
 **v0.22.0:** **textura de tela inteira fora do `resources.assets`.** A tela de
 créditos é a `Texture2D` `credits_en` (2048×857, nomes assados) em
 `sharedassets0.assets`, e o override só varria o `resources.assets`. Agora

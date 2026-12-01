@@ -5,7 +5,20 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.22.0 · 28 tools · 85/85 testes**.
+> Atual: **v0.23.0 · 29 tools · 88/88 testes**.
+
+## ✅ Instalador NSIS (gate de release) + créditos dinâmicos — feito (v0.23.0, 29 tools, 88 testes)
+
+`scripts/setup_nsis.py` acha/instala o `makensis` (MAKENSIS_PATH/NSIS_DIR → PATH
+→ `Program Files` → `tools/nsis`, com winget ou pacote portátil);
+`scripts/build-nsis-installer.py` gera o `.nsi` (`Unicode true`, utf-8-sig) com
+créditos, Steam via `libraryfolders.vdf`, `_Backup_Traducao` dinâmico e
+`Desinstalar_Traducao.exe`, compila com `/V2` e calcula MD5 em streaming.
+A tool 29 `build_nsis_installer` é o gate final: bloqueia com erro aberto e
+nunca é acionada pelos builds de trabalho. `project.json -> credits` registra
+tradução, revisão e cada ferramenta de terceiro usada no pipeline.
+Bloody Spell: instalador gerado a partir de `06_build/offset_patch` (148
+arquivos, sem descartar nada do patch ativo).
 
 ## ✅ Textura de tela inteira fora do `resources.assets` — feito (v0.22.0, 28 tools, 85 testes)
 

@@ -4,7 +4,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { CONFIG, PROJECT_ROOT } from "./config.js";
-import { projectContext, initProject, selectProject, listProjectsDetailed, resolveNeedsReview, touchProject, writeProjectStatus } from "./project-manager.js";
+import { projectContext, initProject, selectProject, listProjectsDetailed, resolveNeedsReview, touchProject, writeProjectStatus, readCredits, registerStageTools, registerProjectTool } from "./project-manager.js";
 import { loadQaLimits, reviewPairs } from "./textkit.js";
 import { logEvent, CODES } from "./logger.js";
 import { applyPatches } from "./patcher.js";
@@ -20,6 +20,10 @@ export function toolExtractArchive(archivePath, outputDir, projectSlug) {
   const out = outputDir || ctx.dirs.extracted;
   fs.mkdirSync(out, { recursive: true });
   const ext = path.extname(archivePath).toLowerCase();
+  if (!ctx.legacy) {
+    const ferramenta = ext === ".pck" ? "GodotPckTool" : ext === ".rpa" ? "unrpa" : ext === ".pak" ? "UnrealLocres" : "UnityPy";
+    registerProjectTool(ctx.slug, { name: ferramenta, stage: "01_extract" });
+  }
   // .pak via UnrealPakTool (se configurado)
   if (ext === ".pak") {
     const tool = CONFIG.unrealPakTool;
@@ -192,6 +196,7 @@ function findSourceAssets(gameDir, textSurfaces, opts = {}) {
  */
 function buildStructuredPackage(ctx, values, opts = {}) {
   const meta = projectMeta(ctx);
+  const creditos = ctx.legacy ? { translator: "", tools: [] } : readCredits(ctx.slug);
   const buildDir = ctx.dirs.build;
   fs.mkdirSync(buildDir, { recursive: true });
   const uiLang = String(opts.uiLang || meta.uiLang || "en");
@@ -436,6 +441,10 @@ function buildStructuredPackage(ctx, values, opts = {}) {
     injection.skipped ? `- ATENÇÃO: injeção não rodou (${injection.reason}).` : "",
     md5 ? "" : "- ATENÇÃO: arquivo patchado ausente; o pacote contém apenas o manifesto.",
     "",
+    "## Créditos",
+    `- Tradução e Revisão: ${creditos.translator}`,
+    ...creditos.tools.map((t) => `- ${t.name} — ${t.author}${t.role ? ` (${t.role})` : ""}`),
+    "",
     "## Observações",
     "- Escolha o idioma English no jogo: o slot EN recebeu o PT-BR.",
     "- Não renomeie as pastas: o jogo procura os .assets pelo caminho original.",
@@ -500,6 +509,8 @@ function buildStructuredPackage(ctx, values, opts = {}) {
  */
 export function toolBuildOffsetPatch(projectSlug, opts = {}) {
   const ctx = projectContext(projectSlug ?? opts.project);
+  if (!ctx.legacy) registerStageTools(ctx.slug, "06_build");
+  const creditosOffsets = ctx.legacy ? { translator: "", tools: [] } : readCredits(ctx.slug);
   const meta = projectMeta(ctx);
   const buildDir = ctx.dirs.build;
   if (!fs.existsSync(buildDir)) throw new Error(`Sem 06_build para ${ctx.slug}: rode build_translation_patch antes.`);
@@ -1007,6 +1018,11 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
     "4. Conferir sem escrever: `python aplicar_patch.py apply --manifest",
     "   patch_offsets.jsonl --game-dir <pasta do jogo> --dry-run`.",
     "",
+    "",
+    "## Créditos",
+    `- Tradução e Revisão: ${creditosOffsets.translator}`,
+    ...creditosOffsets.tools.map((t) => `- ${t.name} — ${t.author}${t.role ? ` (${t.role})` : ""}`),
+    "",
     "Desfazer: Steam → Propriedades → Arquivos instalados → Verificar integridade.",
   ].join("\n");
   fs.writeFileSync(path.join(outDir, "LEIA-ME_PTBR_offsets.txt"), leia, "utf8");
@@ -1052,6 +1068,8 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
 
 export function toolBuildPatch(workDir, outputPath, format = "auto", projectSlug, opts = {}) {
   const ctx = projectContext(projectSlug);
+  if (!ctx.legacy) registerStageTools(ctx.slug, "06_build");
+  const creditos = ctx.legacy ? { translator: "", tools: [] } : readCredits(ctx.slug);
   const dir = workDir || ctx.dirs.translated;
   if (!fs.existsSync(dir)) throw new Error(`Pasta de trabalho nao encontrada: ${dir}`);
   let fmt = format;
@@ -1090,6 +1108,7 @@ export function toolBuildPatch(workDir, outputPath, format = "auto", projectSlug
  */
 export function toolPatchFont(input = {}) {
   const ctx = projectContext(input.projectSlug ?? input.project);
+  if (!ctx.legacy) registerProjectTool(ctx.slug, { name: "fontTools", stage: "06_build" });
   const meta = ctx.legacy ? {} : projectMeta(ctx);
   const gameDir = input.gameDir || meta.gameDir || CONFIG.gameDir || "";
   if (!gameDir || !fs.existsSync(gameDir)) {

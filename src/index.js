@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** AutoLocalize-MCP v0.22.0 — 28 tools (pipeline estruturado + telemetria events.jsonl, patches declarativos, promote_fix, patch_font e project_journal). */
+/** AutoLocalize-MCP v0.23.0 — 29 tools (pipeline estruturado + telemetria events.jsonl, patches declarativos, promote_fix, patch_font, project_journal e o gate de release build_nsis_installer). */
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -26,6 +26,7 @@ import { toolApplyPatches } from "./patcher.js";
 import { toolPromoteFix } from "./promote.js";
 import { toolSmokeTestGame, parsePlayerLog } from "./smoke.js";
 import { ensureProjectsRoot, toolProjectJournal } from "./project-manager.js";
+import { toolBuildNsisInstaller } from "./installer.js";
 
 // coverageCheck/parsePlayerLog sustentam as tools acima via imports re-exportados
 // para agentes que leem o codigo-fonte como referencia.
@@ -36,7 +37,7 @@ ensureProjectsRoot();
 fs.mkdirSync(CONFIG.workspaceDir, { recursive: true });
 fs.mkdirSync(CONFIG.translatedDir, { recursive: true });
 
-const server = new McpServer({ name: "AutoLocalize-MCP", version: "0.22.0" });
+const server = new McpServer({ name: "AutoLocalize-MCP", version: "0.23.0" });
 const asText = (r) => ({ content: [{ type: "text", text: JSON.stringify(r, null, 2) }] });
 
 // ---- Projetos isolados (3 tools) ----
@@ -104,6 +105,19 @@ server.tool("build_offset_patch", {
 }, async (a) => asText(toolBuildOffsetPatch(a.projectSlug, {
   assetsOrig: a.assetsOrig, assetsPatched: a.assetsPatched,
 })));
+// ---- Gate final de release: instalador NSIS (29ª tool) ----
+server.tool("build_nsis_installer", {
+  projectSlug: z.string().optional(),
+  mode: z.enum(["auto", "patch", "offset"]).optional(),
+  sourceDir: z.string().optional(),
+  outputDir: z.string().optional(),
+  version: z.string().optional(),
+  translator: z.string().optional(),
+  reviewer: z.string().optional(),
+  extraTools: z.array(z.object({ name: z.string(), author: z.string().optional(), role: z.string().optional(), stage: z.string().optional() })).optional(),
+  extractIcon: z.boolean().optional(),
+  force: z.boolean().optional(),
+}, async (a) => asText(toolBuildNsisInstaller(a)));
 server.tool("plan_extraction", { gameDir: z.string(), projectSlug: z.string().optional() }, async ({ gameDir, projectSlug }) => asText(toolPlanExtraction(gameDir, projectSlug)));
 server.tool("locate_text_surfaces", {
   gameDir: z.string(), projectSlug: z.string().optional(), uiLang: z.string().optional(),

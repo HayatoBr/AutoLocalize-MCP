@@ -32,6 +32,8 @@ SHARED_GLOSSARY = os.path.join(SHARED_DIR, "shared_glossary.json")
 WORKSPACE_DIR = os.path.join(ROOT, "temp", "workspace")
 TRANSLATED_DIR = os.path.join(ROOT, "temp", "translated")
 
+DEFAULT_CREDIT_AUTHOR = "Lucas Daniel (Hibiki Hayato)"
+
 PROJECT_SUBDIRS = [
     "01_extracted",
     "02_glossaries",
@@ -102,6 +104,9 @@ def project_paths(slug):
         "checkpoints": os.path.join(textures, "checkpoints"),
         "review": review,
         "needsReview": os.path.join(review, "needs_review.json"),
+        "credits": os.path.join(base, "06_build", "credits.json"),
+        "creditsExtra": os.path.join(review, "credits_extra.json"),
+        "installer": os.path.join(base, "06_build", "installer"),
         "build": os.path.join(base, "06_build"),
     }
 
@@ -144,6 +149,57 @@ def load_project(slug):
         return json.load(fh)
 
 
+def read_project(slug):
+    """Alias de `load_project` (nome usado pelos scripts de build)."""
+    return load_project(slug)
+
+
+def project_dir(slug):
+    return project_paths(slug)["baseDir"]
+
+
+def read_credits(slug):
+    """Créditos efetivos: project.json -> credits + 05_review/credits_extra.json."""
+    p = project_paths(slug)
+    try:
+        meta = load_project(slug)
+    except Exception:
+        meta = {}
+    credits = meta.get("credits") if isinstance(meta.get("credits"), dict) else {}
+    tools = [t for t in (credits.get("tools") or []) if isinstance(t, dict) and t.get("name")]
+    if os.path.exists(p["creditsExtra"]):
+        try:
+            with open(p["creditsExtra"], encoding="utf-8") as fh:
+                doc = json.load(fh)
+            extras = doc if isinstance(doc, list) else doc.get("tools") or []
+            conhecidos = {t["name"] for t in tools}
+            tools += [t for t in extras if isinstance(t, dict) and t.get("name") and t["name"] not in conhecidos]
+        except Exception:
+            pass
+    return {
+        "translator": (credits.get("translator") or DEFAULT_CREDIT_AUTHOR).strip(),
+        "reviewer": (credits.get("reviewer") or DEFAULT_CREDIT_AUTHOR).strip(),
+        "tools": tools,
+    }
+
+
+def write_credits(slug, credits):
+    """Grava `credits` no project.json (mesmo formato do JS) e espelha em 06_build."""
+    p = ensure_dirs(slug)
+    meta = load_project(slug)
+    meta["credits"] = {
+        "translator": (credits.get("translator") or DEFAULT_CREDIT_AUTHOR).strip(),
+        "reviewer": (credits.get("reviewer") or DEFAULT_CREDIT_AUTHOR).strip(),
+        "tools": [t for t in (credits.get("tools") or []) if isinstance(t, dict) and t.get("name")],
+    }
+    meta["updatedAt"] = now_iso()
+    with open(p["projectJson"], "w", encoding="utf-8") as fh:
+        json.dump(meta, fh, ensure_ascii=False, indent=1)
+    with open(p["credits"], "w", encoding="utf-8") as fh:
+        json.dump(meta["credits"], fh, ensure_ascii=False, indent=1)
+    return meta["credits"]
+
+
 def list_projects():
     ensure_projects_root()
     active = read_active()
@@ -182,6 +238,11 @@ def create_project(name, slug=None, activate=True, **meta):
         "gameDir": meta.get("gameDir", ""), "exePath": meta.get("exePath", ""),
         "engine": meta.get("engine", ""), "sourceLang": meta.get("sourceLang", "en"),
         "tone": meta.get("tone", "neutro"), "createdAt": ts, "updatedAt": ts, "schema": 1,
+        "credits": {
+            "translator": meta.get("translator") or DEFAULT_CREDIT_AUTHOR,
+            "reviewer": meta.get("reviewer") or DEFAULT_CREDIT_AUTHOR,
+            "tools": [],
+        },
     }
     with open(p["projectJson"], "w", encoding="utf-8") as fh:
         json.dump(doc, fh, ensure_ascii=False, indent=1)
