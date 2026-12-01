@@ -409,6 +409,21 @@ corrigido".
     fontes do próprio `.assets` como doador de reserva (ARIAL), reescreve glifo
     vazio já existente no alvo (`glyphSources`) e reporta `emptyGlyphs`. Se todas
     as fontes falharem, a fonte original é preservada — nunca grava célula vazia.
+    **Fonte sempre do pristino, sem dobrar atlas, idempotente (v0.27.1):** o
+    `06_build/patch` sobrevive entre builds, e rodar `patch_font` em cima do
+    `.assets` já patchado reinjetava os mesmos acentos e **dobrava/duplicava** o
+    atlas bitmap (2048×2048 → 2048×4096 com a imagem original nas duas metades),
+    deixando todo texto daquelas fontes invisível — foi assim que o painel do
+    Modo Foto ficou em branco. O `build_offset_patch` passa
+    `--reset-from <_backup_jogo_original>` nos dois caminhos de fonte: só `Font` e
+    os `Texture2D` de atlas voltam ao original (tabela de UI e rótulos já
+    traduzidos do arquivo ficam). Sem folga no atlas o injetor **recusa** o glifo
+    (`noRoom` no relatório) em vez de crescer; `--allow-resize` é opção e, ao
+    crescer, confere com tinta se as UVs antigas continuam em cima do desenho
+    (`uvMap`: `scale`/`shift`) — sem tinta em nenhuma convenção, descarta o
+    resultado e não grava. Cada fonte reporta `idempotent`: a segunda passada no
+    mesmo `.assets` não injeta nada e devolve bytes idênticos. `--selftest` roda o
+    teste de atlas sintético (folga, recusa, conteúdo no topo/base).
 21b. **Texto dentro de imagem = textura, não string.** "Hold down [E] to pick
     up", "[Q] End", "to sell/revive": nenhum deles existe em `.assets`, DLL,
     `TextAsset`, UITable, StreamingAssets ou `level*` como texto — são `Texture2D`

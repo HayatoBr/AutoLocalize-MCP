@@ -508,10 +508,21 @@ def layout_rows(glyphs: list, usable_w: int, margin: int) -> list:
     return rows
 
 
-def pack_glyphs(img, glyphs: list, margin: int = 2, max_side: int = 8192) -> dict:
-    """Desenha os glifos numa faixa livre (quebrando linha) ou expande o atlas."""
+def pack_glyphs(img, glyphs: list, margin: int = 2, max_side: int = 8192,
+                allow_resize: bool = False) -> dict:
+    """Desenha os glifos numa faixa livre; **sem folga, recusa** em vez de crescer.
+
+    Crescer o atlas por conta própria foi o que quebrou o jogo na 0.27.x: o
+    ``resources.assets`` do build terminou com o atlas de ``font_small``
+    2048x4096 e a imagem original **duplicada** nas duas metades, então todo
+    texto que usa essas fontes bitmap saiu invisível (Modo Foto em branco).
+    Por isso o padrão é não crescer: quem chama recebe ``noRoom`` com os
+    caracteres que não couberam e decide (relatando) o que fazer. Com
+    ``allow_resize`` o atlas cresce e o chamador **confere com tinta** se as UVs
+    antigas continuam em cima do desenho antes de aceitar o resultado.
+    """
     if not glyphs:
-        return {"image": img, "placements": [], "resized": False, "scale": 1.0}
+        return {"image": img, "placements": [], "resized": False, "scale": 1.0, "noRoom": []}
     W, H = img.size
     max_side = max(max_side, W + 2 * margin)
     need_w = max(1, W - 2 * margin)
@@ -522,6 +533,9 @@ def pack_glyphs(img, glyphs: list, margin: int = 2, max_side: int = 8192) -> dic
     old_h = H
     resized = False
     if spot is None:
+        if not allow_resize:
+            return {"image": img, "placements": [], "resized": False, "scale": 1.0,
+                    "noRoom": [g["char"] for g in glyphs]}
         new_h = min(max_side, next_pow2(H + need_h + margin * 4))
         if new_h <= H:
             raise ValueError(f"atlas {W}x{H} sem espaço e no limite de {max_side}px")
@@ -740,8 +754,46 @@ def cell_has_ink(img, rect) -> bool:
     return alpha.point(lambda a: 255 if a > INK_THRESHOLD else 0).getbbox() is not None
 
 
+def cell_has_ink_uv(img, ux: float, uy: float, uw: float, uh: float) -> bool:
+    """Igual a ``cell_has_ink``, mas com UVs explícitas (testa um mapeamento)."""
+    W, H = img.size
+    x0 = int(round(ux * W))
+    y0 = int(round((1 - max(uy, uy + uh)) * H))
+    w = int(round(abs(uw) * W))
+    h = int(round(abs(uh) * H))
+    if w <= 0 or h <= 0 or x0 < 0 or y0 < 0 or x0 + w > W or y0 + h > H:
+        return False
+    cell = img.crop((x0, y0, x0 + w, y0 + h))
+    alpha = cell.split()[3] if cell.mode == "RGBA" else cell.convert("L")
+    return alpha.point(lambda a: 255 if a > INK_THRESHOLD else 0).getbbox() is not None
+
+
+def choose_uv_map(img, uvs: list, sx: float, sy: float, dv: float) -> dict:
+    """Escolhe como remapear as UVs antigas depois de crescer o atlas.
+
+    Há duas convenções possíveis para onde a imagem antiga parou no atlas novo:
+    colada no topo (só escala ``sy``) ou na base (escala + deslocamento ``dv``).
+    Em vez de adivinhar, testa as duas nos glifos já existentes e fica com a que
+    deixa tinta na célula — é a checagem de "não dobrar sem reposicionar o
+    conteúdo". ``uvs`` é ``[(ux, uy, uw, uh)]``; devolve o mapa escolhido.
+    """
+    best = None
+    for mode, shift in (("scale", 0.0), ("shift", dv)):
+        score = sum(
+            1 for (ux, uy, uw, uh) in uvs
+            if cell_has_ink_uv(img, ux * sx, uy * sy + shift, uw * sx, uh * sy)
+        )
+        cand = {"mode": mode, "verified": score, "checked": len(uvs), "shift": shift}
+        if best is None or score > best["verified"]:
+            best = cand
+    assert best is not None
+    best["ok"] = bool(uvs) and best["verified"] >= max(1, int(len(uvs) * 0.8))
+    return best
+
+
 def patch_bitmap_font(font, tex, chars: list, donor_path: str = "", apply: bool = True,
-                      margin: int = 2, max_side: int = 8192, rebuild: bool = False) -> dict:
+                      margin: int = 2, max_side: int = 8192, rebuild: bool = False,
+                      allow_resize: bool = False) -> dict:
     """Injeta glifos no atlas de um Font legado (m_CharacterRects + Texture2D).
 
     Antes de injetar, alinha advance/vert.x de todo acentuado já presente ao da
@@ -783,6 +835,11 @@ def patch_bitmap_font(font, tex, chars: list, donor_path: str = "", apply: bool 
     result["metricDrift"] = [d["char"] for d in drift_all]
     if apply and drift_all:
         result["fixedMetrics"] = len(normalize_bitmap_metrics(rects))
+    # Idempotência: nada faltando, nenhuma célula vazia e nada para redesenhar =
+    # o build não pode reinjetar. Sem escrever, uma segunda passada sobre o mesmo
+    # .assets devolve bytes idênticos.
+    result["idempotent"] = not todo
+    result["noRoom"] = []
     if not todo or not apply:
         return result
     if tex is None:
@@ -805,16 +862,41 @@ def patch_bitmap_font(font, tex, chars: list, donor_path: str = "", apply: bool 
     if img.mode != "RGBA":
         img = img.convert("RGBA")
     old_w, old_h = img.size
-    packed = pack_glyphs(img, glyphs, margin=margin, max_side=max_side)
+    packed = pack_glyphs(img, glyphs, margin=margin, max_side=max_side,
+                         allow_resize=allow_resize)
     new_img = packed["image"]
     W, H = new_img.size
     resized = packed["resized"]
+    if not packed["placements"]:
+        # Sem folga no atlas: nada é desenhado e o arquivo não é regravado. Dobrar
+        # o atlas sem reposicionar o conteúdo deixa todo texto invisível.
+        result.update({
+            "injected": 0, "resized": False, "noRoom": packed.get("noRoom") or [],
+            "stillMissing": [c for c in chars if ord(c) not in present],
+            "atlas": {"width": W, "height": H, "oldWidth": old_w, "oldHeight": old_h},
+            "note": "atlas sem folga: glifo recusado em vez de dobrar o atlas",
+        })
+        return result
+    uv_map = None
     if resized:
         sx, sy = old_w / W, old_h / H
+        dv = (H - old_h) / H
+        passo = max(1, len(rects) // 60)
+        amostra = [(r.uv.x, r.uv.y, r.uv.width, r.uv.height) for r in rects[::passo]][:60]
+        uv_map = choose_uv_map(new_img, amostra, sx, sy, dv)
+        if not uv_map["ok"]:
+            result.update({
+                "injected": 0, "resized": False, "uvMap": uv_map,
+                "noRoom": [g["char"] for g in glyphs],
+                "stillMissing": [c for c in chars if ord(c) not in present],
+                "note": "atlas cresceu e os glifos antigos saíram do lugar: descartado",
+            })
+            return result
+        result["uvMap"] = uv_map
         for r in rects:
             r.uv.x *= sx
             r.uv.width *= sx
-            r.uv.y *= sy
+            r.uv.y = r.uv.y * sy + uv_map["shift"]
             r.uv.height *= sy
     template = rects[0] if rects else None
     base_idx = {int(r.index): r for r in rects}
@@ -880,7 +962,7 @@ def patch_ttf_font(font, chars: list, donor_path: str = "", apply: bool = True,
                if ord(c) not in present or (c.isalpha() and not ttf_char_has_ink(data_base, c))]
     result = {"type": "ttf-embedded", "glyphs": len(present), "present": len(present),
               "missing": missing, "injected": 0, "stillMissing": missing,
-              "emptyGlyphs": [],
+              "idempotent": not missing, "emptyGlyphs": [],
               "strategy": "fonttools-merge" if HAS_FONTTOOLS else "donor-replace",
               "metricDrift": [d["char"] for d in drift], "fixedMetrics": len(fixed)}
     if fixed:
@@ -1147,15 +1229,83 @@ def copy_companions(assets_path: str, out_assets: str) -> list:
     return copied
 
 
+def reset_fonts_from_pristine(sf, pristine_path: str) -> dict:
+    """Devolve Font e atlas de fonte ao estado pristino, sem tocar no resto.
+
+    O ``build_offset_patch`` roda ``patch_font`` no mesmo ``06_build/patch`` a
+    cada build. Rodar sobre o arquivo já patchado era o defeito: os mesmos 26
+    glifos eram reinjetados, o atlas crescia/duplicava a cada rodada (a imagem
+    original apareceu duas vezes num atlas 2048x4096) e todo texto daquelas
+    fontes bitmap sumia. Aqui só os objetos ``Font`` e os ``Texture2D`` de atlas
+    voltam ao pristino — a tabela de UI e os rótulos já traduzidos do arquivo
+    continuam intactos, então o patch de texto não se perde.
+    """
+    p_files = None
+    try:
+        p_env = UnityPy.load(pristine_path)
+        p_files = [f for f in p_env.files.values() if hasattr(f, "objects")]
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "reason": f"pristino ilegivel: {exc}"}
+    if not p_files:
+        return {"ok": False, "reason": "pristino sem SerializedFile"}
+    p_sf = p_files[0]
+    atlas_ids = set()
+    for obj in p_sf.objects.values():
+        if obj.type.name != "Font":
+            continue
+        try:
+            pdf = obj.read()
+        except Exception:
+            continue
+        pid = int(getattr(getattr(pdf, "m_Texture", None), "m_PathID", 0) or 0)
+        if pid:
+            atlas_ids.add(pid)
+    restored, failed = [], []
+    for obj in list(sf.objects.values()):
+        alvo = obj.type.name == "Font" or (obj.type.name == "Texture2D" and obj.path_id in atlas_ids)
+        if not alvo:
+            continue
+        origem = p_sf.objects.get(obj.path_id)
+        if origem is None or origem.type.name != obj.type.name:
+            continue
+        try:
+            obj.set_raw_data(origem.get_raw_data())
+            if obj.type.name == "Texture2D":
+                # Materializa o atlas pristino inline: os pixels moraram no
+                # .resS do jogo, e a checagem de célula vazia precisa vê-los
+                # (sem isso o injetor acha que o acento existe e não injeta).
+                tex = obj.read()
+                img = tex.image
+                if img is not None:
+                    tex.image = img
+                    inline_texture(tex)
+                    tex.save()
+            restored.append(obj.path_id)
+        except Exception as exc:  # noqa: BLE001
+            failed.append({"pathId": obj.path_id, "erro": str(exc)})
+    return {"ok": bool(restored), "restored": len(restored), "atlasIds": len(atlas_ids),
+            "failed": failed[:5]}
+
+
 def process_assets(path: str, charset: list, args) -> dict:
     """Abre o .assets, injeta o que falta e devolve o ambiente já modificado (sem gravar)."""
     env = load_assets(path)
     files = [f for f in env.files.values() if hasattr(f, "objects")]
     if not files:
-        return {"env": None, "sf": None, "fonts": [], "warnings": ["sem SerializedFile"]}
+        return {"env": None, "sf": None, "fonts": [], "warnings": ["sem SerializedFile"],
+                "changed": False, "reset": None}
     sf = files[0]
     fonts, warnings = [], []
     changed = False
+    # Fonte sempre a partir do pristino: nunca empilhar patch sobre patch.
+    reset = None
+    reset_from = getattr(args, "reset_from", "") or ""
+    if reset_from and os.path.exists(reset_from):
+        reset = reset_fonts_from_pristine(sf, reset_from)
+        if reset.get("ok"):
+            changed = True
+        else:
+            warnings.append(f"reset de fontes falhou: {reset.get('reason') or reset.get('failed')}")
     # Doador de reserva: as outras fontes do próprio arquivo. A fonte CJK do jogo
     # costuma listar ô/ã/â/ç/õ no cmap com célula vazia (doador inútil, foi o que
     # deixou "Dem nio"/"Irm o"); o ARIAL do mesmo .assets tem contorno de verdade
@@ -1198,7 +1348,8 @@ def process_assets(path: str, charset: list, args) -> dict:
             else:
                 info = patch_bitmap_font(data, tex, charset, args.donor, apply=args.apply,
                                          margin=args.margin, max_side=args.max_side,
-                                         rebuild=args.rebuild_accents)
+                                         rebuild=args.rebuild_accents,
+                                         allow_resize=bool(getattr(args, "allow_resize", False)))
         except Exception as exc:
             info = {"type": "bitmap-font" if len(fd) <= 100 else "ttf-embedded",
                     "name": name, "pathId": obj.path_id, "error": str(exc),
@@ -1249,7 +1400,8 @@ def process_assets(path: str, charset: list, args) -> dict:
                 except Exception as exc:
                     warnings.append(f"save tmp {name}: {exc}")
             fonts.append(info)
-    return {"env": env, "sf": sf, "fonts": fonts, "warnings": warnings, "changed": changed}
+    return {"env": env, "sf": sf, "fonts": fonts, "warnings": warnings, "changed": changed,
+            "reset": reset}
 
 
 # ---------------------------------------------------------------------------
@@ -1370,6 +1522,49 @@ def scan_report(game_dir: str, assets: list, charset: list, include_tmp: bool = 
     return report
 
 
+def selftest() -> int:
+    """Atlas sintético: recusa sem folga e remapeamento de UV verificado com tinta.
+
+    Cobre o modo de falha que a 0.27.x introduziu calado: atlas dobrado com a
+    imagem original fora do lugar e todo texto daquelas fontes invisível no
+    jogo. Aqui a convenção "imagem colada no topo" tem de ser reconhecida como
+    ``shift`` e a "colada na base" como ``scale``; sem tinta em nenhuma das
+    duas, o mapa é recusado.
+    """
+    if Image is None:  # pragma: no cover
+        print(json.dumps({"ok": False, "error": "Pillow indisponível"}))
+        return 2
+    atlas = Image.new("RGBA", (64, 64), (255, 255, 255, 0))
+    bloco = Image.new("RGBA", (12, 12), (255, 255, 255, 255))
+    atlas.paste(bloco, (8, 8), bloco)
+    uv = (8 / 64, 1 - 8 / 64, 12 / 64, -12 / 64)
+
+    cheio = Image.new("RGBA", (8, 8), (255, 255, 255, 255))
+    glifo = {"char": "á", "image": Image.new("L", (6, 6), 255), "width": 6, "height": 6,
+             "top": 6, "bearing_x": 0.0, "advance": 8.0}
+    pacote = pack_glyphs(cheio, [glifo], margin=1, allow_resize=False)
+    assert pacote["noRoom"] == ["á"], pacote
+    assert pacote["placements"] == [] and pacote["image"] is cheio, pacote
+
+    topo = Image.new("RGBA", (64, 128), (255, 255, 255, 0))
+    topo.paste(atlas, (0, 0))
+    m_topo = choose_uv_map(topo, [uv], 1.0, 0.5, 0.5)
+    assert m_topo["ok"] and m_topo["mode"] == "shift", m_topo
+
+    base = Image.new("RGBA", (64, 128), (255, 255, 255, 0))
+    base.paste(atlas, (0, 64))
+    m_base = choose_uv_map(base, [uv], 1.0, 0.5, 0.5)
+    assert m_base["ok"] and m_base["mode"] == "scale", m_base
+
+    vazio = Image.new("RGBA", (64, 128), (255, 255, 255, 0))
+    m_vazio = choose_uv_map(vazio, [uv], 1.0, 0.5, 0.5)
+    assert not m_vazio["ok"], m_vazio
+
+    print(json.dumps({"ok": True, "noRoom": pacote["noRoom"],
+                      "topo": m_topo["mode"], "base": m_base["mode"]}))
+    return 0
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Injeta glifos PT-BR em fontes Unity (Font bitmap/TTF e TMP).")
     parser.add_argument("--game-dir", default="")
@@ -1394,8 +1589,18 @@ def main(argv=None) -> int:
                              "avanço >= 1,5x a base, célula vazia e glifo ausente; não grava")
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--json", default="")
+    parser.add_argument("--reset-from", default="",
+                        help="restaura Font e atlas de fonte a partir deste .assets pristino "
+                             "antes de injetar (o build nunca deve patchear por cima do atlas já patchado)")
+    parser.add_argument("--allow-resize", action="store_true",
+                        help="permite crescer o atlas quando não há folga (padrão: recusa e reporta noRoom)")
+    parser.add_argument("--selftest", action="store_true",
+                        help="testa pack_glyphs/choose_uv_map com atlas sintético e sai")
     parser.add_argument("--quiet", action="store_true")
     args = parser.parse_args(argv)
+
+    if args.selftest:
+        return selftest()
 
     if UnityPy is None:
         print(json.dumps({"ok": False, "error": "UnityPy indisponível no ambiente"}))
@@ -1452,6 +1657,7 @@ def main(argv=None) -> int:
         "apply": apply, "dryRun": not apply,
         "assets": [], "files": [], "injected": 0, "fixedMetrics": 0,
         "stillMissing": [], "warnings": [],
+        "idempotent": 0, "noRoom": [], "resetFrom": args.reset_from or None, "reset": [],
     }
     if not assets:
         result["ok"] = False
@@ -1464,6 +1670,14 @@ def main(argv=None) -> int:
             continue
         fonts = info.get("fonts", [])
         result["warnings"].extend(info.get("warnings", []))
+        if info.get("reset"):
+            result["reset"].append({"file": path,
+                                    **{k: v for k, v in info["reset"].items() if k != "failed"}})
+        result["idempotent"] += sum(1 for f in fonts if f.get("idempotent"))
+        for f in fonts:
+            for ch in f.get("noRoom") or []:
+                if ch not in result["noRoom"]:
+                    result["noRoom"].append(ch)
         if not fonts and not args.assets:
             continue
         result["injected"] += sum(int(f.get("injected") or 0) for f in fonts)
@@ -1489,6 +1703,9 @@ def main(argv=None) -> int:
     if not result["assets"] and result["ok"]:
         result["ok"] = False
         result["warnings"].append("nenhuma fonte encontrada nos assets")
+    if result["noRoom"]:
+        result["warnings"].append(
+            "atlas sem folga, glifo recusado (nada foi dobrado): " + "".join(result["noRoom"]))
     if apply and not result["files"]:
         result["warnings"].append("nada foi gravado (nenhuma fonte precisava de glifos ou faltou atlas)")
     if args.json:
@@ -1502,6 +1719,9 @@ def main(argv=None) -> int:
             "fonts": sum(len(a["fonts"]) for a in result["assets"]),
             "injected": result["injected"],
             "fixedMetrics": result["fixedMetrics"],
+            "idempotent": result["idempotent"],
+            "noRoom": "".join(result["noRoom"]),
+            "reset": sum(int(r.get("restored") or 0) for r in result["reset"]),
             "stillMissing": "".join(result["stillMissing"]),
             "files": [f["path"] for f in result["files"]],
             "warnings": result["warnings"][:5],

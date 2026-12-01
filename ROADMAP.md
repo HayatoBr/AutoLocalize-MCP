@@ -5,7 +5,20 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.26.1 · 29 tools · 91/91 testes**.
+> Atual: **v0.27.1 · 29 tools · 93/93 testes**.
+
+## ✅ `patch_font` do pristino, sem dobrar atlas e idempotente — feito (v0.27.1, 29 tools, 93 testes)
+
+O `build_offset_patch` roda `patch_font` no mesmo `06_build/patch` a cada build.
+Rodando em cima do arquivo já patchado, os mesmos 26 acentos eram reinjetados e o
+atlas bitmap crescia/duplicava (2048×2048 → 2048×4096 com a imagem original nas
+duas metades), então **todo texto dessas fontes saía invisível** — foi assim que o
+painel do Modo Foto ficou em branco sem uma palavra. Agora: `--reset-from`
+devolve `Font` e atlas ao pristino antes de injetar (tabela de UI e rótulos
+traduzidos ficam); sem folga o glifo é **recusado** (`noRoom`) em vez de crescer,
+e `--allow-resize` só aceita o atlas maior depois de conferir com tinta que as
+UVs antigas continuam em cima do desenho (`scale`/`shift`); cada fonte reporta
+`idempotent`, então a segunda passada devolve bytes idênticos.
 
 ## ✅ DLL do editor da Oficina — feito (v0.26.0, 29 tools, 91 testes)
 

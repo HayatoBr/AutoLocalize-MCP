@@ -4,10 +4,10 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-**Versão:** v0.25.0 · **29 tools MCP** · **91 testes** — os mesmos valores de
+**Versão:** v0.27.1 · **29 tools MCP** · **93 testes** — os mesmos valores de
 `package.json` e `STATUS.md`.
 
-- **29 tools MCP** (stdio) e **91 testes** locais que rodam **sem GPU**.
+- **29 tools MCP** (stdio) e **93 testes** locais que rodam **sem GPU**.
 - **Instalador por VPatch** (v0.25.0): o build gera um `.pat` por arquivo
   (`GenPat.exe` do NSIS) de `_backup_jogo_original` → `06_build/patch` e o
   `.nsi` aplica com `vpatch::vpatchfile`; o CRC do `.pat` recusa jogo de outra

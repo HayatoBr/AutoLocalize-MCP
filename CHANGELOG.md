@@ -6,6 +6,23 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.27.1:** **`patch_font` parte do pristino e nunca dobra o atlas sozinho.**
+O `build_offset_patch` roda a injeção de glifos no mesmo `06_build/patch` a cada
+build; rodando em cima do arquivo já patchado, os mesmos 26 acentos eram
+reinjetados, o atlas das fontes bitmap crescia a cada rodada até 2048×4096 com a
+**imagem original duplicada nas duas metades** e todo texto dessas fontes saía
+invisível no jogo (o painel do Modo Foto aparecia vazio, sem uma palavra — a
+fonte foi descartada como causa num teste controlado com o TTF pristino). Três
+garantias: `--reset-from <pristino>` devolve `Font` e atlas ao estado original
+antes de injetar (tabela de UI e rótulos traduzidos do arquivo ficam; o
+`build_offset_patch` passa o pristino nos dois caminhos de fonte); `pack_glyphs`
+**recusa** o glifo quando não há folga (`noRoom` no relatório) e só cresce com
+`--allow-resize`, então verifica com tinta que as UVs antigas continuam em cima
+do desenho (`choose_uv_map`: `scale` ou `shift`; sem tinta, descarta); cada fonte
+exporta `idempotent` e a segunda passada no mesmo `.assets` devolve bytes
+idênticos, sem reinjetar. `--selftest` cobre atlas sintético (folga, recusa,
+conteúdo no topo ou na base). 93 testes.
+
 **v0.27.0:** **largura da tabela de UI conferida no build e no QA.** O rótulo do
 menu vive numa caixa fixa do prefab: a tradução não ganha espaço quando cresce e
 uma entrada mais larga que a original sai cortada na tela (`Teclado` virando

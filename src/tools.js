@@ -797,7 +797,13 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
       const fontJson = path.join(outDir, "font_report.json");
       const fontArgs = [path.join(PROJECT_ROOT, "scripts", "unity-patch-font.py"),
         "--project-slug", ctx.slug, "--game-dir", origTree, "--assets", resPatched,
-        "--out-dir", path.dirname(resPatched), "--apply", "--json", fontJson, "--quiet"];
+        "--out-dir", path.dirname(resPatched), "--apply", "--json", fontJson, "--quiet",
+        // Fonte SEMPRE a partir do pristino: o 06_build/patch sobrevive entre
+        // builds, e patchear por cima do atlas já patchado reinjetava os mesmos
+        // glifos e dobrava/duplicava o atlas — todo texto dessas fontes bitmap
+        // saía invisível no jogo. Só Font e os atlas voltam ao original; tabela
+        // de UI e rótulos já traduzidos ficam.
+        "--reset-from", resOrig];
       // Projeto que sofreu com acentuado vindo da célula CJK liga o redesenho
       // dos acentos existentes (project.json: fontRebuildAccents).
       if (meta.fontRebuildAccents === true) fontArgs.push("--rebuild-accents");
@@ -861,7 +867,8 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
       const copiedS = sideS && !fs.existsSync(patchedFile + ".resS");
       if (copiedS) fs.copyFileSync(sideS, patchedFile + ".resS");
       const extraArgs = [path.join(PROJECT_ROOT, "scripts", "unity-patch-font.py"),
-        "--assets", patchedFile, "--out-dir", path.dirname(patchedFile), "--apply", "--quiet"];
+        "--assets", patchedFile, "--out-dir", path.dirname(patchedFile), "--apply", "--quiet",
+        "--reset-from", origFile];
       if (meta.fontRebuildAccents === true) extraArgs.push("--rebuild-accents");
       // fontDonors: doador por arquivo extra (project.json, caminho relativo a
       // projects/<slug>/). Um TTF do próprio jogo deixa o glifo mesclado com o
@@ -1207,6 +1214,7 @@ export function toolPatchFont(input = {}) {
   if (input.donorFont) args.push("--donor-font", input.donorFont);
   if (Array.isArray(input.fontNames) && input.fontNames.length) args.push("--font-names", ...input.fontNames.map(String));
   if (input.includeTmp === true) args.push("--include-tmp");
+  if (input.allowResize === true) args.push("--allow-resize");
   if (input.rebuildAccents === true) args.push("--rebuild-accents");
   if (dryRun) args.push("--dry-run"); else args.push("--apply");
   fs.mkdirSync(outDir, { recursive: true });

@@ -1412,7 +1412,7 @@ function runPy(code, args = []) {
     "  'missingAfter': after['missing'], 'codes': sorted(chr(c) for c in codes), 'inks': inks,",
     "  'minInk': min(inks) if inks else 0, 'grew': full.image.size[1] > 32,",
     "  'uvOk': all(0 < r.uv.width <= 1 and -1 <= r.uv.height < 0 for r in f2.m_CharacterRects), 'injected2': r2['injected'],",
-    "  'resized': res.get('resized')}))",
+    "  'noRoom2': r2.get('noRoom'), 'resized': res.get('resized')}))",
   ].join("\n"));
   if (!o) ok("patch_font bitmap (SKIP: sem python)");
   else {
@@ -1421,8 +1421,12 @@ function runPy(code, args = []) {
     assert(o.after === "ok" && o.missingAfter === "", JSON.stringify(o));
     for (const ch of ["ç", "ã", "õ", "á", "é"]) assert(o.codes.includes(ch), `${ch} ausente: ${JSON.stringify(o.codes)}`);
     assert(o.minInk > 10, JSON.stringify(o.inks));
-    assert(o.grew === true && o.uvOk === true && o.injected2 === 1, JSON.stringify(o));
-    ok("patch_font bitmap (glifos ç/ã/õ/á/é desenhados, validate_patch missing -> ok, atlas expandido)");
+    // v0.27.1: crescer o atlas por conta própria foi o que deixou o texto
+    // invisível no jogo; sem folga o glifo é recusado (noRoom).
+    assert(o.grew === false, `atlas nao pode crescer sozinho: ${JSON.stringify(o)}`);
+    assert(o.uvOk === true, JSON.stringify(o));
+    assert(o.injected2 === 0 && Array.isArray(o.noRoom2) && o.noRoom2.includes("ç"), JSON.stringify(o));
+    ok("patch_font bitmap (glifos ç/ã/õ/á/é desenhados, validate ok; atlas cheio recusa em vez de crescer)");
   }
 }
 // 58. patch_font: guardas de gameDir, dry-run sem escrita no jogo + evento/recomendação
@@ -2647,6 +2651,28 @@ makeNsisFixture();
   }
 }
 
-const TOTAL = 92;
+// 93. patch_font: sem folga recusa, UV do atlas verificado e fonte sempre do pristino
+{
+  const toolsSrc = fs.readFileSync(path.join(root, "src", "tools.js"), "utf8");
+  const pySrc = fs.readFileSync(path.join(root, "scripts", "unity-patch-font.py"), "utf8");
+  assert(pySrc.includes("allow_resize: bool = False"), "crescer o atlas nao pode ser o padrao");
+  assert(pySrc.includes('"noRoom"'), "relatorio precisa dizer o que nao coube");
+  assert(pySrc.includes("def reset_fonts_from_pristine"), "precisa resetar Font/atlas do pristino");
+  assert((toolsSrc.match(/--reset-from/g) || []).length >= 2,
+    "os dois caminhos de fonte do build precisam de --reset-from");
+  const o = runPy([
+    "import importlib.util, json",
+    "spec = importlib.util.spec_from_file_location('pf', 'scripts/unity-patch-font.py')",
+    "pf = importlib.util.module_from_spec(spec); spec.loader.exec_module(pf)",
+    "print(json.dumps({'rc': pf.selftest()}))",
+  ].join("\n"));
+  if (!o) ok("patch_font: folga/UV/idempotencia (SKIP: sem python)");
+  else {
+    assert(o.rc === 0, JSON.stringify(o));
+    ok("patch_font: sem folga recusa, UV verificada e fonte sempre do pristino");
+  }
+}
+
+const TOTAL = 93;
 assert.strictEqual(pass, TOTAL, `esperava ${TOTAL} testes, rodei ${pass}`);
 console.log(`\n${pass}/${TOTAL} testes passaram.`);

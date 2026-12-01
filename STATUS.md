@@ -1,6 +1,6 @@
 # AutoLocalize-MCP — STATUS
 
-**Versão:** 0.27.0 · **Tools MCP:** 29 · **Testes:** 92/92 (`npm test`, sem GPU)
+**Versão:** 0.27.1 · **Tools MCP:** 29 · **Testes:** 93/93 (`npm test`, sem GPU)
 
 > Histórico detalhado por versão/validação: `CHANGELOG.md`.
 > Capacidades vigentes: `core/CAPABILITIES.md` + `engines/<engine>/CAPABILITIES.md`.
