@@ -778,6 +778,48 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
         auto_fixed: inj > 0,
       });
     }
+    // Propriedades de prefab que nao sao texto (posicao de um rotulo, etc.) vivem
+    // em 05_review/prefab_props.json, por .assets. Roda DEPOIS dos rotulos: o
+    // passo re-serializa o arquivo inteiro, e os `id` de rotulo sao offsets do
+    // estado anterior do mesmo passo de build.
+    const propsCfgPath = path.join(ctx.dirs.baseDir, "05_review", "prefab_props.json");
+    if (fs.existsSync(propsCfgPath)) {
+      let cfg = null;
+      try { cfg = JSON.parse(fs.readFileSync(propsCfgPath, "utf8")); }
+      catch (e) { throw new Error(`prefab_props.json invalido: ${e.message}`); }
+      for (const [tabela, props] of Object.entries(cfg || {})) {
+        if (!Array.isArray(props) || !props.length) continue;
+        const alvo = path.join(patchTree, dataDir, tabela);
+        if (!fs.existsSync(alvo)) throw new Error(`propriedades de prefab: ${tabela} nao esta no build`);
+        const slug = tabela.replace(/[^A-Za-z0-9_.-]+/g, "_");
+        const valuesFile = path.join(outDir, `props_values_${slug}.json`);
+        const repFile = path.join(outDir, `props_report_${slug}.json`);
+        const outFile = path.join(outDir, `props_patched_${slug}`);
+        fs.writeFileSync(valuesFile, JSON.stringify(props, null, 1), "utf8");
+        fs.rmSync(repFile, { force: true });
+        const runProps = spawnSync(pickPython(), [path.join(PROJECT_ROOT, "scripts", "unity-prefab-props.py"),
+          "--src", alvo, "--out", outFile, "--values", valuesFile, "--report", repFile, "--quiet"],
+        { encoding: "utf8", cwd: PROJECT_ROOT, timeout: 30 * 60 * 1000 });
+        let rep = null;
+        try { rep = JSON.parse(fs.readFileSync(repFile, "utf8")); } catch { rep = null; }
+        if (runProps.status !== 0 || !rep || !rep.ok) {
+          fs.rmSync(outFile, { force: true });
+          const detalhe = rep
+            ? JSON.stringify(rep.missed || rep.error).slice(0, 300)
+            : ((runProps.stderr || "") + (runProps.stdout || "")).slice(-400);
+          throw new Error(`propriedade de prefab em ${tabela} falhou: ${detalhe}`);
+        }
+        fs.copyFileSync(outFile, alvo);
+        fs.rmSync(outFile, { force: true });
+        logEvent(ctx.slug, {
+          stage: "06_build", severity: "info", code: CODES.ASSETS_LABELS,
+          target: { file: alvo },
+          message: `propriedades de prefab em ${tabela}: ${(rep.applied || []).length} aplicada(s)`
+            + ` (${(rep.applied || []).map((x) => `${x.field} ${x.from}->${x.to}`).join(", ")})`,
+          auto_fixed: true,
+        });
+      }
+    }
     // Literais C# do assembly: as dicas de carregamento, o popup de sincroniza-
     // ção e os atalhos do tutorial (' Next / ' End) estão em UTF-16 no heap #US
     // do Assembly-CSharp.dll, fora de TextAsset/tabela/rótulo de cena.

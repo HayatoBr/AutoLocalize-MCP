@@ -279,6 +279,21 @@ def _u32(data: bytes, pos: int) -> int:
     return struct.unpack_from("<I", data, pos)[0]
 
 
+def slot_capacity(data: bytes, offset: int, length: int) -> int:
+    """Bytes de texto que o slot aceita sem mover nada.
+
+    O Unity alinha em 4 o campo seguinte a uma string, entao `u32+texto` quase
+    sempre sobra 0..3 bytes de padding NUL depois do texto. Uma traducao ate
+    esse padding cabe no mesmo objeto (o `u32` de tamanho muda, o total nao): e
+    o caso de ``默认`` (6 B) -> ``Padrão`` (7 B) nas legendas do Modo Foto. Sem
+    padding NUL o slot e o proprio texto e crescer continua sendo overflow.
+    """
+    pad = (4 - length % 4) % 4
+    if pad and data[offset + length:offset + length + pad] == b"\x00" * pad:
+        return length + pad
+    return length
+
+
 def find_slot(data: bytes, item: dict):
     """(offset_do_texto, tamanho_do_slot) do rotulo, validando o prefixo u32."""
     offset = item.get("offset")
@@ -405,17 +420,21 @@ def apply_labels(data: bytearray, values: list, all_matches: bool = False) -> di
             continue
         payload = str(translation).encode("utf-8")
         for offset, length in slots:
-            if len(payload) > length:
-                overflow.append({"id": item.get("id"), "source": source, "slot": length, "bytes": len(payload)})
+            # Slot alinhado: o texto pode ocupar tambem o padding NUL do fim.
+            size = length if len(payload) <= length else slot_capacity(bytes(data), offset, length)
+            if len(payload) > size:
+                overflow.append({"id": item.get("id"), "source": source, "slot": size, "bytes": len(payload)})
                 break
-            current = bytes(data[offset:offset + length])
-            if current == payload + b" " * (length - len(payload)):
+            current = bytes(data[offset:offset + size])
+            if current == payload + b" " * (size - len(payload)):
                 unchanged.append({"id": item.get("id"), "source": source,
-                                  "offset": offset, "slot": length})
+                                  "offset": offset, "slot": size})
                 continue
-            data[offset:offset + length] = payload + b" " * (length - len(payload))
+            if size != length:
+                struct.pack_into("<I", data, offset - 4, len(payload))
+            data[offset:offset + size] = payload + b" " * (size - len(payload))
             applied.append({"id": item.get("id"), "source": source, "translation": str(translation),
-                            "offset": offset, "slot": length})
+                            "offset": offset, "slot": size})
     return {"applied": applied, "overflow": overflow, "missed": missed,
             "unchanged": unchanged, "already_translated": already_translated}
 

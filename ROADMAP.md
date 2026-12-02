@@ -5,7 +5,22 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.27.5 · 29 tools · 96/96 testes**.
+> Atual: **v0.27.6 · 29 tools · 98/98 testes**.
+
+## ✅ Legendas dos dropdowns do Modo Foto + caixa da dica — feito (v0.27.6, 29 tools, 98 testes)
+
+Depois das cores, sobraram dois detalhes no painel do Modo Foto: as legendas de
+`Feminina`/`Masculina`/`Dança` mostravam `默认` (chinês) mesmo com as opções em PT,
+e a linha de atalhos ficava encostada no slider `Olhos Y`. A legenda **não** é o
+`m_Options` do dropdown: é um rótulo do prefab com o texto cozido, e `默认` (6 B)
+não cabia no slot (`u32+texto` de 6 B) para virar `Padrão` (7 B). O
+`unity-scene-labels.py` passou a usar os 0..3 bytes de **padding NUL** do slot
+alinhado (regravando o `u32`, sem mudar o tamanho do arquivo) e as três legendas
+entraram em `03_translated/assets_ui_labels.jsonl`. Para a dica, o tamanho/posição
+não vêm de string: `05_review/prefab_props.json` leva a `m_AnchoredPosition` do
+`RectTransform` (980×80, texto centralizado) e `scripts/unity-prefab-props.py`
+aplica o typetree no build, 20 px abaixo — a caixa sai de baixo do slider sem
+mexer na fonte.
 
 ## ✅ Reflow das listas de opções (cores do "Outros" no Modo Foto) — feito (v0.27.5, 29 tools, 96 testes)
 

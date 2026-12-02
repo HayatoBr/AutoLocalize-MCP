@@ -6,6 +6,23 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.27.6:** **legendas dos dropdowns e caixa da dica.** As legendas de
+`Feminina`/`Masculina`/`Dança` continuavam em chinês (`默认`) com as opções já em
+PT: o texto exibido na caixa fechada é um rótulo do prefab (o `Dropdown` só
+troca a legenda quando o valor muda), e `默认` (6 bytes) não cabia no próprio slot
+de 6 para virar `Padrão` (7). O `unity-scene-labels.py` passou a usar os 0..3
+bytes de **padding NUL** que o Unity deixa depois do texto (regrava o `u32` de
+tamanho, mantém o tamanho da cena) — sem padding, continua recusando; as três
+legendas entraram em `03_translated/assets_ui_labels.jsonl`. Para a dica de
+teclas, o texto encostava no slider `Olhos Y` porque a caixa (980×80, texto
+centralizado) fica em `y=76`: agora `05_review/prefab_props.json` guarda
+`m_AnchoredPosition.y = 56` e o novo `scripts/unity-prefab-props.py` (chamado
+pelo `build_offset_patch` depois dos rótulos) aplica o typetree, exigindo objeto
+do mesmo tamanho e poucos bytes alterados, e reconfere o campo no artefato. 97
+testes: o novo teste 97 cobre o slot que cresce no padding (u32 novo, arquivo do
+mesmo tamanho, campo seguinte intacto) e a recusa sem padding; o teste 98 cobre a
+recusa de propriedade (campo/objeto inexistente).
+
 **v0.27.5:** **reflow das listas de opções.** A lista de cores do painel `Outros`
 (`Cor fundo`: `None`, `Red`, `Blue`, `Yellow`, `Green`, `Purple`, `Pink`,
 `Black`, `White`) continuava em inglês no jogo: cada item dessas listas tem no

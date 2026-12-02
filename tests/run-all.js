@@ -2775,6 +2775,81 @@ makeNsisFixture();
   }
 }
 
-const TOTAL = 96;
+// 97. rotulos de cena: traducao cabe no padding alinhado do slot (sem padding, recusa)
+{
+  const o = runPy([
+    "import importlib.util, json, struct",
+    "spec = importlib.util.spec_from_file_location('sl', 'scripts/unity-scene-labels.py')",
+    "sl = importlib.util.module_from_spec(spec); spec.loader.exec_module(sl)",
+    "def campo(t, pad):",
+    "    b = t.encode(); return struct.pack('<I', len(b)) + b + b'\\x00' * pad",
+    // legenda do dropdown do Modo Foto: 默认 (6 B) + 2 B de padding do alinhamento
+    "raw = b'\\x00' * 16 + campo('默认', 2) + b'\\xff' * 8",
+    "buf = bytearray(raw)",
+    "off = 16 + 4",
+    "res = sl.apply_labels(buf, [{'id': hex(off), 'source': '默认', 'translation': 'Padrão'}])",
+    "novo = bytes(buf[16:28])",
+    // mesmo texto sem padding NUL depois: os 2 bytes seguintes sao de outro campo
+    "raw2 = b'\\x00' * 16 + struct.pack('<I', 6) + '默认'.encode() + b'ab' + b'\\xff' * 8",
+    "justo = bytearray(raw2)",
+    "res2 = sl.apply_labels(justo, [{'id': hex(off), 'source': '默认', 'translation': 'Padrão'}])",
+    "print(json.dumps({",
+    "  'aplicado': len(res['applied']), 'over': len(res['overflow']),",
+    "  'sizeOk': len(buf) == len(raw), 'campo': novo[:4].hex(), 'texto': novo[4:].decode('utf-8'),",
+    "  'cauda': bytes(buf[28:]) == raw[28:],",
+    "  'over2': len(res2['overflow']), 'aplicou2': len(res2['applied']),",
+    "  'intacto': bytes(justo) == bytes(raw2)}))",
+  ].join("\n"));
+  if (!o) ok("rotulos de cena: padding alinhado do slot (SKIP: sem python)");
+  else {
+    assert(o.aplicado === 1 && o.over === 0, JSON.stringify(o));
+    assert(o.sizeOk === true, "o slot alinhado nao pode mudar o tamanho da cena");
+    assert(o.campo === "07000000", `tamanho novo no u32: ${o.campo}`);
+    assert(o.texto === "Padrão ", `texto no slot: ${JSON.stringify(o.texto)}`);
+    assert(o.cauda === true, "o campo seguinte nao pode se mexer");
+    assert(o.over2 === 1 && o.aplicou2 === 0, "sem padding sobra nao ha espaco: precisa recusar");
+    assert(o.intacto === true, "recusa nao pode gravar nada");
+    ok("rotulos de cena: traducao maior cabe no padding alinhado (u32 novo, mesmo tamanho)");
+  }
+}
+
+// 98. propriedades de prefab: grava o campo do typetree e recusa o resto
+{
+  const o = runPy([
+    "import importlib.util, json, struct",
+    "spec = importlib.util.spec_from_file_location('pp', 'scripts/unity-prefab-props.py')",
+    "pp = importlib.util.module_from_spec(spec); spec.loader.exec_module(pp)",
+    "class Obj:",
+    "    def __init__(self, y):",
+    "        self.y = y; self.raw = self._raw(y)",
+    "    @staticmethod",
+    "    def _raw(y): return b'\\x00' * 8 + struct.pack('<f', y) + b'\\x00' * 96",
+    "    def get_raw_data(self): return self.raw",
+    "    def read_typetree(self): return {'m_AnchoredPosition': {'x': 577.0, 'y': self.y}}",
+    "    def save_typetree(self, t):",
+    "        self.y = t['m_AnchoredPosition']['y']; self.raw = self._raw(self.y)",
+    "class SF:",
+    "    def __init__(self): self.objects = {113045: Obj(76.0)}",
+    "sf = SF()",
+    "ok = pp.apply_props(sf, [{'path_id': 113045, 'field': 'm_AnchoredPosition.y', 'value': 56.0}])",
+    "campo = pp.apply_props(sf, [{'path_id': 113045, 'field': 'm_NaoExiste.y', 'value': 1.0}])",
+    "objeto = pp.apply_props(sf, [{'path_id': 99, 'field': 'm_AnchoredPosition.y', 'value': 1.0}])",
+    "print(json.dumps({'aplicado': len(ok['applied']), 'from': ok['applied'][0]['from'],",
+    "  'to': ok['applied'][0]['to'], 'sizeOk': ok['applied'][0]['unchangedSize'],",
+    "  'campo': len(campo['missed']), 'objeto': len(objeto['missed']),",
+    "  'motivo': campo['missed'][0]['reason'], 'y': sf.objects[113045].y}))",
+  ].join("\n"));
+  if (!o) ok("propriedades de prefab (SKIP: sem python)");
+  else {
+    assert(o.aplicado === 1, JSON.stringify(o));
+    assert(o.from === 76 && o.to === 56 && o.y === 56, JSON.stringify(o));
+    assert(o.sizeOk === true, "o objeto nao pode mudar de tamanho");
+    assert(o.campo === 1 && o.objeto === 1, JSON.stringify(o));
+    assert(/campo nao existe/.test(o.motivo), JSON.stringify(o));
+    ok("propriedades de prefab: campo do typetree gravado, campo/objeto inexistente recusado");
+  }
+}
+
+const TOTAL = 98;
 assert.strictEqual(pass, TOTAL, `esperava ${TOTAL} testes, rodei ${pass}`);
 console.log(`\n${pass}/${TOTAL} testes passaram.`);

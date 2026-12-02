@@ -336,6 +336,23 @@ corrigido".
     `sizePreserved` e `overflow == 0`; o manifesto marca `injected: true`
     (`I_ASSETS_LABELS`) e a auditoria promove `injected: false` → `true` quando o
     binário comprova o texto. Detalhe/limites: catálogo da engine, §5.1.
+    **Padding alinhado (v0.27.6):** uma tradução pode ser **maior** que o texto de
+    origem se os 0..3 bytes de padding NUL do fim do slot (`u32+texto` alinhado a
+    4) bastarem — é o caso de `默认` (6 B) → `Padrão` (7 B) nas legendas dos
+    dropdowns do Modo Foto, que ficavam em chinês enquanto as opções já estavam em
+    PT (a legenda é um rótulo do prefab, não o texto da lista). Nesse caminho o
+    `u32` de tamanho é regravado e o total do arquivo não muda; sem padding NUL
+    depois do texto continua sendo `overflow`.
+19b-sexies. **Propriedade de prefab que não é texto** (posição/tamanho de um
+    rótulo) fica em `05_review/prefab_props.json`: `{ "<arquivo>.assets": [{path_id,
+    field, value}] }`, com `field` em caminho de typetree (`m_AnchoredPosition.y`).
+    O `build_offset_patch` roda `scripts/unity-prefab-props.py` **depois** dos
+    rótulos (o passo re-serializa o `.assets` inteiro, e os `id` de rótulo são
+    offsets do estado anterior do mesmo build) e aceita só se o objeto mantiver o
+    tamanho e poucos bytes mudarem; o relatório reconfere o campo no artefato e
+    falha o build se não bater. Exemplo: a caixa da dica de teclas do Modo Foto
+    (`anjiantishi`, 980×80, texto centralizado) desceu 20 px para sair de baixo do
+    slider `Olhos Y`. Detalhe: catálogo da engine, §5.1.
 19b-quinquies. **Acento com vão sem o build ter culpa.** Fonte CJK — bitmap
     (`m_CharacterRects`) **ou** TTF (`m_FontData`) — pode guardar o acentuado com
     avanço de célula (1 em) e bearing deslocado; o glifo sai centrado e a palavra
