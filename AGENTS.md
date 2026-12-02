@@ -122,7 +122,9 @@ corrigido".
    (`03_translated/loading_tips.jsonl` → slot com padding). Sem isso o build
    seguinte perde dicas de tutorial/tela. Listas de opções em `MonoBehaviour`
    que **não** são tabela chave→idioma saem como `kind=photo-option`
-   (`photo_option_lists`). Formato e restrição de cada superfície:
+   (`photo_option_lists`); a string do `Dropdown` do Unity usa padding **NUL**
+   (a linha de tabela usa espaço) e a tradução cabe em `align4(4+len)-4` bytes,
+   sem mudar o tamanho do objeto. Formato e restrição de cada superfície:
    `engines/<engine>/CAPABILITIES.md`.
 6. `extraction_coverage(gameDir, jsonlFiles, projectSlug)` — 100% ou órfãos;
    órfãos emitem `E_EXTRACT_TRUNCATED` (erro aberto) e **bloqueiam** a tradução

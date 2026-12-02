@@ -43,8 +43,26 @@ def _u32(buf, pos):
     return struct.unpack_from("<I", buf, pos)[0]
 
 
+def _capacity(ln: int, unity_string: bool) -> int:
+    """Bytes de texto que cabem sem mover o item seguinte.
+
+    String do Unity (``u32 + texto`` alinhado a 4): o campo comporta
+    ``align4(4+ln)-4`` bytes e o item seguinte continua no mesmo offset. Slot
+    com espacos (linha de tabela, o ``ln`` ja e o buraco): so o proprio ``ln``.
+    """
+    if not unity_string:
+        return ln
+    return ((ln + 4 + 3) // 4) * 4 - 4
+
+
 def read_item(buf, pos):
-    """(texto, capacidade, fim_do_campo) de um item da lista, ou None."""
+    """(texto, capacidade, fim_do_campo) de um item da lista, ou None.
+
+    O mesmo formato aparece com dois paddings: espacos (slot de tabela, ja
+    reescrito no lugar) e NUL (string serializada do Unity, como as listas de
+    opcoes do ``Dropdown``: Modo Foto, poses, dancas e musicas). Sem aceitar o
+    NUL o extrator nao via essas listas e elas ficavam em chines no jogo.
+    """
     ln = _u32(buf, pos)
     if ln is None or not (MIN_TEXT <= ln <= MAX_TEXT):
         return None
@@ -56,16 +74,17 @@ def read_item(buf, pos):
         raw = bytes(buf[start:end]).decode("utf-8")
     except UnicodeDecodeError:
         return None
-    text = raw.rstrip(" ")
-    if any(ord(c) < 32 for c in text) or "\x00" in text:
+    text = raw.rstrip("\x00 ")
+    if not text or any(ord(c) < 32 for c in text) or "\x00" in text:
         return None
-    if text != raw and raw[len(text):].strip(" ") != "":
-        return None  # padding so com espacos
+    if raw[len(text):].strip("\x00 ") != "":
+        return None  # padding so com espacos ou NUL
     if not (MIN_TEXT <= len(text.encode("utf-8")) <= MAX_TEXT):
         return None
     if text != text.strip():
         return None
-    return text, ln, end
+    # texto == raw: string do Unity (padding NUL fora do campo, so alinhamento)
+    return text, _capacity(ln, text == raw), end
 
 
 def _next_item(field_end):
@@ -187,7 +206,19 @@ def patch_lists(buf, replacements, path_id=None):
         if len(payload) > cap:
             overflow.append({"id": key, "precisa": len(payload), "cabe": cap})
             continue
-        buf[pos + 4:end] = payload + b" " * (cap - len(payload))
+        # String do Unity: o campo e `u32 + texto` alinhado a 4. Grava o novo
+        # tamanho e completa com espacos ate a capacidade: o leitor alinha no
+        # mesmo ponto de antes, entao a opcao seguinte nao sai do lugar (o
+        # objeto continua com o mesmo tamanho).
+        ln = end - (pos + 4)
+        if cap > ln:
+            texto = payload + b" " * (cap - len(payload))
+            struct.pack_into("<I", buf, pos, len(texto))
+            buf[pos + 4:pos + 4 + len(texto)] = texto
+            fim_campo = pos + 4 + ((len(texto) + 3) // 4) * 4
+            buf[pos + 4 + len(texto):fim_campo] = b"\x00" * (fim_campo - (pos + 4 + len(texto)))
+        else:
+            buf[pos + 4:end] = payload + b" " * (cap - len(payload))
         applied.append({"id": option_id(pos, path_id), "from": text, "to": str(translation)})
     return bytes(buf), {"applied": applied, "overflow": overflow, "missed": missed,
                         "size": len(buf), "sizePreserved": len(buf) == len(buf)}

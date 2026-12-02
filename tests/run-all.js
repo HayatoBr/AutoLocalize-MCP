@@ -1695,8 +1695,9 @@ function runPy(code, args = []) {
     assert(o.lists === 1 && o.items === 4, JSON.stringify(o));
     assert(o.n === 4 && /^77:0x[0-9a-f]{8}$/.test(o.id), JSON.stringify(o));
     assert(o.table === "PhotoMode" && o.field === "option" && o.kind === "photo-option", JSON.stringify(o));
-    // capacidade = bytes declarados do texto (o padding de alinhamento fica intacto)
-    assert(o.slot === 6, `capacidade do slot (bytes de texto): ${o.slot}`);
+    // capacidade = align4(4+len)-4: a string do Unity pode tomar o padding de
+    // alinhamento sem mover a opcao seguinte (o objeto nao muda de tamanho)
+    assert(o.slot === 8, `capacidade do slot (bytes de texto): ${o.slot}`);
     assert(o.sizeOk === true && o.applied === 2, JSON.stringify(o));
     assert(o.after[1] === "Aceno" && o.after[2] === "Danca", JSON.stringify(o.after));
     assert(o.over === 1 && o.miss === 1, "overflow e id ausente precisam ser reportados");
@@ -2697,6 +2698,46 @@ makeNsisFixture();
   ok("build: patch_font em copia pristina e resultado como base (.assets)");
 }
 
-const TOTAL = 94;
+// 95. listas de opcoes: padding NUL do Unity (Dropdown do Modo Foto) e slot de tabela
+{
+  const o = runPy([
+    "import sys, struct, json",
+    "sys.path.insert(0, 'scripts')",
+    "import photo_option_lists as pol",
+    "def item(t):",
+    "    b = t.encode(); return struct.pack('<I', len(b)) + b + b'\\x00' * ((-len(b)) % 4) + b'\\x00' * 12",
+    // Dropdown real: contagem + itens com trailer de 12 bytes e padding NUL
+    "raw = b'\\x00' * 0x30 + struct.pack('<I', 3) + b''.join(item(t) for t in ('默认', '街舞1', '民族舞12')) + b'\\x00' * 16",
+    "recs = pol.list_records(raw, 'PhotoMode', 'x.assets', path_id=91)",
+    "slot = {r['source']: r['slot'] for r in recs}",
+    "ids = {r['source']: r['id'] for r in recs}",
+    "new, rep = pol.patch_lists(raw, {ids['默认']: 'Padrão', ids['街舞1']: 'Street1'}, path_id=91)",
+    "depois = pol.list_records(new, 'PhotoMode', 'x.assets', path_id=91)",
+    "campo = new[raw.index('默认'.encode()) - 4:][:4]",
+    "_, over = pol.patch_lists(raw, {ids['默认']: 'Padrão demais'}, path_id=91)",
+    // slot de tabela (espacos): capacidade continua sendo o proprio ln
+    "def row_slot(t):",
+    "    return struct.pack('<I', 10) + t.encode() + b' ' * (10 - len(t.encode())) + b'\\x00' * (2 + 12)",
+    "tabela = b'\\x00' * 0x30 + row_slot('关闭') + row_slot('开始') + row_slot('退出')",
+    "rec_tab = pol.list_records(tabela, 'UITable', 'x.assets', path_id=92, skip_tabular=False)",
+    "print(json.dumps({",
+    "  'n': len(recs), 'slot': slot, 'sizeOk': len(new) == len(raw), 'applied': len(rep['applied']),",
+    "  'depois': [r['source'] for r in depois], 'over': len(over['overflow']),",
+    "  'lenPref': struct.unpack('<I', campo)[0], 'tabSlot': rec_tab[0]['slot'] if rec_tab else -1}))",
+  ].join("\n"));
+  if (!o) ok("listas de opcoes com padding NUL (SKIP: sem python)");
+  else {
+    assert(o.n === 3, JSON.stringify(o));
+    assert(o.slot['默认'] === 8 && o.slot['街舞1'] === 8 && o.slot['民族舞12'] === 12, JSON.stringify(o.slot));
+    assert(o.sizeOk === true && o.applied === 2, JSON.stringify(o));
+    assert(o.depois[0] === "Padrão" && o.depois[1] === "Street1", JSON.stringify(o.depois));
+    assert(o.lenPref === 8, `novo tamanho gravado no campo: ${o.lenPref}`);
+    assert(o.over === 1, "texto maior que a capacidade alinhada precisa ser recusado");
+    assert(o.tabSlot === 10, `slot de tabela nao pode inflar: ${o.tabSlot}`);
+    ok("listas de opcoes: padding NUL do Unity entra (capacidade alinhada, tamanho preservado)");
+  }
+}
+
+const TOTAL = 95;
 assert.strictEqual(pass, TOTAL, `esperava ${TOTAL} testes, rodei ${pass}`);
 console.log(`\n${pass}/${TOTAL} testes passaram.`);

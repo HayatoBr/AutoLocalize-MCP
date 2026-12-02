@@ -330,7 +330,7 @@ def main():
                 elif obj.type.name == "MonoBehaviour":
                     raw = obj.get_raw_data()
                     if f"{obj.path_id}:" in {k.rsplit(":", 1)[0] + ":" for k in options_done}:
-                        for rec in photo_option_records(raw, "PhotoMode", asset_file=a.out, path_id=obj.path_id):
+                        for rec in photo_option_records(raw, "PhotoMode", source_file=a.out, path_id=obj.path_id):
                             fh.write(json.dumps({"table": rec["table"], "id": rec["id"], "field": rec["field"],
                                                  "kind": rec["kind"], "text": rec["text"]},
                                                 ensure_ascii=False) + "\n")

@@ -5,7 +5,21 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.27.3 · 29 tools · 94/94 testes**.
+> Atual: **v0.27.4 · 29 tools · 95/95 testes**.
+
+## ✅ Listas de opções com padding NUL (poses/danças/músicas do Modo Foto) — feito (v0.27.4, 29 tools, 95 testes)
+
+As listas de opções do `Dropdown` do Unity serializam a string como
+`u32 + texto` **alinhado a 4 com NUL**, e não com espaços como as linhas da
+tabela. O `read_item` do `photo_option_lists` só aceitava espaço, então essas
+listas nunca eram encontradas: o jogo ficava com `默认`, `休闲待机1`, `宅舞1`
+em chinês dentro do Modo Foto. Agora o leitor aceita os dois paddings e devolve a
+capacidade real (`align4(4+len)-4` para string do Unity, `len` para slot de
+tabela); o `patch_lists` grava o novo tamanho e completa até a capacidade, então
+a opção seguinte continua no mesmo offset e o objeto não muda de tamanho.
+Extração e reinjeção usam o mesmo caminho (`kind=photo-option`), agora lendo as
+listas de pose/dança/música. O teste 62 passou a esperar a capacidade alinhada e
+o 95 cobre o padding NUL, o tamanho preservado e o slot de tabela sem inflar.
 
 ## ✅ `patch_font` numa cópia pristina, com o resultado como base — feito (v0.27.2, 29 tools, 94 testes)
 

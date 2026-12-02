@@ -6,6 +6,21 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.27.4:** **listas de opções com padding NUL.** O `Dropdown` do Unity grava a
+string como `u32 + texto` alinhado a 4 com **NUL**, e não com espaços como as
+linhas da `UITable`. O `read_item` do `photo_option_lists` recusava esse formato,
+então as listas de pose/dança/música do Modo Foto nem apareciam na extração e o
+jogo continuava mostrando `默认`, `休闲待机1`, `宅舞1` em chinês. Agora o leitor
+aceita os dois paddings e devolve a capacidade real (string do Unity:
+`align4(4+len)-4`; slot de tabela: o próprio `len`), e o `patch_lists` grava o
+novo tamanho e completa com espaços até a capacidade — o leitor alinha no mesmo
+ponto e a opção seguinte não sai do lugar, com o objeto do mesmo tamanho.
+Também corrigido o `photo_option_records(..., asset_file=)` do
+`unity-textasset-patch.py`, que quebrava a auditoria quando existia opção
+injetada (o parâmetro é `source_file`). 95 testes: o teste 62 passou a esperar a
+capacidade alinhada (8 para `默认`) e o 95 cobre padding NUL, tamanho preservado,
+oversão recusada e slot de tabela sem inflar.
+
 **v0.27.3:** **`patch_font` sem o reset por objeto.** Com o build partindo de uma
 cópia pristina, o `--reset-from` (e a função `reset_fonts_from_pristine`, o
 reposicionamento do `EndianBinaryReader` e o reload do `.assets` depois de gravar)
