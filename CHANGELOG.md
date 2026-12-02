@@ -6,6 +6,21 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.27.5:** **reflow das listas de opções.** A lista de cores do painel `Outros`
+(`Cor fundo`: `None`, `Red`, `Blue`, `Yellow`, `Green`, `Purple`, `Pink`,
+`Black`, `White`) continuava em inglês no jogo: cada item dessas listas tem no
+máximo `align4(4+len)-4` bytes de campo, e `None`/`Red`/`Blue`/`Pink` têm só 4 —
+`Vermelho` (8 bytes) não cabia sem empurrar as opções seguintes. O `patch_lists`
+passou a ter dois caminhos: **no lugar** (quando cabe na capacidade, como antes)
+e **reflow** (reescreve a lista inteira em sequência, preservando o trailer de 12
+bytes de cada item e usando padding NUL), aceito **somente** se o total da lista
+ficar idêntico ao original — `None` → `Nada` (4 B) compensa `Red` → `Vermelho`
+(8 B). O relatório devolve `relocated` (id antigo → id novo) e a auditoria do
+`unity-textasset-patch.py` segue o id novo para conferir o texto; `sizePreserved`
+passou a comparar com o buffer de entrada. 96 testes: o novo teste 96 monta o
+`Dropdown` de cores sintético, confere as 9 traduções, os 4 ids deslocados, a
+cauda do objeto intacta e a recusa quando a lista não fecha no mesmo tamanho.
+
 **v0.27.4:** **listas de opções com padding NUL.** O `Dropdown` do Unity grava a
 string como `u32 + texto` alinhado a 4 com **NUL**, e não com espaços como as
 linhas da `UITable`. O `read_item` do `photo_option_lists` recusava esse formato,

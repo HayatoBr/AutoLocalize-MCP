@@ -140,6 +140,9 @@ def main():
     flat, tabular, options = group_values(values, a.ui_lang)
     option_rows = {k: v for t in options.values() for k, v in t.items()}
     options_done = set()
+    # Opcoes que mudaram de offset porque a lista foi reescrita em sequencia
+    # (reflow): id antigo -> id novo, para a auditoria achar o texto novo.
+    option_reloc = {}
     report = {
         "ok": True,
         "src": a.src,
@@ -203,9 +206,12 @@ def main():
             if info["applied"]:
                 obj.set_raw_data(new_raw)
                 options_done.update(r["id"] for r in info["applied"])
+                for mov in info.get("relocated", []):
+                    option_reloc[mov["id"]] = mov.get("newId")
                 report["options"]["patched"].append({
                     "path_id": obj.path_id, "applied": len(info["applied"]),
                     "size": len(raw), "unchangedSize": len(new_raw) == len(raw),
+                    "relocated": len(info.get("relocated", [])),
                 })
         parsed = locate_tabular_tables(raw)
         if parsed is None:
@@ -279,7 +285,8 @@ def main():
                 if mine:
                     got_opt = {r["id"]: r["text"] for r in photo_option_records(raw, "", path_id=obj.path_id)}
                     for ident, translation in mine.items():
-                        if str(got_opt.get(ident, "")).strip() == str(translation).strip():
+                        atual = option_reloc.get(ident, ident)
+                        if str(got_opt.get(atual, "")).strip() == str(translation).strip():
                             found += 1
                             report["injected"].append({"table": "photo-option", "id": ident, "field": "option"})
                 parsed = locate_tabular_tables(raw)

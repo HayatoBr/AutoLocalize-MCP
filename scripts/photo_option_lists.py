@@ -92,6 +92,16 @@ def _next_item(field_end):
     return field_end + ((-field_end) % 4) + 12
 
 
+def _field_bytes(payload_len):
+    """Bytes do campo `u32 + texto` alinhado a 4 (sem o trailer)."""
+    return 4 + ((payload_len + 3) // 4) * 4
+
+
+def _item_bytes(payload_len):
+    """Item completo: campo alinhado + trailer de 12 bytes."""
+    return _field_bytes(payload_len) + 12
+
+
 def _chain(buf, start, limit=4096):
     """Itens consecutivos a partir de `start` (lista de (pos, texto, cap, fim))."""
     items, pos = [], start
@@ -187,41 +197,98 @@ def list_records(buf, table, source_file="", path_id=None, skip_tabular=True):
 
 
 def patch_lists(buf, replacements, path_id=None):
-    """Reescreve opcoes por id (``<path_id>:0x<offset>`` ou ``0x<offset>``)."""
+    """Reescreve opcoes por id (``<path_id>:0x<offset>`` ou ``0x<offset>``).
+
+    Duas estrategias, na ordem:
+
+    1. **no lugar** — a traducao cabe na capacidade do item (``align4(4+ln)-4``
+       bytes). O campo e completado com espacos ate a mesma capacidade, entao a
+       opcao seguinte continua no mesmo offset;
+    2. **reflow** — quando algum item precisa crescer (ex.: ``Red`` com 4 bytes de
+       campo para ``Vermelho``), a lista inteira e reescrita em sequencia, cada
+       item com o proprio trailer de 12 bytes preservado. So vale se o total da
+       lista ficar **identico** ao original (outro item encurta na mesma medida),
+       porque as opcoes seguintes do objeto nao podem sair do lugar. O relatorio
+       devolve ``relocated`` com o id novo de cada opcao deslocada.
+    """
     buf = bytearray(buf)
-    applied, overflow, missed = [], [], []
+    orig_len = len(buf)
+    applied, overflow, missed, relocated = [], [], [], []
+    lists = find_lists(buf)
     by_offset = {}
-    for start, items in find_lists(buf):
+    for start, items in lists:
         for pos, text, cap, end in items:
-            by_offset[option_id(pos, path_id)] = (pos, text, cap, end)
-            by_offset[f"0x{pos:08x}"] = (pos, text, cap, end)
+            by_offset[option_id(pos, path_id)] = (start, pos, text, cap, end)
+            by_offset[f"0x{pos:08x}"] = (start, pos, text, cap, end)
+
+    pedidos_por_lista = {}
     for ident, translation in replacements.items():
         key = str(ident)
         hit = by_offset.get(key)
         if hit is None:
             missed.append({"id": key})
             continue
-        pos, text, cap, end = hit
+        start, pos, text, cap, end = hit
         payload = str(translation).encode("utf-8")
-        if len(payload) > cap:
-            overflow.append({"id": key, "precisa": len(payload), "cabe": cap})
+        pedidos_por_lista.setdefault(start, []).append((pos, text, cap, end, payload, key))
+
+    for start, items in lists:
+        pedidos = pedidos_por_lista.get(start)
+        if not pedidos:
             continue
-        # String do Unity: o campo e `u32 + texto` alinhado a 4. Grava o novo
-        # tamanho e completa com espacos ate a capacidade: o leitor alinha no
-        # mesmo ponto de antes, entao a opcao seguinte nao sai do lugar (o
-        # objeto continua com o mesmo tamanho).
-        ln = end - (pos + 4)
-        if cap > ln:
-            texto = payload + b" " * (cap - len(payload))
-            struct.pack_into("<I", buf, pos, len(texto))
-            buf[pos + 4:pos + 4 + len(texto)] = texto
-            fim_campo = pos + 4 + ((len(texto) + 3) // 4) * 4
-            buf[pos + 4 + len(texto):fim_campo] = b"\x00" * (fim_campo - (pos + 4 + len(texto)))
-        else:
-            buf[pos + 4:end] = payload + b" " * (cap - len(payload))
-        applied.append({"id": option_id(pos, path_id), "from": text, "to": str(translation)})
+        novos = {pos: (payload, key, text) for pos, text, cap, end, payload, key in pedidos}
+        cabe_no_lugar = all(len(payload) <= cap for _p, _t, cap, _e, payload, _k in pedidos)
+        if cabe_no_lugar:
+            # String do Unity: o campo e `u32 + texto` alinhado a 4. Grava o novo
+            # tamanho e completa com espacos ate a capacidade: o leitor alinha no
+            # mesmo ponto de antes, entao a opcao seguinte nao sai do lugar (o
+            # objeto continua com o mesmo tamanho).
+            for pos, text, cap, end, payload, key in pedidos:
+                ln = end - (pos + 4)
+                if cap > ln:
+                    texto = payload + b" " * (cap - len(payload))
+                    struct.pack_into("<I", buf, pos, len(texto))
+                    buf[pos + 4:pos + 4 + len(texto)] = texto
+                    fim_campo = pos + 4 + ((len(texto) + 3) // 4) * 4
+                    buf[pos + 4 + len(texto):fim_campo] = b"\x00" * (fim_campo - (pos + 4 + len(texto)))
+                else:
+                    buf[pos + 4:end] = payload + b" " * (cap - len(payload))
+                applied.append({"id": option_id(pos, path_id), "from": text, "to": str(payload.decode("utf-8"))})
+            continue
+
+        # Reflow: a lista so pode ser reescrita se o total continuar igual.
+        payloads = [novos[pos][0] if pos in novos else text.encode("utf-8")
+                    for pos, text, _cap, _end in items]
+        span_antigo = _next_item(items[-1][3]) - start
+        span_novo = sum(_item_bytes(len(p)) for p in payloads)
+        if span_novo != span_antigo:
+            for _pos, _text, cap, _end, payload, key in pedidos:
+                if len(payload) > cap:
+                    overflow.append({"id": key, "precisa": len(payload), "cabe": cap,
+                                     "lista": f"0x{start:08x}",
+                                     "motivo": "lista nao fecha no mesmo tamanho (%d != %d bytes)" % (span_novo, span_antigo)})
+            continue
+        q = start
+        for idx, (pos, text, cap, end) in enumerate(items):
+            payload = payloads[idx]
+            trailer = bytes(buf[_next_item(end) - 12:_next_item(end)])
+            struct.pack_into("<I", buf, q, len(payload))
+            buf[q + 4:q + 4 + len(payload)] = payload
+            campo = _field_bytes(len(payload))
+            buf[q + 4 + len(payload):q + campo] = b"\x00" * (campo - 4 - len(payload))
+            buf[q + campo:q + campo + 12] = trailer
+            if q != pos:
+                relocated.append({"id": option_id(pos, path_id), "newId": option_id(q, path_id)})
+            if pos in novos:
+                _p, key, antes = novos[pos]
+                applied.append({"id": option_id(pos, path_id), "from": antes,
+                                "to": str(payload.decode("utf-8")), "newId": option_id(q, path_id)})
+            q += _item_bytes(len(payload))
+        if q != start + span_antigo:
+            raise RuntimeError("reflow saiu do intervalo da lista (%d != %d)" % (q, start + span_antigo))
     return bytes(buf), {"applied": applied, "overflow": overflow, "missed": missed,
-                        "size": len(buf), "sizePreserved": len(buf) == len(buf)}
+                        "relocated": relocated,
+                        "size": len(buf), "sizePreserved": len(buf) == orig_len}
 
 
 def main(argv=None) -> int:

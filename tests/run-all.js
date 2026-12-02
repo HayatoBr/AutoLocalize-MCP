@@ -2738,6 +2738,43 @@ makeNsisFixture();
   }
 }
 
-const TOTAL = 95;
+// 96. listas de opcoes: reflow (item cresce, lista fecha no mesmo tamanho)
+{
+  const o = runPy([
+    "import sys, struct, json",
+    "sys.path.insert(0, 'scripts')",
+    "import photo_option_lists as pol",
+    "def item(t):",
+    "    b = t.encode(); return struct.pack('<I', len(b)) + b + b'\\x00' * ((-len(b)) % 4) + b'\\x00' * 12",
+    // Dropdown de cores do Modo Foto: itens de 4 e de 8 bytes de campo
+    "nomes = ('None', 'Red', 'Blue', 'Yellow', 'Green', 'Purple', 'Pink', 'Black', 'White')",
+    "raw = b'\\x00' * 0x30 + struct.pack('<I', len(nomes)) + b''.join(item(t) for t in nomes) + b'\\x00' * 16",
+    "recs = pol.list_records(raw, 'resources', 'x.assets', path_id=117950)",
+    "tr = {'None': 'Nada', 'Red': 'Vermelho', 'Blue': 'Azul', 'Yellow': 'Amarelo', 'Green': 'Verde',",
+    "      'Purple': 'Roxo', 'Pink': 'Rosa', 'Black': 'Preto', 'White': 'Branco'}",
+    "vals = {r['id']: tr[r['source']] for r in recs}",
+    "new, rep = pol.patch_lists(raw, vals, path_id=117950)",
+    "depois = {r['source']: r['slot'] for r in pol.list_records(new, 'resources', 'x.assets', path_id=117950)}",
+    // 'Nenhuma' (7 bytes) nao cabe em 'None' e a lista nao fecha: recusa
+    "ruim = dict(vals); ruim[recs[0]['id']] = 'Nenhuma'",
+    "_, rec = pol.patch_lists(raw, ruim, path_id=117950)",
+    "print(json.dumps({'n': len(recs), 'sizeOk': len(new) == len(raw), 'applied': len(rep['applied']),",
+    "  'reloc': len(rep['relocated']), 'depois': depois, 'cauda': new[-16:] == raw[-16:],",
+    "  'over': len(rec['overflow']), 'aplicouRuim': len(rec['applied'])}))",
+  ].join("\n"));
+  if (!o) ok("listas de opcoes com reflow (SKIP: sem python)");
+  else {
+    assert(o.n === 9, JSON.stringify(o));
+    assert(o.sizeOk === true && o.applied === 9, JSON.stringify(o));
+    assert(o.reloc === 4, `ids deslocados: ${o.reloc}`);
+    assert(o.depois.Vermelho === 8 && o.depois.Nada === 4 && o.depois.Branco === 8
+      && o.depois.Roxo === 4 && o.depois.Amarelo === 8, JSON.stringify(o.depois));
+    assert(o.cauda === true, "o que vem depois da lista nao pode se mexer");
+    assert(o.over >= 1 && o.aplicouRuim === 0, "lista que nao fecha no mesmo tamanho precisa ser recusada");
+    ok("listas de opcoes: reflow aceita item maior se a lista fecha no mesmo tamanho");
+  }
+}
+
+const TOTAL = 96;
 assert.strictEqual(pass, TOTAL, `esperava ${TOTAL} testes, rodei ${pass}`);
 console.log(`\n${pass}/${TOTAL} testes passaram.`);

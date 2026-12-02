@@ -124,7 +124,12 @@ corrigido".
    que **não** são tabela chave→idioma saem como `kind=photo-option`
    (`photo_option_lists`); a string do `Dropdown` do Unity usa padding **NUL**
    (a linha de tabela usa espaço) e a tradução cabe em `align4(4+len)-4` bytes,
-   sem mudar o tamanho do objeto. Formato e restrição de cada superfície:
+   sem mudar o tamanho do objeto. Item que **precisa crescer** (ex.: `Red` com
+   4 bytes para `Vermelho`) dispara o **reflow**: a lista inteira é reescrita em
+   sequência (trailer de 12 bytes preservado por item, padding NUL) e só é aceita
+   se o total da lista ficar idêntico — outro item encurta na mesma medida; o
+   relatório devolve `relocated` (id antigo → id novo) e a auditoria segue esses
+   ids. Formato e restrição de cada superfície:
    `engines/<engine>/CAPABILITIES.md`.
 6. `extraction_coverage(gameDir, jsonlFiles, projectSlug)` — 100% ou órfãos;
    órfãos emitem `E_EXTRACT_TRUNCATED` (erro aberto) e **bloqueiam** a tradução

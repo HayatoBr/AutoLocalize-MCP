@@ -5,7 +5,21 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.27.4 · 29 tools · 95/95 testes**.
+> Atual: **v0.27.5 · 29 tools · 96/96 testes**.
+
+## ✅ Reflow das listas de opções (cores do "Outros" no Modo Foto) — feito (v0.27.5, 29 tools, 96 testes)
+
+A lista de cores do painel `Outros` (`Cor fundo`: None/Red/Blue/…) tem itens com
+só **4 bytes** de campo (`align4(4+len)-4`), e nomes PT como `Vermelho` (8 bytes)
+não cabem nesse item. Reescrever só aquele item empurraria as opções seguintes,
+então o `patch_lists` ganhou o **reflow**: quando algum item precisa crescer, a
+lista inteira é reescrita em sequência — cada item com o próprio trailer de 12
+bytes preservado e padding NUL — e a operação só é aceita se o **total da lista
+ficar idêntico** ao original (outro item encurta na mesma medida). O relatório
+traz `relocated` (id antigo → id novo) e a auditoria do
+`unity-textasset-patch.py` segue esses ids para conferir o texto injetado.
+`None` → **Nada** (4 B) compensa `Red` → **Vermelho** (8 B); as demais cores
+(Amarelo, Verde, Roxo, Rosa, Preto, Branco, Azul) cabem no lugar.
 
 ## ✅ Listas de opções com padding NUL (poses/danças/músicas do Modo Foto) — feito (v0.27.4, 29 tools, 95 testes)
 
