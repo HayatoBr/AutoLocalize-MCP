@@ -6,6 +6,23 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.30.0:** **legenda de uma linha com teto e registro wuxia.** O teste no
+Bloody Spell (9 capturas) mostrou que a caixa do `Dialog` não quebra linha: falas
+de 105–212 colunas invadiam `[E] Avançar`/`[Q] Fim` e as de ~125+ cortavam as
+bordas (`Sem Rosto:` virava `Rosto:`), além de gíria (`tá`, `pra`) e calque
+(`Não é má` = 不错). Entraram: (1) `qa_limits.slot` com `singleLine` e `severity`
+e `visibleWidthRaw` (conta o prefixo do falante) — o projeto fixa `Dialog.content`
+em 102 colunas com erro bloqueante, o core segue medindo a caixa de 300 que
+quebra; (2) `[LIMITE] corpo da fala: no máximo N caracteres` no polimento +
+regras 15–17 (wuxia sem gíria, concisão, sujeito fiel ao ZH) e `enforceLineBudget`
+com `buildCondensePrompt` (até 3 condensações encadeadas + `shrinkToBudget`
+determinístico quando o 12B erra o alvo por poucos caracteres, tags `<color>`
+e glossário preservados; `dialogOverBudget`/`dialogCondensed`/`dialogShrunk`); (3) `05_review/qa_rules.json` do projeto
+com `informal-register` (lookarounds Unicode: o `\b` do JS não enxerga `á`) e
+calque `Não é má`, ambos `error`; (4) normalizadores `Pra→Para`, `pra→para`,
+`tá→está`, `Não é má→Nada mal` e `apply_patches` aplicando a cascata também no
+corpo/atributo de `03_translated/tables/*.xml`. Teste 105; 105/105.
+
 **v0.29.0:** **HUD de progresso ao vivo.** Lote longo (1.200 falas, 619 de
 `Dialog`) não dava sinal nenhum até terminar. Entraram `src/progress-tracker.js`
 e `scripts/progress_tracker.py` (espelho): gravam

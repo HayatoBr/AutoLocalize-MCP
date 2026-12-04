@@ -145,7 +145,13 @@ function ruleAppliesToRecord(rule, record) {
   if (when.fieldIsKey === true && !isKeyField(String(record?.field ?? ""))) return false;
   if (when.translateFalse === true && record?.translate !== false) return false;
   if (when.field && String(record?.field ?? "") !== String(when.field)) return false;
-  if (when.table && String(record?.table ?? "") !== String(when.table)) return false;
+  if (when.table) {
+    // `Dialog` cobre também `Dialog_en`/`Dialog_ja` (o idioma é o TextAsset, a
+    // superfície é a mesma) — regra de projeto não depende do sufixo de idioma.
+    const table = String(record?.table ?? "");
+    const base = tableNameParts(table).base;
+    if (table !== String(when.table) && base !== String(when.table)) return false;
+  }
   const re = ruleRegex(rule);
   if (!re) return true;
   return re.test(String(record?.source ?? "")) || re.test(String(record?.translation ?? ""));

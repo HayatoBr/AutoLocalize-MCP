@@ -3152,6 +3152,106 @@ makeNsisFixture();
   ok("HUD nativo: selftest/dry-run headless e AUTOLOCALIZE_NO_HUD impede a janela");
 }
 
-const TOTAL = 104;
+// 105. Dialog de UMA linha: teto de 102 colunas (com prefixo do falante), registro
+// formal e condensação automática com maxChars no prompt de polimento
+{
+  const guide = await import("../src/translation-guide.js");
+  const textkit = await import("../src/textkit.js");
+  const tr = await import("../src/translate.js");
+  const pm = await import("../src/project-manager.js");
+  const slots = [{
+    table: "Dialog", field: "content", maxColumns: 102, maxLineColumns: 102,
+    singleLine: true, severity: "error",
+  }];
+  const rules = [{
+    id: "BS_D01", checkType: "informal-register", pattern: "(?<![\\p{L}])(tá|pra|pro|tô|né|cê)(?![\\p{L}])",
+    severity: "error", when: { table: "Dialog", field: "content" },
+  }, {
+    id: "BS_D02", checkType: "calque", pattern: "Não é má", severity: "error",
+    when: { table: "Dialog", field: "content" },
+  }];
+  const short = "Sem Rosto: Nada mal, sua consciência de combate está despertando.";
+  const long = `Sem Rosto: ${"palavra ".repeat(16)}fim.`;
+  assert(guide.visibleWidthRaw(short) <= 102, guide.visibleWidthRaw(short));
+  const okPair = textkit.reviewPairs([{ table: "Dialog_en", id: "1", field: "content", source: "…", translation: short }],
+    { sourceLang: "zh", qaSlots: slots, qaRules: rules });
+  assert(okPair.ok === true, JSON.stringify(okPair.summary));
+  const overPair = textkit.reviewPairs([{ table: "Dialog_en", id: "2", field: "content", source: "…", translation: long }],
+    { sourceLang: "zh", qaSlots: slots, qaRules: rules });
+  const over = overPair.issues.find((i) => i.kind === "length-blowup");
+  assert(over && over.severity === "error", JSON.stringify(overPair.issues));
+  assert(/uma linha/i.test(over.detail), over.detail);
+  // 102 exatos passam; 103 não (o prefixo do falante conta).
+  const body100 = "a".repeat(102 - "Sem Rosto: ".length);
+  const edgeOk = textkit.reviewPairs([{ table: "Dialog_en", id: "3", field: "content", source: "…", translation: `Sem Rosto: ${body100}` }],
+    { sourceLang: "zh", qaSlots: slots });
+  assert(!edgeOk.issues.some((i) => i.kind === "length-blowup"), JSON.stringify(edgeOk.issues));
+  const edgeOver = textkit.reviewPairs([{ table: "Dialog_en", id: "4", field: "content", source: "…", translation: `Sem Rosto: ${body100}a` }],
+    { sourceLang: "zh", qaSlots: slots });
+  assert(edgeOver.issues.some((i) => i.kind === "length-blowup"), JSON.stringify(edgeOver.issues));
+  // Coloquialismo/calque: regra de projeto bloqueia (severity error) no Dialog.
+  const slang = textkit.reviewPairs([{ table: "Dialog_en", id: "5", field: "content", source: "…", translation: "Sem Rosto: Não é má, a consciência tá despertando." }],
+    { sourceLang: "zh", qaSlots: slots, qaRules: rules });
+  assert(slang.ok === false && slang.summary.errors >= 2, JSON.stringify(slang.summary));
+
+  // Condensação: prompt com maxChars + uma chamada de reparo quando estoura.
+  const slug = `test-dialogbudget-${process.pid}`;
+  fs.rmSync(path.join(root, "projects", slug), { recursive: true, force: true });
+  const p = pm.createProject({ name: "Dialog Budget", slug, activate: false });
+  fs.mkdirSync(p.paths.review, { recursive: true });
+  fs.writeFileSync(path.join(p.paths.review, "qa_limits.json"), JSON.stringify({ slots }), "utf8");
+  const prompts = [];
+  const longBody = "Este é o reino ilusório de Youhuan, eu sou Sem Rosto, seu ancestral, e eu criei este lugar sozinho com minhas próprias mãos e também o protejo há muito tempo.";
+  const r = await tr.toolTranslateTexts([], {
+    records: [{ table: "Dialog_en", id: "11001", field: "content", source: "Sem Rosto：这是幻境，我创造了这里。", pivot: "This is the illusion." }],
+    projectSlug: slug, sourceLang: "zh", pivotLang: "en", pipelineMode: "2phase", resume: false,
+    generate: async (prompt, model, host, opts = {}) => {
+      prompts.push(prompt);
+      if (opts.system === guide.DRAFT_SYSTEM_PROMPT) return `1|${longBody}`;
+      if (prompt.includes("[LIMITE] corpo da fala")) return `1|${longBody}`;
+      if (prompt.includes("[ATUAL]")) return "Eu criei este reino ilusório de Youhuan e o protejo.";
+      return `1|${longBody}`;
+    },
+    unload: async () => ({ ok: true }),
+  });
+  const limitPrompt = prompts.find((pr) => pr.includes("[LIMITE] corpo da fala"));
+  assert(limitPrompt, "o polimento precisa receber o maxChars da linha");
+  const maxChars = Number((limitPrompt.match(/no máximo (\d+) caracteres/) || [])[1]);
+  assert(maxChars > 0 && maxChars <= 102, `maxChars inválido: ${maxChars}`);
+  assert(prompts.some((pr) => pr.includes("[ATUAL]")), "fala que estoura precisa de condensação");
+  assert(r.pipeline.dialogOverBudget === 1 && r.pipeline.dialogCondensed === 1, JSON.stringify(r.pipeline));
+  const finalText = r.records[0].translation;
+  assert(guide.visibleWidthRaw(finalText) <= 102, `${guide.visibleWidthRaw(finalText)} :: ${finalText}`);
+  assert(/ilusório de Youhuan/.test(finalText) && !/próprias mãos/.test(finalText), finalText);
+
+  // Orçamento é do CORPO: corpo do tamanho exato do teto (102 − prefixo) não
+  // dispara condensação, mesmo com a linha desenhada em 102 colunas.
+  const fitsPrompts = [];
+  const fitsBody = "c".repeat(maxChars);
+  const fits = await tr.toolTranslateTexts([], {
+    records: [{ table: "Dialog_en", id: "11003", field: "content", source: "Sem Rosto：别动。", pivot: "Don't move." }],
+    projectSlug: slug, sourceLang: "zh", pivotLang: "en", pipelineMode: "2phase", resume: false,
+    generate: async (prompt) => {
+      if (prompt.includes("[ATUAL]")) fitsPrompts.push(prompt);
+      return `1|${fitsBody}`;
+    },
+    unload: async () => ({ ok: true }),
+  });
+  assert(fitsPrompts.length === 0, "corpo dentro do orçamento não pode condensar");
+  assert(fits.pipeline.dialogOverBudget === 0 && fits.pipeline.dialogCondensed === 0, JSON.stringify(fits.pipeline));
+  assert(fits.records[0].translation.includes(fitsBody), fits.records[0].translation);
+
+  // Encurtamento determinístico (o gemma erra o alvo por poucos caracteres).
+  const shrinkSrc = "Nossa seita sofreu um desastre assim, como eu poderia ir embora? Se tentasse sozinho, seria morte certa.";
+  const shrunk = guide.shrinkToBudget(shrinkSrc, 60);
+  assert(shrunk && guide.visibleWidth(shrunk) <= 60 && /[?…]$/.test(shrunk), String(shrunk));
+  const tagged = "Pressione <color=#42CE00FF>X e A</color> agora mesmo para se soltar, e corra sem olhar para trás.";
+  const taggedShrunk = guide.shrinkToBudget(tagged, 30);
+  assert(taggedShrunk === null || guide.visibleWidth(taggedShrunk) <= 30, String(taggedShrunk));
+  if (taggedShrunk) assert(/<color=#42CE00FF>X e A<\/color>/.test(taggedShrunk), taggedShrunk);
+  ok("Dialog de 1 linha: teto de 102 colunas (prefixo conta), coloquialismo e condensação com maxChars");
+}
+
+const TOTAL = 105;
 assert.strictEqual(pass, TOTAL, `esperava ${TOTAL} testes, rodei ${pass}`);
 console.log(`\n${pass}/${TOTAL} testes passaram.`);

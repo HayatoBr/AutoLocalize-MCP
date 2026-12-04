@@ -30,6 +30,7 @@ import {
   buildPolishPrompt,
   buildRepairPrompt,
   buildSegmentPrompt,
+  buildCondensePrompt,
   canonicalSpeaker,
   pivotSpeakerName,
   cleanTagEdges,
@@ -44,11 +45,14 @@ import {
   planPolishWindows,
   restoreStructure,
   selectGlossaryTerms,
+  shrinkToBudget,
   splitSpeakerLine,
   structureStatus,
   validateTranslations,
+  visibleWidth,
+  visibleWidthRaw,
 } from "./translation-guide.js";
-import { loadGlossary, loadQaLimits, loadQaRules, reviewPairs } from "./textkit.js";
+import { columnBudget, loadGlossary, loadQaLimits, loadQaRules, reviewPairs } from "./textkit.js";
 import { auditTableSync, filterRecords, loadParallelTableRecords, syncTranslationsToTables } from "./tables.js";
 import { projectContext, addNeedsReview, readNeedsReview, resolveNeedsReview, readProject, touchProject, writeProjectStatus } from "./project-manager.js";
 import { logEvent, codeForIssue } from "./logger.js";
@@ -494,6 +498,116 @@ async function applyGlossaryRepair(item, text, cfg, stats) {
 const CJK_ANY_RE = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/;
 
 /**
+ * Teto de caracteres do CORPO da fala para superfícies de uma linha só
+ * (`qa_limits.singleLine`): o prefixo `<Falante>: ` já ocupa parte das colunas.
+ * Sem slot assim, devolve 0 (nenhum limite extra no prompt).
+ */
+function dialogBudget(items, qaSlots) {
+  if (!Array.isArray(qaSlots) || !qaSlots.length) return;
+  for (const item of items) {
+    const slot = columnBudget(qaSlots, item.table, item.field);
+    if (!slot || slot.singleLine !== true || !(Number(slot.maxColumns) > 0)) continue;
+    const prefix = item.speaker ? visibleWidthRaw(`${item.speaker}: `) : 0;
+    item.maxChars = Math.max(16, Number(slot.maxColumns) - prefix);
+  }
+}
+
+/**
+ * Condensação determinística do resultado: se a fala passou do teto de UMA
+ * linha, uma chamada com o limite exato e só é aceito o texto que couber, sem
+ * eco de prompt/CJK, com tokens preservados e sem perder termo do glossário.
+ */
+const TAG_SIG_RE = /<color=[^>]*>|<\/color>/gi;
+
+async function enforceLineBudget(item, text, cfg, stats) {
+  const maxChars = Number(item?.maxChars) || 0;
+  // `maxChars` é o orçamento do CORPO (102 − "Falante: "), por isso a conta é
+  // `visibleWidth` (sem prefixo) e não `visibleWidthRaw` (com prefixo): comparar
+  // com o prefixo reprovava toda fala e só 3 condensações passavam.
+  if (!maxChars || !text || visibleWidth(text) <= maxChars) return text;
+  stats.dialogOverBudget = (stats.dialogOverBudget || 0) + 1;
+  const miss = (value) => glossaryMisses({ source: item.source, pivot: item.bodyEn, translation: value }, cfg.entries || []);
+  // Tags viram marcadores `__CT_n__`: o gemma 12B quebrava `<color=...>` ao
+  // condensar e a comparação de assinatura rejeitava o resultado.
+  const tags = String(text).match(TAG_SIG_RE) || [];
+  let masked = String(text);
+  tags.forEach((tag, i) => { masked = masked.replace(tag, `__CT_${i}__`); });
+  const restore = (value) => {
+    let out = String(value || "");
+    for (let i = 0; i < tags.length; i++) {
+      const marker = `__CT_${i}__`;
+      if (!out.includes(marker)) return null;
+      out = out.replace(marker, tags[i]);
+    }
+    return /__CT_\d+__/.test(out) ? null : out;
+  };
+  const accept = (body) => {
+    if (!body) return null;
+    const highlighted = fixHighlightTags(item.source, cleanTagEdges(body), cfg.entries || []);
+    const normalized = normalizeAliases(highlighted.text, cfg.entries || [], { ignoreCase: true });
+    const finalText = joinSpeakerLine(item.speaker, normalized.text);
+    if (visibleWidth(finalText) > maxChars) return null;
+    if (miss(finalText).length) return null;
+    return finalText;
+  };
+  const parse = (raw) => String(raw || "").replace(/\r/g, "")
+    .split("\n").map((l) => l.trim()).filter(Boolean)
+    .map((l) => l.replace(/^\s*\d+\s*[|.]\s*/, "").replace(/^Falante:\s*/i, ""))
+    .join(" ")
+    .replace(/^["“']([\s\S]*)["”']$/, "$1").trim();
+  // Até três tentativas, cada uma pedindo menos e partindo da fala anterior:
+  // o 12B não conta caracteres, mas encolhe quando vê o próprio resultado no
+  // `[ATUAL]` e um alvo menor.
+  let candidate = masked;
+  let best = "";
+  let bestWidth = Infinity;
+  const attempts = [maxChars, Math.floor(maxChars * 0.9), Math.floor(maxChars * 0.8)];
+  for (let a = 0; a < attempts.length + 1; a++) {
+    const last = a === attempts.length;
+    // Última tentativa: diz exatamente quantos caracteres faltam cortar da
+    // melhor versão obtida (o modelo erra o alvo em ~5, mas corta o que sobra).
+    const target = last ? maxChars : attempts[a];
+    if (target < 16 || (last && !best)) break;
+    const promptText = last ? best : candidate;
+    let raw = "";
+    try {
+      raw = await cfg.generate(buildCondensePrompt(item, promptText, target, last ? { missing: bestWidth - maxChars } : {}), cfg.polishModel, cfg.host, {
+        temperature: 0.2, num_ctx: Math.max(1024, Number(cfg.polishNumCtx) || 2048), num_predict: 400,
+        system: POLISH_SYSTEM_PROMPT,
+      });
+      if (cfg.stats) cfg.stats.polishCalls = (cfg.stats.polishCalls || 0) + 1;
+    } catch { break; }
+    const cleaned = parse(raw);
+    // `__PH_n__` no texto final é eco do marcador da origem: não pode vazar.
+    if (!cleaned || /__PH_\d+__/.test(cleaned)) continue;
+    if (!usableTranslationBody(cleaned, { ...item, tokens: [] }, cfg.sourceLang)) continue;
+    const restored = restore(cleaned);
+    if (!restored) continue;
+    const finalText = accept(restored);
+    if (finalText) {
+      stats.dialogCondensed = (stats.dialogCondensed || 0) + 1;
+      return finalText;
+    }
+    const width = visibleWidth(restored);
+    if (width < bestWidth) { best = cleaned; bestWidth = width; }
+    candidate = cleaned;
+  }
+  // Último recurso determinístico: o 12B errou o alvo por poucos caracteres.
+  // Corta em fronteira de palavra/frase, preservando tags e glossário.
+  const prefix = item.speaker ? `${item.speaker}: ` : "";
+  const bodyOnly = prefix && String(text).startsWith(prefix) ? String(text).slice(prefix.length) : text;
+  const shrunk = shrinkToBudget(bodyOnly, maxChars, {
+    source: item.source, pivot: item.bodyEn, entries: cfg.entries || [],
+  });
+  const shrunkFinal = shrunk ? accept(shrunk) : null;
+  if (shrunkFinal) {
+    stats.dialogShrunk = (stats.dialogShrunk || 0) + 1;
+    return shrunkFinal;
+  }
+  return text;
+}
+
+/**
  * O corpo devolvido pelo modelo é usável como tradução?
  * Rejeita eco do prompt (`[ZH]…[PIVOT_EN]…[RASCUNHO_MT]`) e CJK residual num
  * projeto cuja origem NÃO é CJK — o gemma 12B às vezes devolve o bloco inteiro,
@@ -606,6 +720,8 @@ async function runTwoPhasePipeline(records, pending, cfg) {
     rejected: 0, rejectedOut: 0,
     // Reparo dirigido por glossário (termo obrigatório ausente na linha).
     glossaryRepairs: { attempted: 0, fixed: 0 },
+    // Teto de UMA linha (Dialog): quantas passaram e quantas foram condensadas.
+    dialogOverBudget: 0, dialogCondensed: 0,
   };
   const started = Date.now();
   const items = pending.map((index) => preparePipelineRecord(records[index], index, cfg.entries, cfg.sourceLang));
@@ -614,6 +730,7 @@ async function runTwoPhasePipeline(records, pending, cfg) {
   const results = new Map();
   const repairCfg = { ...cfg, stats };
   const progress = cfg.progress || null;
+  dialogBudget(items, cfg.qaSlots);
   progress?.setStage({
     stage: "Fase 1 — Rascunho fiel (ZH → PT)", activeModel: cfg.draftModel, total: items.length,
   });
@@ -715,7 +832,8 @@ async function runTwoPhasePipeline(records, pending, cfg) {
       }
       if (!body) stats.rejectedOut++;
       const out = finalizePipelineItem(item, body, cfg.entries);
-      const finalText = await applyGlossaryRepair(item, out.text, cfg, stats);
+      const repairedGlossary = await applyGlossaryRepair(item, out.text, cfg, stats);
+      const finalText = await enforceLineBudget(item, repairedGlossary, repairCfg, stats);
       stats.cjkResidual += out.cjk;
       if (!out.structureOk) stats.structureFailed++;
       if (item.speaker) stats.speakers.normalized++;
@@ -724,8 +842,10 @@ async function runTwoPhasePipeline(records, pending, cfg) {
     }
     if (cfg.onProgress) cfg.onProgress(finalized);
     finalizedCount += finalized.length;
+    // Fase 2 preenche a outra metade: 50% no início, 100% só na última janela
+    // (sem o fator 0.5 o HUD marcava 100% na metade do polimento).
     progress?.tick({
-      current: Math.min(items.length, Math.round(items.length * 0.5) + finalizedCount),
+      current: Math.min(items.length, Math.round(items.length * 0.5 + finalizedCount * 0.5)),
       previewSource: window[window.length - 1].bodyZh,
       previewTarget: finalized.length ? finalized[finalized.length - 1][1] : "",
     });
@@ -747,6 +867,7 @@ async function runSinglePass(records, batches, cfg) {
   cfg.progress?.setStage({ stage: "Passe único — Tradução", activeModel: cfg.polishModel, total: totalItems });
   for (const batch of batches) {
     const prepared = batch.map((record) => preparePipelineRecord(record, record.index, cfg.entries, cfg.sourceLang));
+    dialogBudget(prepared, cfg.qaSlots);
     stats.speakers.extracted += prepared.filter((item) => item.speaker).length;
     stats.homophones += prepared.filter((item) => item.homophoneFixed).length;
     const promptRecords = prepared.map((item) => ({ ...item, source: item.maskedBody, pivot: item.bodyEn }));
@@ -781,7 +902,8 @@ async function runSinglePass(records, batches, cfg) {
         if (repaired) { value = repaired; stats.repaired++; }
       }
       const out = finalizePipelineItem(item, value, cfg.entries);
-      const finalText = await applyGlossaryRepair(item, out.text, cfg, stats);
+      const repairedGlossary = await applyGlossaryRepair(item, out.text, cfg, stats);
+      const finalText = await enforceLineBudget(item, repairedGlossary, cfg, stats);
       stats.cjkResidual += out.cjk;
       if (!out.structureOk) stats.structureFailed++;
       if (item.speaker) stats.speakers.normalized++;
@@ -905,6 +1027,7 @@ export async function toolTranslateTexts(texts, opts = {}) {
       pipeline = await runTwoPhasePipeline(records, pending, {
         entries, sourceLang, host, generate, unload,
         draftModel, polishModel, windowSize, polishNumCtx, polishTemperature,
+        qaSlots: loadQaLimits(engineOf(ctx), ctx.slug).slots,
         progress,
         onProgress: (finalized) => {
           if (!resumeFile) return;
@@ -920,6 +1043,7 @@ export async function toolTranslateTexts(texts, opts = {}) {
       pipeline = await runSinglePass(records, batches, {
         entries, sourceLang, host, generate, polishModel, model,
         polishNumCtx, polishTemperature, buildPrompt, progress,
+        qaSlots: loadQaLimits(engineOf(ctx), ctx.slug).slots,
       });
       for (const [idx, value] of pipeline.results) { translations[idx] = value; translated++; }
     }
@@ -956,8 +1080,10 @@ export async function toolTranslateTexts(texts, opts = {}) {
       source: p.source, pivot: p.pivot || undefined, translation: p.translation,
     })).join("\n") + "\n", "utf8");
     remembered = rememberApproved(ctx.dirs.translationMemory, pairs, errorIdx, { model, sourceLang, tone });
+    // QA error NÃO barra o write-back: o texto antigo (estourado, com gíria) é
+    // pior que o novo; a linha vai para `needs_review` de qualquer forma.
     for (const p of pairs) {
-      if (!p.translation || errorIdx.has(p.index)) continue;
+      if (!p.translation) continue;
       resume.set(translationRecordKey(records[p.index]), p.translation);
     }
     resumePath = saveResume(resumeFile, resume);
@@ -967,7 +1093,7 @@ export async function toolTranslateTexts(texts, opts = {}) {
     if (opts.writeTables !== false && fs.existsSync(tablesDir)) {
       tableSync = syncTranslationsToTables(
         tablesDir,
-        pairs.filter((p) => p.translation && !errorIdx.has(p.index)),
+        pairs.filter((p) => p.translation),
       );
     }
     saveQaReport(ctx, review.flagged, { model, sourceLang, tone, checked: pairs.length, severity: review.summary });

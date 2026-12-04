@@ -4,10 +4,15 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-**Versão:** v0.29.0 · **29 tools MCP** · **104 testes** — os mesmos valores de
+**Versão:** v0.30.0 · **29 tools MCP** · **105 testes** — os mesmos valores de
 `package.json` e `STATUS.md`.
 
-- **29 tools MCP** (stdio) e **104 testes** locais que rodam **sem GPU**.
+- **29 tools MCP** (stdio) e **105 testes** locais que rodam **sem GPU**.
+- **Diálogo de UMA linha com teto medido** (v0.30.0): `qa_limits` aceita
+  `singleLine: true` + `severity: "error"`; a legenda do `Dialog` (102 colunas,
+  contando `Falante: `) vai ao prompt como `[LIMITE] corpo da fala: no máximo N
+  caracteres`, fala que estoura ganha **uma** condensação dirigida e o QA
+  bloqueia gíria (`tá`/`pra`) e calque (`Não é má`).
 - **HUD de progresso ao vivo** (v0.29.0): lote de texto ou textura abre uma
   janela nativa compacta (modelo ativo na GPU, barra, `atual/total`, `%`,
   itens/min, ETA e prévia da última fala ou da textura) alimentada por
@@ -205,7 +210,7 @@ reaproveita essas traduções e só manda ao Ollama o que ainda não existe.
 npm install
 # dependências Python do pipeline (PIL, OCR, download de modelos)
 tools\env\Scripts\python.exe -m pip install -r requirements.txt
-npm test      # 104 testes, sem GPU e sem ComfyUI ativo
+npm test      # 105 testes, sem GPU e sem ComfyUI ativo
 npm start     # sobe o servidor MCP (stdio: Claude Desktop / app MCP)
 ```
 
@@ -713,6 +718,39 @@ a região mascarada, com `mask_blend_pixels: 4`).
 (`ConvertPirAttribute2RuntimeAttribute`); o pipeline instancia com
 `enable_mkldnn=False` e normaliza a saída (`rec_texts/rec_polys`) do 3.x.
 
+## Diálogo de uma linha: teto de 102 colunas (v0.30.0)
+
+A legenda inferior do Bloody Spell é **uma linha sem quebra**, flanqueada por
+`[E] Avançar`/`[Q] Fim`: acima de ~102 colunas o texto invade os botões e acima
+de ~125 o jogo corta as duas bordas (`Sem Rosto:` vira `Rosto:`). O `core`
+continua medindo a caixa que quebra linha (300 colunas); o **projeto** declara a
+superfície de uma linha:
+
+```json
+{"slots": [{"table": "Dialog", "field": "content", "maxColumns": 102,
+  "maxLineColumns": 102, "singleLine": true, "severity": "error"}]}
+```
+
+- **Contagem**: `visibleWidthRaw` (exportado) conta o prefixo `Falante: `; sem
+  `singleLine` o QA mede só o corpo, como antes.
+- **Prompt**: `[LIMITE] corpo da fala: no máximo N caracteres` (N = 102 −
+  prefixo) + regras 15–17 do `POLISH_SYSTEM_PROMPT` (tom wuxia sem gíria,
+  concisão obrigatória, sujeito/perspectiva fiéis ao `[ZH]`).
+- **Condensação**: passou do teto, até 3 chamadas encadeadas com
+  `buildCondensePrompt` (a última diz “faltam N caracteres”); só entra se couber,
+  sem eco/CJK e sem perder termo do glossário. Como o 12B erra o alvo por
+  poucos caracteres, um **encurtamento determinístico** (`shrinkToBudget`) corta
+  aposto/frase/trecho em fronteira de palavra preservando `<color>` e glossário
+  (`pipeline.dialogOverBudget`/`dialogCondensed`/`dialogShrunk`).
+- **Regras de projeto** (`05_review/qa_rules.json`): `informal-register`
+  (`tá|pra|pro|tô|né|cê`, com lookarounds Unicode — `\b` do JS não enxerga `á`)
+  e calque `Não é má` reprovam como `error`; `when.table: "Dialog"` casa
+  `Dialog_en` também.
+- **Normalizadores**: `Pra→Para`, `pra→para`, `tá→está`, `Não é má→Nada mal`.
+  `apply_patches` agora aplica a cascata **também** em
+  `03_translated/tables/*.xml` (corpo de `<content>` e valor de atributo), que é
+  o que o build injeta.
+
 ## HUD de progresso (v0.29.0)
 
 `translate_texts`, `translate_texture` e `translate_textures_batch` mantêm
@@ -775,7 +813,7 @@ sair. Sem `tools/env`, cai para `pythonw` do PATH.
 
 ## Testes
 
-`npm test` roda **104 testes** sem GPU, sem ComfyUI ativo e sem rede. Cobrem:
+`npm test` roda **105 testes** sem GPU, sem ComfyUI ativo e sem rede. Cobrem:
 estrutura/metadados de projeto, `init_project`/`select_project`/`list_projects`,
 isolamento total entre dois projetos, `detect_engine` registrando `project.json`,
 `validate_patch` alimentando `05_review/`, memória de tradução (sha1 e chave

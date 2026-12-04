@@ -20,6 +20,7 @@ import path from "node:path";
 import { CONFIG, PROJECT_ROOT } from "./config.js";
 import { projectContext, writeProjectStatus } from "./project-manager.js";
 import { logEvent, CODES } from "./logger.js";
+import { applyTableUpdates, parseTableXml } from "./tables.js";
 
 export const PATCH_LAYERS = ["global", "engine", "project"];
 
@@ -247,13 +248,54 @@ export function applyPatches(projectSlug, opts = {}) {
     }
   }
 
+  // Tabelas XML (`03_translated/tables/*.xml`) são o que o build injeta: a
+  // mesma cascata precisa valer no corpo de <content> e no valor de atributo,
+  // senão o normalizador muda só a memória e o jogo continua com o texto velho.
+  const tablesDir = path.join(ctx.dirs.translated, "tables");
+  const tableReport = { files: [], updated: 0, hits: 0 };
+  let tableNames = [];
+  try { tableNames = fs.readdirSync(tablesDir).filter((n) => n.endsWith(".xml")).sort(); } catch { tableNames = []; }
+  for (const name of tableNames) {
+    const file = path.join(tablesDir, name);
+    let xml = "";
+    try { xml = fs.readFileSync(file, "utf8"); } catch { continue; }
+    const table = name.replace(/\.xml$/i, "");
+    const updates = [];
+    let tableHits = 0;
+    for (const node of parseTableXml(xml)) {
+      const record = { table, id: node.id, field: node.field, translation: node.text };
+      let text = node.text;
+      let changedByRule = false;
+      for (const rule of rules) {
+        if (!targetMatches(record, rule.match)) continue;
+        const n = countMatches(text, rule);
+        if (!n) continue;
+        tableHits += n;
+        text = applyRuleToText(text, rule).text;
+        changedByRule = true;
+      }
+      if (changedByRule && text !== node.text) {
+        updates.push({ id: node.id, field: node.field, occurrence: node.occurrence, translation: text });
+      }
+    }
+    if (!updates.length) continue;
+    const result = applyTableUpdates(xml, updates);
+    if (result.updated) {
+      tableReport.updated += result.updated;
+      tableReport.hits += tableHits;
+      tableReport.files.push({ table, file, updated: result.updated });
+      if (!dryRun) fs.writeFileSync(file, result.xml, "utf8");
+    }
+  }
+
   const applied = results.reduce((n, r) => n + (r.changed || 0), 0);
   logEvent(ctx.slug, {
     stage: "05_review",
     severity: "info",
     code: dryRun ? "I_PATCH_DRY_RUN" : "I_PATCHES_APPLIED",
     target: { scope: "cascade" },
-    message: `${rules.length} regra(s) (${layerFiles.filter((l) => l.exists).map((l) => l.scope).join(" -> ") || "nenhuma camada"}) · ${hits} ocorrência(s)${dryRun ? " (dry-run)" : ""} · ${applied} registro(s) alterado(s)`,
+    message: `${rules.length} regra(s) (${layerFiles.filter((l) => l.exists).map((l) => l.scope).join(" -> ") || "nenhuma camada"}) · ${hits} ocorrência(s)${dryRun ? " (dry-run)" : ""} · ${applied} registro(s) alterado(s)`
+      + (tableReport.updated ? ` · tabelas: ${tableReport.updated} nó(s) em ${tableReport.files.length} arquivo(s)` : ""),
     auto_fixed: !dryRun && applied > 0,
     suggested_action: stale.length ? `Corrigir regra(s) obsoleta(s): ${stale.join(", ")}` : "",
   });
@@ -263,6 +305,7 @@ export function applyPatches(projectSlug, opts = {}) {
     ok: true, project: ctx.slug, dryRun, layers: layerFiles.map((l) => ({ scope: l.scope, engine: l.engine, file: l.file, exists: l.exists })),
     rules: rules.length, hits, applied,
     changedFiles: [...touched], stale,
+    tables: tableReport,
     results: results.slice(0, 200),
     message: `${applied} registro(s) alterado(s) em ${touched.size} arquivo(s) · ${hits} ocorrência(s) de ${rules.length} regra(s)${dryRun ? " (dry-run: nada gravado)" : ""}.`,
   };

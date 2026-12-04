@@ -5,7 +5,35 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.29.0 · 29 tools · 104/104 testes**.
+> Atual: **v0.30.0 · 29 tools · 105/105 testes**.
+
+## ✅ Diálogo de 1 linha: 102 colunas, tom wuxia e condensação — feito (v0.30.0, 29 tools, 105 testes)
+
+O teste em jogo (9 capturas, `temp/shots/erros-blood/`) mostrou a legenda do
+`Dialog` **sem quebra de linha**, com `[E] Avançar`/`[Q] Fim` à direita: falas de
+105–212 colunas invadiam os botões e as acima de ~125 cortavam as duas bordas
+(`Sem Rosto:` → `Rosto:`); o polimento também soltou gíria (`tá`, `pra`) e calque
+(`Não é má` para 不错).
+
+- **Orçamento por superfície**: `qa_limits.slot` ganhou `singleLine: true` e
+  `severity: "error"`; `visibleWidthRaw` conta o prefixo `Falante: ` e o
+  `05_review/qa_limits.json` do projeto fixa `Dialog.content` em **102** colunas.
+  O core mantém 300 (caixa que quebra linha) — a camada do projeto vence.
+- **Prompt de Fase 2**: `[LIMITE] corpo da fala: no máximo N caracteres`
+  (N = 102 − prefixo) + regras 15–17 (wuxia sem gíria, concisão obrigatória,
+  sujeito/perspectiva fiéis ao `[ZH]`).
+- **Condensação**: `buildCondensePrompt` + `enforceLineBudget` — até 3
+  tentativas encadeadas quando a fala passa do teto (a última com “faltam N
+  caracteres”) e, para o que o 12B erra por poucos, o corte determinístico
+  `shrinkToBudget` (aposto → frase → trecho, em fronteira de palavra, com tags
+  `<color>` e glossário preservados).
+- **Registro**: `05_review/qa_rules.json` (`informal-register` com lookarounds
+  Unicode e calque `Não é má`, ambos `error`) e normalizadores `Pra→Para`,
+  `pra→para`, `tá→está`, `Não é má→Nada mal`. `apply_patches` passou a aplicar a
+  cascata também em `03_translated/tables/*.xml` (era o buraco: a memória era
+  corrigida e o XML injetado não).
+- **Teste 105**: 102 passa / 103 reprova (prefixo conta), coloquialismo e calque
+  como erro, `maxChars` no prompt e condensação com `dialogCondensed=1`.
 
 ## ✅ HUD de progresso ao vivo (`progress.json` + janela nativa) — feito (v0.29.0, 29 tools, 104 testes)
 

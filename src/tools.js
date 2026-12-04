@@ -208,7 +208,12 @@ function buildStructuredPackage(ctx, values, opts = {}) {
 
   // 1) QA por registro (severidade) e manifesto table -> id -> field
   const pairs = values.map((v) => ({ source: v.source, translation: v.translation, table: v.table, id: v.id, field: v.field, kind: v.kind }));
-  const review = reviewPairs(pairs, { sourceLang: meta.sourceLang || "en", qaSlots: loadQaLimits(meta.engine || "").slots });
+  // O teto medido pode ser do PROJETO (Dialog de uma linha, 102 colunas): o
+  // slug precisa entrar ou o `review_translation` ignora 05_review/qa_limits.json.
+  const review = reviewPairs(pairs, {
+    sourceLang: meta.sourceLang || "en",
+    qaSlots: loadQaLimits(meta.engine || "", ctx.slug).slots,
+  });
   const severityByKey = new Map();
   for (const f of review.flagged) {
     const key = `${values[f.index]?.table}\u0000${values[f.index]?.id}\u0000${values[f.index]?.field}`;

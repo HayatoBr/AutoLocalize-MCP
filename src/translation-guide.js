@@ -179,6 +179,58 @@ export function visibleWidth(text = "") {
   return [...body].reduce((n, ch) => n + (CJK_ANY.test(ch) ? 2 : 1), 0);
 }
 
+/**
+ * Largura visível MANTENDO o prefixo de falante ("Sem Rosto: ").
+ * O `visibleWidth` remove o prefixo porque o corpo é o que o modelo reescreve;
+ * a legenda do jogo, porém, desenha `<Falante>: corpo` numa linha só — o teto de
+ * 102 colunas conta o prefixo.
+ */
+export function visibleWidthRaw(text = "") {
+  const body = String(text ?? "")
+    .replace(/<[^>]*>/g, "")
+    .replace(/\\[nt]/g, "");
+  return [...body].reduce((n, ch) => n + (CJK_ANY.test(ch) ? 2 : 1), 0);
+}
+
+/**
+ * Encurtamento determinístico (último recurso do teto de 1 linha). O gemma 12B
+ * não conta caracteres e erra o alvo por poucos; aqui a fala perde o aposto
+ * final, a última frase, ou o último trecho depois de `;`/`,` — sempre em
+ * fronteira de palavra, mantendo tags `<color>` e sem perder termo obrigatório.
+ * Devolve `null` quando não consegue encolher sem quebrar esses invariantes.
+ */
+export function shrinkToBudget(text = "", maxChars = 0, opts = {}) {
+  const limit = Number(maxChars) || 0;
+  const body = String(text ?? "").trim();
+  if (!limit || !body || visibleWidth(body) <= limit) return body;
+  const tagSig = (s) => (String(s).match(/<color=[^>]*>|<\/color>/gi) || []).join("|");
+  const tags = tagSig(body);
+  const miss = (s) => (opts.entries?.length
+    ? glossaryMisses({ source: opts.source || "", pivot: opts.pivot || "", translation: s }, opts.entries).length
+    : 0);
+  // Fronteiras em ordem de preferência: fim de frase (mantém o texto como
+  // está), fim de oração (ganha reticências) e, por último, fim de palavra.
+  const cuts = [];
+  const scan = (re, kind, offset) => {
+    for (const m of body.matchAll(re)) cuts.push({ index: m.index + offset, kind });
+  };
+  scan(/[.!?…](?=\s)/gu, 0, 1);
+  scan(/[;:](?=\s)|,(?=\s)/gu, 1, 1);
+  scan(/\s/gu, 2, 0);
+  cuts.sort((a, b) => a.kind - b.kind || b.index - a.index);
+  for (const { index, kind } of cuts) {
+    if (index < 12) break;
+    let next = body.slice(0, index).trim();
+    if (kind > 0 && !/[.!?…]$/.test(next)) next = `${next.replace(/[,;:—-]+$/, "")}…`;
+    if (!next || next === body) continue;
+    if (visibleWidth(next) > limit) continue;
+    if (tags && tagSig(next) !== tags) continue;
+    if (miss(next)) continue;
+    return next;
+  }
+  return null;
+}
+
 export function checkLiteralness(source, translation, opts = {}) {
   const issues = [];
   const src = String(source ?? "");
@@ -233,17 +285,30 @@ export function checkLiteralness(source, translation, opts = {}) {
       // absoluto em colunas, sem fator de crescimento estimado. A caixa QUEBRA
       // linha, então o limite por linha só barra palavra inquebrável.
       const maxTotal = Number(opts.maxColumns);
-      const lineCap = Number(opts.maxLineColumns) > 0 ? Number(opts.maxLineColumns) : maxTotal;
+      // Legenda de UMA linha (Dialog do Bloody Spell): conta o prefixo do
+      // falante, não quebra e invade os botões [E] Avançar / [Q] Fim. O teto
+      // vem de qa_limits (`singleLine: true`) e a severidade é configurável no
+      // slot (`severity: "error"` = bloqueia o build daquele projeto).
+      const singleLine = opts.slot?.singleLine === true;
+      const lineCap = singleLine ? maxTotal
+        : (Number(opts.maxLineColumns) > 0 ? Number(opts.maxLineColumns) : maxTotal);
+      const measured = singleLine ? visibleWidthRaw(pt) : ptTotal;
+      const lengthSeverity = opts.slot?.severity === "error" ? "error" : issueSeverity("length-blowup");
+      const pushLength = (detail) => issues.push({ kind: "length-blowup", severity: lengthSeverity, detail });
       const widestWord = String(pt).split(/\\n|\n/)
         .flatMap((line) => line.replace(/<[^>]*>/g, "").split(/\s+/))
         .reduce((n, word) => Math.max(n, visibleWidth(word)), 0);
       const capacityLines = Math.max(1, Math.round(maxTotal / lineCap));
       const proven = opts.slot?.evidence?.provenRecordEn;
       const note = proven ? `; o jogo já exibe ${proven} colunas aqui` : "";
-      if (widestWord > lineCap) {
-        push("length-blowup", `Palavra de ${widestWord} colunas não quebra na caixa medida de ${lineCap} por linha — UI vai cortar.`);
+      if (singleLine) {
+        if (measured > maxTotal) {
+          pushLength(`Fala de uma linha com ${measured} colunas (inclui "Falante: ") — o teto é ${maxTotal}; a legenda invade [E] Avançar/[Q] Fim e corta as bordas.`);
+        }
+      } else if (widestWord > lineCap) {
+        pushLength(`Palavra de ${widestWord} colunas não quebra na caixa medida de ${lineCap} por linha — UI vai cortar.`);
       } else if (ptTotal > maxTotal) {
-        push("length-blowup", `PT com ${ptTotal} colunas = ${Math.ceil(ptTotal / lineCap)} linhas de ${lineCap}, acima das ${capacityLines} linhas medidas (${maxTotal} colunas)${note} — UI pode estourar.`);
+        pushLength(`PT com ${ptTotal} colunas = ${Math.ceil(ptTotal / lineCap)} linhas de ${lineCap}, acima das ${capacityLines} linhas medidas (${maxTotal} colunas)${note} — UI pode estourar.`);
       }
     } else {
       // Superfície sem slot medido: limite relativo continua como fallback.
@@ -830,6 +895,9 @@ export const POLISH_SYSTEM_PROMPT =
   "2. Consulte [ZH] para recuperar emoção, ironia, desprezo, urgência e registro.\n" +
   "3. Elimine calques literais e ordens sintáticas do chinês: nada de 'o irmão mais velho está aqui', 'pedra de sede de sangue'. Fale como um personagem brasileiro falaria em dublagem.\n" +
   "4. Frases curtas e secas, sem floreio, sem tom de novela. Tom: sombrio, marcial, ameaçador quando for o caso.\n" +
+  "15. Tom WUXIA / artes marciais clássico: português brasileiro natural, firme e respeitoso. PROIBIDO coloquialismo — nada de 'tá', 'pra', 'pro', 'tô', 'né', 'cê', 'vai pro saco', 'relaxa'. Prefira 'está', 'para', 'veja bem'.\n" +
+  "16. CONCISÃO OBRIGATÓRIA: quando a fala trouxer [LIMITE], o corpo do texto (sem o nome do falante) NUNCA pode passar do número de caracteres informado — é uma legenda de UMA linha. Corte redundância sem perder o sentido do [ZH] ('barreira de proteção' → 'barreira'; 'no momento' → nada).\n" +
+  "17. FIDELIDADE DE SUJEITO/PERSPECTIVA: quem fala, com quem fala e o parentesco vêm do [ZH] e do [RASCUNHO_MT]. Nunca inverta sujeito, ancestral/descendente, 'eu'/'você' nem quem pratica a ação.\n" +
   "5. Preserve exatamente todos os tokens __PH_n__, na mesma ordem relativa, sem duplicar, mover nem remover. Traduza o texto que fica entre os tokens: ele será reinserido dentro da tag original.\n" +
   "6. Não junte nem divida falas: uma linha de saída por fala de entrada, no formato 'N|texto', sem comentários, sem markdown. NUNCA copie os rótulos [ZH], [PIVOT_EN], [RASCUNHO_MT], [LIMITE] nem o texto chinês para a resposta — eles são só referência.\n" +
   "7. Não invente metáforas, imagens ou superlativos que não estejam no [ZH] nem no [RASCUNHO_MT]. Traduza o que está escrito.\n" +
@@ -868,20 +936,50 @@ export function buildPolishPrompt(items = [], glossary = []) {
     "Glossário obrigatório:",
     glossaryBlock(glossary),
     "",
-    "Reescreva cada fala em português brasileiro natural (dublagem de jogo souls).",
+    "Reescreva cada fala em português brasileiro natural, tom wuxia firme e respeitoso (dublagem de jogo marcial).",
+    "Sem gíria ou contração coloquial (tá, pra, pro, tô, né, cê). Sempre que houver [LIMITE], a fala INTEIRA (falante + corpo) precisa caber nele.",
     "",
   ];
   items.forEach((item, i) => {
     lines.push(`### ${i + 1}`);
     lines.push(`[ZH] ${item.maskedBody ?? item.masked ?? ""}`);
     const bodyZh = item.bodyZh ?? item.maskedBody ?? item.masked ?? "";
-    if (bodyZh) lines.push(`[LIMITE] até ${Math.round(visibleWidth(bodyZh) * 1.6)} colunas de largura (1 ideograma = 2 colunas).`);
+    if (Number(item.maxChars) > 0) {
+      // Orçamento de UMA linha medido no jogo (qa_limits.singleLine): o corpo
+      // sem o prefixo do falante não pode passar disso.
+      lines.push(`[LIMITE] corpo da fala: no máximo ${Number(item.maxChars)} caracteres, uma linha só, inclui espaços e pontuação.`);
+    } else if (bodyZh) {
+      lines.push(`[LIMITE] até ${Math.round(visibleWidth(bodyZh) * 1.6)} colunas de largura (1 ideograma = 2 colunas).`);
+    }
     if (item.bodyEn) lines.push(`[PIVOT_EN] ${item.bodyEn}`);
     lines.push(`[RASCUNHO_MT] ${item.draftBody ?? item.draft ?? ""}`);
     lines.push("");
   });
   lines.push("Responda apenas as linhas no formato N|texto.");
   return lines.join("\n");
+}
+
+/**
+ * Prompt de condensação para estourar o teto de UMA linha: recebe a tradução
+ * pronta e o limite exato (caracteres do corpo), mantendo tokens/tags.
+ */
+export function buildCondensePrompt(item = {}, text = "", maxChars = 0, opts = {}) {
+  const missing = Number(opts.missing) || 0;
+  return [
+    "Reescreva a fala abaixo em português brasileiro, tom wuxia firme e respeitoso,",
+    `com NO MÁXIMO ${Number(maxChars) || 1} caracteres (contando espaços e pontuação).`,
+    missing > 0 ? `Faltam ${missing} caracteres: a versão atual de [ATUAL] está ${missing} acima do teto, corte exatamente isso.` : "",
+    "É uma legenda de UMA linha do jogo. Corte redundância e adjetivos vazios sem perder o sentido do chinês.",
+    "Sem gíria ou contração coloquial (tá, pra, pro, tô, né, cê). Não escreva __PH_n__; mantenha cada __CT_n__ que aparecer em [ATUAL] uma única vez (ele vira tag de cor depois).",
+    "Não invente fatos nem troque quem fala/ouve. Conte os caracteres antes de responder; se passar, corte mais.",
+    "",
+    `[ZH] ${String(item.maskedBody ?? item.bodyZh ?? "").replace(/__PH_\d+__/g, " ").replace(/\s+/g, " ").trim()}`,
+    item.bodyEn ? `[PIVOT_EN] ${item.bodyEn}` : "",
+    `[ATUAL] ${text}`,
+    `[LIMITE] ${Number(maxChars) || 1} caracteres`,
+    "",
+    "Responda só a fala final, sem numeração e sem comentários.",
+  ].filter((line) => line !== "").join("\n");
 }
 
 /** Prompt de reparo estrito (mantém tokens na posição original). */

@@ -202,6 +202,14 @@ corrigido".
       **uma** chamada com a lista `origem => alvo` e a dica de posição (termo que
       vem antes de `<color>` qualifica o nome da tag e não entra nela); só é
       aceita se `glossaryMisses` concordar (`pipeline.glossaryRepairs`);
+    - **teto de UMA linha** (`qa_limits.slot.singleLine`): o prompt de polimento
+      recebe `[LIMITE] corpo da fala: no máximo N caracteres` (N = `maxColumns`
+      − prefixo `Falante: `) e, se o corpo final ainda passar, até 3 condensações
+      encadeadas (`buildCondensePrompt`, a última com “faltam N caracteres”) e,
+      se o 12B ainda errar o alvo, um corte determinístico (`shrinkToBudget`, em
+      fronteira de palavra, preservando `<color>`/glossário). Só é aceito o que
+      couber, sem eco/CJK e sem perder termo obrigatório
+      (`pipeline.dialogOverBudget`/`dialogCondensed`/`dialogShrunk`);
     - idioma original manda no sentido; o pivô (`en`) só apoia a estrutura;
     - campos irmãos do mesmo `id` (`name`, `description`, `detail`) ficam no
       mesmo lote, impedindo descrições contraditórias;
@@ -249,6 +257,11 @@ corrigido".
     orçamento medido de `core|engines/<engine>|05_review/qa_limits.json`
     (`maxColumns` = total, `maxLineColumns` = só palavra que não quebra) —
     exemplo medido (Bloody Spell: 50 colunas × 6 linhas = 300): `CHANGELOG.md`. Sem slot medido, cai no fallback 1,6x latino / 2,2x CJK.
+    Slot com `singleLine: true` mede a fala **inteira numa linha** contando o
+    prefixo do falante (`visibleWidthRaw`) e `severity: "error"` torna o
+    `length-blowup` bloqueante (legenda do `Dialog`: 102 colunas). Regra de QA de
+    registro/calque usa `when.table` casando a base (`Dialog` cobre `Dialog_en`)
+    e lookarounds Unicode no `pattern` — `\b` do JS não reconhece `á` como letra.
 17. Para cada `error`: **promova a causa**, não a string isolada.
     - padrão de texto recorrente → `promote_fix(fixType: "normalizer_patch")`
       (calcula `expected_hits` e grava na camada certa);

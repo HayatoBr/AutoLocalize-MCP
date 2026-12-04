@@ -1,6 +1,6 @@
 # AutoLocalize-MCP — STATUS
 
-**Versão:** 0.29.0 · **Tools MCP:** 29 · **Testes:** 104/104 (`npm test`, sem GPU)
+**Versão:** 0.30.0 · **Tools MCP:** 29 · **Testes:** 105/105 (`npm test`, sem GPU)
 
 > Histórico detalhado por versão/validação: `CHANGELOG.md`.
 > Capacidades vigentes: `core/CAPABILITIES.md` + `engines/<engine>/CAPABILITIES.md`.
@@ -43,6 +43,15 @@
 - **Build**: `build_translation_patch` (árvore + manifesto) e `build_offset_patch`
   (entrega leve: diff byte-exato, `replace_file` com `orig_md5`, applier que
   auto-detecta a Steam). Slot nunca cresce: `overflow > 0` = encurtar.
+- **Diálogo de UMA linha (v0.30.0)**: `qa_limits.slot` aceita `singleLine` +
+  `severity`; `Dialog.content` do Bloody Spell tem teto de **102 colunas**
+  contando `Falante: ` (erro bloqueante). O polimento recebe
+  `[LIMITE] corpo da fala: no máximo N caracteres` e fala que estoura ganha até
+  três condensações encadeadas (`buildCondensePrompt`) e, se o 12B ainda passar,
+  um corte determinístico (`shrinkToBudget`) preservando tags e glossário
+  (`pipeline.dialogOverBudget/dialogCondensed/dialogShrunk`). Tom wuxia sem gíria/calque
+  passa por `05_review/qa_rules.json` e pelos normalizadores `Pra/pra/tá`; são
+  válidos também sobre `03_translated/tables/*.xml`.
 - **HUD de progresso (v0.29.0)**: `translate_texts`/`translate_texture`/
   `translate_textures_batch` gravam `logs/progress.json` de forma atômica e
   abrem **uma** janela nativa (`scripts/progress_hud.py`, tkinter, 300 ms) fora
@@ -91,6 +100,9 @@ fontes, offset patch): `engines/unity/CAPABILITIES.md`.
   `02_glossaries/glossary.json` perde consistência de termos.
 - **Slot fixo**: `UITable`/rótulo de cena preservam tamanho — texto maior que o
   slot vira `overflow` e a string precisa encurtar.
+- **Diálogo de 1 linha**: o teto de 102 colunas é 
+  `bloodyspell/05_review/qa_limits.json`; a condensação automática é uma tentativa
+  por fala — o que ainda estourar fica como `E` no QA (não é truncado em silêncio).
 - **Parser de `MonoBehaviour`** cobre `UITable` + listas do Modo Foto; outros
   layouts exigem parser novo (`monobehaviour_table.py`/`photo_option_lists.py`).
 - **Manifesto por `table/id/field`**: XML que repete o mesmo par em vários nós
