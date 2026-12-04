@@ -5,7 +5,30 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.30.0 · 29 tools · 105/105 testes**.
+> Atual: **v0.31.0 · 29 tools · 106/106 testes**.
+
+## ✅ HUD que não fica pendurado — feito (v0.31.0, 29 tools, 106 testes)
+
+Se o lote falhasse **depois** do pipeline (QA, escrita das tabelas) o
+`progress.json` seguia `running` e a janela ficava aberta para sempre; se o
+processo morresse, ninguém fechava nada.
+
+- **`pid` no estado** (`src/progress-tracker.js` e `scripts/progress_tracker.py`):
+  a janela sabe quem está escrevendo o arquivo.
+- **Guarda de saída**: exceção não tratada/`exit` do processo do lote grava
+  `status: "error"` + `active: false` (handler síncrono em `process.once("exit")`
+  no JS e `atexit` no Python) — nada de "running" eterno.
+- **Detecção na janela** (`scripts/progress_hud.py`): `health()` classifica em
+  `running`/`dead`/`stalled`/`done`; pid morto → grava `error` no arquivo e fecha
+  em 8 s; `updatedAt` parado por mais de `--stall-seconds`
+  (env `AUTOLOCALIZE_HUD_STALL`, default 300 s) → mostra `PARADO` e fecha (o
+  arquivo continua `running`, porque o lote pode estar só lento).
+- **`finish` no fim de verdade**: em `translate_texts` ele passou para depois do
+  QA/memória/tabelas, e todo o trecho final roda em `try/catch` (idem
+  `translate_texture`/`translate_textures_batch`); erro ali vira `error`.
+- **Teste 106**: `--dry-run` com pid morto/`updatedAt` velho, `mark_failed`
+  regravando o arquivo, processo que sai com `exit(7)` e erro na escrita da
+  tabela (XML que é diretório) terminando em `status: error`.
 
 ## ✅ Diálogo de 1 linha: 102 colunas, tom wuxia e condensação — feito (v0.30.0, 29 tools, 105 testes)
 

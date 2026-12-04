@@ -138,6 +138,38 @@ export function releaseHudLock(progressFile) {
 }
 
 /**
+ * Lotes vivos neste processo. O guarda de saída fecha como `error` o que ainda
+ * estiver `running` quando o processo morre (exceção não tratada, `exit`),
+ * senão o `progress.json` ficaria "running" para sempre e a janela também.
+ */
+const liveTrackers = new Set();
+let exitGuardInstalled = false;
+
+function installExitGuard() {
+  if (exitGuardInstalled) return;
+  exitGuardInstalled = true;
+  process.once("exit", () => {
+    for (const tracker of liveTrackers) {
+      try { tracker.abortOnExit(); } catch { /* já saindo */ }
+    }
+  });
+}
+
+/** Diagnóstico do arquivo: lote vivo, morto, parado ou concluído. */
+export function progressHealth(state, opts = {}) {
+  if (!state || typeof state !== "object") return { state: "missing", detail: "sem arquivo de progresso" };
+  const status = String(state.status || "running");
+  if (status === "completed" || status === "error") return { state: "done", status, detail: "" };
+  const stallSeconds = Math.max(1, Number(opts.stallSeconds) || 300);
+  const updated = Date.parse(String(state.updatedAt || state.startedAt || ""));
+  const age = Number.isFinite(updated) ? Math.max(0, (Date.now() - updated) / 1000) : null;
+  const pid = Number(state.pid) || 0;
+  if (pid && !pidAlive(pid)) return { state: "dead", pid, age, detail: `processo ${pid} encerrou` };
+  if (age !== null && age > stallSeconds) return { state: "stalled", pid, age, detail: `sem progresso há ${Math.round(age)} s` };
+  return { state: "running", pid, age, detail: "" };
+}
+
+/**
  * Tracker de um lote. Todo método é no-op quando não há arquivo, então o
  * pipeline pode chamar sem `if`.
  */
@@ -146,6 +178,7 @@ export function createProgressTracker(opts = {}) {
   const startedMs = Date.now();
   const state = {
     active: true,
+    pid: process.pid,
     taskType: opts.taskType || "text_batch",
     projectSlug: opts.projectSlug || (opts.ctx && opts.ctx.slug) || "",
     title: opts.title || "",
@@ -179,12 +212,26 @@ export function createProgressTracker(opts = {}) {
     return { ...state };
   };
 
+  const abortOnExit = () => {
+    if (state.status !== "running" || !file) return;
+    flush({
+      status: "error",
+      active: false,
+      stage: "Erro: o processo encerrou sem concluir o lote",
+      errors: Number(state.errors || 0) + 1,
+    });
+  };
+
+  const entry = { abortOnExit };
   if (file) {
     flush();
+    installExitGuard();
+    liveTrackers.add(entry);
     ensureHud(file);
   }
 
   return {
+    abortOnExit,
     file,
     state,
     snapshot: () => ({ ...state }),
@@ -209,21 +256,27 @@ export function createProgressTracker(opts = {}) {
       ...(patch.activeModel !== undefined ? { activeModel: patch.activeModel } : {}),
     }),
     /** Fim do lote: `completed` faz o HUD mostrar o resumo e fechar em 8 s. */
-    finish: (patch = {}) => flush({
-      status: patch.status || "completed",
-      active: false,
-      current: patch.current !== undefined ? Math.max(0, Number(patch.current) || 0) : state.total || state.current,
-      ...(patch.stage !== undefined ? { stage: patch.stage } : {}),
-      ...(patch.previewImagePath !== undefined ? { previewImagePath: patch.previewImagePath } : {}),
-      ...(patch.warnings !== undefined ? { warnings: Number(patch.warnings) || 0 } : {}),
-      ...(patch.errors !== undefined ? { errors: Number(patch.errors) || 0 } : {}),
-    }),
-    fail: (error) => flush({
-      status: "error",
-      active: false,
-      stage: `Erro: ${String(error?.message || error || "desconhecido").slice(0, 180)}`,
-      errors: state.errors + 1,
-    }),
+    finish: (patch = {}) => {
+      liveTrackers.delete(entry);
+      return flush({
+        status: patch.status || "completed",
+        active: false,
+        current: patch.current !== undefined ? Math.max(0, Number(patch.current) || 0) : state.total || state.current,
+        ...(patch.stage !== undefined ? { stage: patch.stage } : {}),
+        ...(patch.previewImagePath !== undefined ? { previewImagePath: patch.previewImagePath } : {}),
+        ...(patch.warnings !== undefined ? { warnings: Number(patch.warnings) || 0 } : {}),
+        ...(patch.errors !== undefined ? { errors: Number(patch.errors) || 0 } : {}),
+      });
+    },
+    fail: (error) => {
+      liveTrackers.delete(entry);
+      return flush({
+        status: "error",
+        active: false,
+        stage: `Erro: ${String(error?.message || error || "desconhecido").slice(0, 180)}`,
+        errors: state.status === "error" ? state.errors : state.errors + 1,
+      });
+    },
   };
 }
 

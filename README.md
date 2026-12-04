@@ -4,10 +4,14 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-**Versão:** v0.30.0 · **29 tools MCP** · **105 testes** — os mesmos valores de
+**Versão:** v0.31.0 · **29 tools MCP** · **106 testes** — os mesmos valores de
 `package.json` e `STATUS.md`.
 
-- **29 tools MCP** (stdio) e **105 testes** locais que rodam **sem GPU**.
+- **29 tools MCP** (stdio) e **106 testes** locais que rodam **sem GPU**.
+- **HUD não fica pendurado** (v0.31.0): a janela lê o `pid` de quem escreve o
+  `progress.json` e o `updatedAt`; processo morto vira `error` no arquivo e
+  progresso parado (`--stall-seconds`, default 300 s) fecha a janela. Erro
+  depois do pipeline (QA, escrita das tabelas) também termina em `error`.
 - **Diálogo de UMA linha com teto medido** (v0.30.0): `qa_limits` aceita
   `singleLine: true` + `severity: "error"`; a legenda do `Dialog` (102 colunas,
   contando `Falante: `) vai ao prompt como `[LIMITE] corpo da fala: no máximo N
@@ -210,7 +214,7 @@ reaproveita essas traduções e só manda ao Ollama o que ainda não existe.
 npm install
 # dependências Python do pipeline (PIL, OCR, download de modelos)
 tools\env\Scripts\python.exe -m pip install -r requirements.txt
-npm test      # 105 testes, sem GPU e sem ComfyUI ativo
+npm test      # 106 testes, sem GPU e sem ComfyUI ativo
 npm start     # sobe o servidor MCP (stdio: Claude Desktop / app MCP)
 ```
 
@@ -769,10 +773,23 @@ stdio puro: nenhum byte de UI passa pelo MCP e o lote nunca espera a janela.
   "previewSource": "重伤弟子：这些魔物为什么可以毫发无伤地通过师门结界？",
   "previewTarget": "Discípulo gravemente ferido: Por que esses monstros conseguem atravessar…",
   "previewImagePath": "", "warnings": 0, "errors": 0,
+  "pid": 16688,
   "startedAt": "2026-12-03T21:00:00.000Z", "updatedAt": "2026-12-03T21:03:45.000Z",
   "status": "running"
 }
 ```
+
+**Lote morto ou parado (v0.31.0).** O `pid` é o processo que escreve o arquivo e
+é isso que impede a janela de ficar pendurada: `health()` classifica o estado em
+`running`, `dead`, `stalled` ou `done`. Se o processo não existe mais, a janela
+grava `status: "error"`/`active: false` no arquivo (`Erro: processo N encerrou`)
+e fecha em 8 s; se o `updatedAt` ficou parado por mais de `--stall-seconds`
+(env `AUTOLOCALIZE_HUD_STALL`, default 300 s) ela mostra `PARADO` e fecha, sem
+reescrever o arquivo (o modelo pode estar só demorando). No JS,
+`process.once("exit")`; no Python de textura, `atexit`: qualquer lote ainda
+`running` quando o processo morre vira `error`. `translate_texts` chama `finish`
+**depois** de QA/memória/escrita das tabelas e todo esse trecho roda em
+`try/catch` — falha ali termina em `error`, como falha de pipeline.
 
 - **Quem escreve**: `src/progress-tracker.js` (texto e orquestração das
 texturas) e `scripts/progress_tracker.py` (`texture_pipeline.py` /
@@ -813,7 +830,7 @@ sair. Sem `tools/env`, cai para `pythonw` do PATH.
 
 ## Testes
 
-`npm test` roda **105 testes** sem GPU, sem ComfyUI ativo e sem rede. Cobrem:
+`npm test` roda **106 testes** sem GPU, sem ComfyUI ativo e sem rede. Cobrem:
 estrutura/metadados de projeto, `init_project`/`select_project`/`list_projects`,
 isolamento total entre dois projetos, `detect_engine` registrando `project.json`,
 `validate_patch` alimentando `05_review/`, memória de tradução (sha1 e chave

@@ -6,6 +6,19 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.31.0:** **HUD que não fica pendurado e lote que sempre termina.** A janela
+podia ficar aberta para sempre: se o lote falhasse depois do pipeline (QA, escrita
+das tabelas) o `progress.json` continuava `running`, e se o processo morresse
+ninguém gravava nada. Agora: (1) `progress.json` guarda o `pid` de quem escreve e
+um guarda de saída (`process.once("exit")` no JS, `atexit` no Python) fecha o que
+ainda estiver `running` com `status: "error"`; (2) `scripts/progress_hud.py` tem
+`health()` (`running`/`dead`/`stalled`/`done`): pid morto → grava `error` no
+arquivo e fecha em 8 s, `updatedAt` parado acima de `--stall-seconds`
+(`AUTOLOCALIZE_HUD_STALL`, default 300 s) → mostra `PARADO` e fecha; (3)
+`translate_texts` só chama `finish` depois de QA/memória/tabelas e todo o trecho
+final roda em `try/catch` (idem as duas tools de textura), então erro ali terminou
+em `error`. Teste 106; 106/106.
+
 **v0.30.0:** **legenda de uma linha com teto e registro wuxia.** O teste no
 Bloody Spell (9 capturas) mostrou que a caixa do `Dialog` não quebra linha: falas
 de 105–212 colunas invadiam `[E] Avançar`/`[Q] Fim` e as de ~125+ cortavam as

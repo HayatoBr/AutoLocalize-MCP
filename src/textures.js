@@ -163,6 +163,9 @@ export function toolTranslateTexture(sourceImagePath, targetLanguage = "Portugue
     ctx, taskType: "texture", title: `Textura — ${path.basename(sourceImagePath)}`,
     stage: "Preparando textura", activeModel: "ComfyUI / LaMa (GPU)", total: 1,
   });
+  // Qualquer falha depois do HUD aberto tem de terminar em `error` (senão a
+  // janela fica esperando um lote que já morreu).
+  try {
   // No projeto, a textura de origem fica registrada em 04_textures/original/.
   let originalCopy = null;
   if (!ctx.legacy) {
@@ -230,6 +233,10 @@ export function toolTranslateTexture(sourceImagePath, targetLanguage = "Portugue
     degenerate_accepted: parsed.degenerate_accepted === true,
     via: "scripts/textures/texture_pipeline.py",
   };
+  } catch (e) {
+    progress.fail(e);
+    throw e;
+  }
 }
 
 /** Lote interno com checkpoint/resume (nunca recomeça do zero). */
@@ -261,6 +268,7 @@ export async function toolTranslateTexturesBatch(manifestPath, outputDir, opts =
     stage: "Lote de texturas", activeModel: "ComfyUI / LaMa (GPU)",
     total: opts.limit ? Math.min(items.length, Number(opts.limit) || items.length) : items.length,
   });
+  try {
   const args = [path.join("scripts", "textures", "batch_processor.py"),
     "--manifest", manifestPath, "--output", out,
     "--glossary", glossaryPaths(projectSlug).main,
@@ -301,6 +309,10 @@ export async function toolTranslateTexturesBatch(manifestPath, outputDir, opts =
     ocrAssessment: assessment,
     ocrSkipped: assessment.textual && items.length === 0 ? assessment.reason : null,
   };
+  } catch (e) {
+    progress.fail(e);
+    throw e;
+  }
 }
 
 /** import_canva_texture interno: converte export do Canva em asset (PIL, sem projeto externo). */

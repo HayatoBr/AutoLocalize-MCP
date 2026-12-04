@@ -607,9 +607,25 @@ warnings, errors, startedAt, updatedAt, status`. Atualize o arquivo a cada fase
 (texto: Fase 1, `keep_alive: 0`, Fase 2, janela concluída; textura: `OCR`,
 `Inpaint LaMa`, `Gate anti-sobreposição`, `Render PT-BR`) e termine com
 `status: "completed"`/`"error"` + `active: false`. Lock `progress.json.hud.pid`
-evita duas janelas no mesmo projeto. `AUTOLOCALIZE_NO_HUD=1` (ou `npm test`)
-desliga **só a janela**: o arquivo continua sendo escrito, e nenhum teste abre
+evita duas janelas no mesmo projeto. `AUTOLOCALIZE_NO_HUD=1` (ou `npm test`) desliga **só a janela**: o arquivo continua sendo escrito, e nenhum teste abre
 Tk. Diagnóstico sem GUI: `--dry-run`/`--selftest`.
+
+**Lote vivo (v0.31.0).** O `progress.json` leva `pid` (quem escreve) e a janela
+não depende de o lote terminar para fechar:
+
+- `health()` em `scripts/progress_hud.py` classifica o arquivo em `running`,
+  `dead` (pid não existe mais), `stalled` (`updatedAt` parado além de
+  `--stall-seconds`, env `AUTOLOCALIZE_HUD_STALL`, default 300 s) ou `done`.
+  `dead` grava `status: "error"`/`active: false` no arquivo (`mark_failed`) e a
+  janela fecha em 8 s; `stalled` mostra `PARADO` e fecha **sem** reescrever o
+  arquivo (o lote pode estar só lento, ex.: uma geração longa do modelo).
+- Guarda de saída: `createProgressTracker` registra `process.once("exit")` e
+  `Progress` (Python) registra `atexit`; lote ainda `running` vira `error`
+  ("processo encerrou sem concluir o lote") — nunca fica `running` eterno.
+- `finish` é a **última** coisa do lote: em `translate_texts` ele vem depois de
+  QA/memória/escrita das tabelas, e todo o trecho final está em `try/catch` (idem
+  `translate_texture` e `translate_textures_batch`) chamando `fail` e relançando.
+  Não coloque `finish` antes de trabalho que ainda pode falhar.
 
 `auto_fixed: true` fecha o erro correspondente (`openErrors` do `STATUS.md`).
 O evento que fecha precisa ter **o mesmo `code`** e o mesmo alvo de chave

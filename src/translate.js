@@ -1047,12 +1047,14 @@ export async function toolTranslateTexts(texts, opts = {}) {
       });
       for (const [idx, value] of pipeline.results) { translations[idx] = value; translated++; }
     }
-    progress?.finish({ current: translated, stage: "Concluído" });
+    // `finish` fica para o fim (depois de QA/memória/tabelas): se algo falhar
+    // no meio do caminho, o HUD tem de ver `error`, não "completed".
   } catch (e) {
     progress?.fail(e);
     throw e;
   }
 
+  try {
   const pairs = records.map((r, i) => ({
     source: r.source, translation: translations[i], table: r.table, id: r.id, field: r.field, kind: r.kind,
     pivot: r.pivot, occurrence: r.occurrence, index: i,
@@ -1127,6 +1129,7 @@ export async function toolTranslateTexts(texts, opts = {}) {
     });
     writeProjectStatus(ctx.slug);
   }
+  progress?.finish({ current: translated, stage: "Concluído" });
   return {
     ok: review.ok,
     model, sourceLang, pivotLang: pivotLang || null, tone, project: ctx.slug,
@@ -1157,6 +1160,10 @@ export async function toolTranslateTexts(texts, opts = {}) {
     progress: progressSummary(progress),
     memoryAdded: remembered.added, memoryUpdated: remembered.updated,
   };
+  } catch (e) {
+    progress?.fail(e);
+    throw e;
+  }
 }
 
 /**

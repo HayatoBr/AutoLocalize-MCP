@@ -14,6 +14,12 @@ Uso:
 `AUTOLOCALIZE_NO_HUD=1` (ou rodar sob `npm test`) não abre janela nenhuma.
 Fecha sozinho 8 s depois de `status` virar `completed`/`error`, a menos que
 "Manter aberto" esteja marcado. "Sempre no topo" é o default (toggle na janela).
+
+Lote que morre não deixa a janela pendurada: se o `pid` que escreve o arquivo
+não existe mais, ou se o `updatedAt` parou de avançar por mais de
+`--stall-seconds` (env `AUTOLOCALIZE_HUD_STALL`, default 300 s), a janela mostra
+`PARADO`/`ERRO` e fecha em 8 s; no caso do processo morto ela também grava
+`status: "error"` no arquivo (senão ele ficaria "running" para sempre).
 """
 import argparse
 import json
@@ -23,6 +29,7 @@ import time
 
 POLL_MS = 300
 CLOSE_AFTER_SEC = 8
+STALL_SECONDS = 300
 HUD_SIZE = (540, 360)
 
 # Tema escuro (o mesmo em toda a janela; sem dependência de ttk theme externo).
@@ -53,6 +60,90 @@ def read_state(path):
         return doc if isinstance(doc, dict) else None
     except Exception:
         return None
+
+
+def now_iso():
+    from datetime import datetime, timezone
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def state_age(state, now=None):
+    """Segundos desde `updatedAt` (None quando o campo não dá para ler)."""
+    from datetime import datetime, timezone
+    raw = str((state or {}).get("updatedAt") or (state or {}).get("startedAt") or "")
+    if not raw:
+        return None
+    try:
+        stamp = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except Exception:
+        return None
+    return max(0.0, ((now or datetime.now(timezone.utc)) - stamp).total_seconds())
+
+
+def pid_alive(pid):
+    """O processo que escreve o progresso ainda existe?"""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes
+        handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)  # QUERY_LIMITED
+        if not handle:
+            return False
+        try:
+            code = ctypes.c_ulong()
+            ok = ctypes.windll.kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
+            return bool(ok) and code.value == 259  # STILL_ACTIVE
+        finally:
+            ctypes.windll.kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def health(state, stall_seconds=STALL_SECONDS):
+    """Estado real do lote: `running`, `dead`, `stalled`, `done` ou `missing`."""
+    if not state:
+        return {"state": "missing", "detail": "sem arquivo de progresso", "age": None}
+    status = str(state.get("status") or "running")
+    age = state_age(state)
+    if status in ("completed", "error"):
+        return {"state": "done", "status": status, "detail": "", "age": age}
+    pid = int(state.get("pid") or 0)
+    if pid and not pid_alive(pid):
+        return {"state": "dead", "pid": pid, "age": age, "detail": f"processo {pid} encerrou"}
+    limit = max(1.0, float(stall_seconds or STALL_SECONDS))
+    if age is not None and age > limit:
+        return {"state": "stalled", "pid": pid, "age": age, "detail": f"sem progresso há {int(age)} s"}
+    return {"state": "running", "pid": pid, "age": age, "detail": ""}
+
+
+def mark_failed(path, detail):
+    """Grava `status: error` no arquivo quando o processo do lote morreu."""
+    doc = read_state(path)
+    if not doc or str(doc.get("status") or "running") != "running":
+        return False
+    doc.update({
+        "status": "error",
+        "active": False,
+        "stage": "Erro: " + str(detail or "processo encerrou")[:180],
+        "errors": int(doc.get("errors") or 0) + 1,
+        "updatedAt": now_iso(),
+    })
+    try:
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(doc, fh, ensure_ascii=False, indent=1)
+        os.replace(tmp, path)
+        return True
+    except Exception:
+        return False
 
 
 def percent(current, total):
@@ -103,7 +194,7 @@ def clip(text, limit=180):
     return flat if len(flat) <= limit else flat[:limit - 1] + "…"
 
 
-def summarize(state):
+def summarize(state, stall_seconds=STALL_SECONDS):
     """Resumo serializável (usado por --dry-run/--selftest)."""
     if not state:
         return {"ok": False, "reason": "sem-progresso"}
@@ -133,18 +224,21 @@ def summarize(state):
         "previewSource": state.get("previewSource"),
         "previewTarget": state.get("previewTarget"),
         "previewImagePath": state.get("previewImagePath"),
+        "health": health(state, stall_seconds),
     }
 
 
 class ProgressHud:
     """Janela única: lê o arquivo a cada POLL_MS e reflete o estado do lote."""
 
-    def __init__(self, root, progress_file, lock_file=""):
+    def __init__(self, root, progress_file, lock_file="", stall_seconds=STALL_SECONDS):
         self.root = root
         self.path = progress_file
         self.lock_file = lock_file
+        self.stall_seconds = stall_seconds
         self.state = read_state(progress_file) or {}
         self.close_at = None
+        self._finalized = False
         self._thumb_key = None
         self._thumb_ref = None
         self._build()
@@ -290,11 +384,28 @@ class ProgressHud:
 
         self._render_preview(state)
 
-        if status in ("completed", "error"):
+        doc = health(state, self.stall_seconds)
+        if doc["state"] == "done":
             self.status_label.configure(
                 text=("Concluído — fechando em 8 s" if status == "completed" else "Erro — fechando em 8 s"),
                 fg=ERR if status == "error" else ACCENT)
-            self.task_label.configure(fg=ERR if status == "error" else ACCENT)
+            self.task_label.configure(text=status.upper(), fg=ERR if status == "error" else ACCENT)
+            if self.close_at is None:
+                self.close_at = time.monotonic() + CLOSE_AFTER_SEC
+        elif doc["state"] == "dead":
+            if not self._finalized:
+                self._finalized = True
+                mark_failed(self.path, doc.get("detail"))
+            self.stage_label.configure(text=clip(f"Sem lote vivo · {doc.get('detail')}", 90), fg=ERR)
+            self.status_label.configure(
+                text=f"Lote interrompido — {doc.get('detail')} — fechando em 8 s", fg=ERR)
+            self.task_label.configure(text="ERRO", fg=ERR)
+            if self.close_at is None:
+                self.close_at = time.monotonic() + CLOSE_AFTER_SEC
+        elif doc["state"] == "stalled":
+            self.status_label.configure(
+                text=f"Sem progresso há {int(doc.get('age') or 0)} s — fechando em 8 s", fg=WARN)
+            self.task_label.configure(text="PARADO", fg=WARN)
             if self.close_at is None:
                 self.close_at = time.monotonic() + CLOSE_AFTER_SEC
         else:
@@ -382,6 +493,12 @@ def selftest(progress_file=""):
     checks.append(("fmt_eta min", fmt_eta(1648) == "27 min 28 s"))
     checks.append(("fmt_eta zero", fmt_eta(0) == "—"))
     checks.append(("hud_disabled lê env", hud_disabled() == (os.environ.get("AUTOLOCALIZE_NO_HUD", "").strip() == "1")))
+    checks.append(("pid_alive self", pid_alive(os.getpid()) is True))
+    checks.append(("pid_alive morto", pid_alive(999999) is False))
+    checks.append(("health running", health({"status": "running", "pid": os.getpid(), "updatedAt": now_iso()}, 60)["state"] == "running"))
+    checks.append(("health pid morto", health({"status": "running", "pid": 999999, "updatedAt": now_iso()}, 60)["state"] == "dead"))
+    checks.append(("health parado", health({"status": "running", "pid": os.getpid(), "updatedAt": "2020-01-01T00:00:00.000Z"}, 60)["state"] == "stalled"))
+    checks.append(("health concluído", health({"status": "completed", "pid": 999999}, 60)["state"] == "done"))
     if progress_file and os.path.exists(progress_file):
         checks.append(("arquivo legível", read_state(progress_file) is not None))
     failed = [name for name, good in checks if not good]
@@ -399,6 +516,9 @@ def main():
     ap.add_argument("--lock-file", default="")
     ap.add_argument("--dry-run", action="store_true", help="imprime o estado e sai (sem janela)")
     ap.add_argument("--selftest", action="store_true", help="testes internos, sem janela")
+    ap.add_argument("--stall-seconds", type=float,
+                    default=float(os.environ.get("AUTOLOCALIZE_HUD_STALL") or STALL_SECONDS),
+                    help="fecha a janela se o progresso parar por mais de N segundos")
     a = ap.parse_args()
 
     if a.selftest:
@@ -407,7 +527,7 @@ def main():
     # --dry-run é diagnóstico explícito: funciona mesmo com o HUD desligado.
     if a.dry_run:
         doc = read_state(a.progress_file)
-        print(json.dumps(summarize(doc), ensure_ascii=False))
+        print(json.dumps(summarize(doc, a.stall_seconds), ensure_ascii=False))
         return 0 if doc is not None else 2
 
     if hud_disabled():
@@ -416,7 +536,7 @@ def main():
 
     import tkinter as tk
     root = tk.Tk()
-    hud = ProgressHud(root, a.progress_file, a.lock_file)
+    hud = ProgressHud(root, a.progress_file, a.lock_file, stall_seconds=a.stall_seconds)
     root.mainloop()
     return 0
 

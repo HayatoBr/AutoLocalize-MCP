@@ -12,6 +12,7 @@ Etapas de textura usam `preview_image_path` (a última `*_clean.png` ou
 Uso direto (diagnóstico):
     python scripts/progress_tracker.py --selftest
 """
+import atexit
 import json
 import math
 import os
@@ -97,6 +98,7 @@ class Progress:
         self.started = datetime.now(timezone.utc).timestamp()
         self.state = {
             "active": True,
+            "pid": os.getpid(),
             "taskType": task_type,
             "projectSlug": slug or "",
             "title": title or "",
@@ -117,6 +119,23 @@ class Progress:
             "status": "running",
         }
         self._flush()
+        if self.path:
+            atexit.register(self._finalize_on_exit)
+
+    def _finalize_on_exit(self):
+        """Processo morre no meio: o arquivo não pode ficar "running" para sempre."""
+        try:
+            if self.state.get("status") != "running":
+                return
+            self.state.update({
+                "status": "error",
+                "active": False,
+                "stage": "Erro: o processo encerrou sem concluir o lote",
+                "errors": int(self.state.get("errors") or 0) + 1,
+            })
+            atomic_write(self.path, self.state)
+        except Exception:
+            pass
 
     @property
     def enabled(self):

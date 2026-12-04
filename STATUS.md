@@ -1,6 +1,6 @@
 # AutoLocalize-MCP — STATUS
 
-**Versão:** 0.30.0 · **Tools MCP:** 29 · **Testes:** 105/105 (`npm test`, sem GPU)
+**Versão:** 0.31.0 · **Tools MCP:** 29 · **Testes:** 106/106 (`npm test`, sem GPU)
 
 > Histórico detalhado por versão/validação: `CHANGELOG.md`.
 > Capacidades vigentes: `core/CAPABILITIES.md` + `engines/<engine>/CAPABILITIES.md`.
@@ -43,6 +43,12 @@
 - **Build**: `build_translation_patch` (árvore + manifesto) e `build_offset_patch`
   (entrega leve: diff byte-exato, `replace_file` com `orig_md5`, applier que
   auto-detecta a Steam). Slot nunca cresce: `overflow > 0` = encurtar.
+- **HUD com lote morto (v0.31.0)**: `progress.json` guarda o `pid` do processo;
+  a janela fecha e grava `status: "error"` quando esse processo morre, e fecha
+  sozinha quando o `updatedAt` para de avançar por mais de `--stall-seconds`
+  (default 300 s, env `AUTOLOCALIZE_HUD_STALL`). O `finish` só acontece no fim do
+  lote e o pós-pipeline (QA, memória, tabelas) roda em `try/catch` — erro ali
+  vira `error`, não "running" eterno.
 - **Diálogo de UMA linha (v0.30.0)**: `qa_limits.slot` aceita `singleLine` +
   `severity`; `Dialog.content` do Bloody Spell tem teto de **102 colunas**
   contando `Falante: ` (erro bloqueante). O polimento recebe

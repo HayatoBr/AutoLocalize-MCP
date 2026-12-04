@@ -3252,6 +3252,96 @@ makeNsisFixture();
   ok("Dialog de 1 linha: teto de 102 colunas (prefixo conta), coloquialismo e condensação com maxChars");
 }
 
-const TOTAL = 105;
+// 106. HUD sem lote vivo: pid morto/progresso parado fecham a janela e erro no
+// fim do lote (QA, escrita das tabelas) termina em `status: error`
+{
+  const { spawnSync } = await import("node:child_process");
+  const { pathToFileURL } = await import("node:url");
+  const hud = path.join(root, "scripts", "progress_hud.py");
+  const py = [path.join(root, "tools", "env", "Scripts", "python.exe"),
+    path.join(root, "tools", "env", "bin", "python")].find((c) => fs.existsSync(c))
+    || (process.platform === "win32" ? "python" : "python3");
+  const env = { ...process.env, AUTOLOCALIZE_NO_HUD: "1", PYTHONIOENCODING: "utf-8" };
+  const dir = path.join(root, "temp", "test-hud-stall");
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, "progress.json");
+  const oldStamp = new Date(Date.now() - 3600 * 1000).toISOString();
+  const base = {
+    active: true, taskType: "text_batch", projectSlug: "hud-stall", title: "Tradução de Textos",
+    stage: "Fase 2 — Polimento", activeModel: "gemma", current: 10, total: 20, percent: 50,
+    warnings: 0, errors: 0, startedAt: oldStamp, status: "running",
+  };
+  const dryRun = (args) => {
+    const r = spawnSync(py, [hud, "--progress-file", file, "--dry-run", ...args], { encoding: "utf8", env });
+    assert.strictEqual(r.status, 0, `${r.stderr || r.stdout}`);
+    return JSON.parse((r.stdout || "").trim().split("\n").pop());
+  };
+  // Processo que escrevia o lote morreu: health `dead` e o arquivo não é tocado
+  // pelo --dry-run (quem grava `error` é a janela, testado em mark_failed abaixo).
+  fs.writeFileSync(file, JSON.stringify({ ...base, pid: 999999, updatedAt: oldStamp }), "utf8");
+  assert(dryRun(["--stall-seconds", "60"]).health.state === "dead", "pid morto devia dar health dead");
+  assert(JSON.parse(fs.readFileSync(file, "utf8")).status === "running", "--dry-run não pode reescrever o arquivo");
+  // Progresso parado com processo vivo (modelo travado): health `stalled`.
+  fs.writeFileSync(file, JSON.stringify({ ...base, pid: process.pid, updatedAt: oldStamp }), "utf8");
+  assert(dryRun(["--stall-seconds", "60"]).health.state === "stalled", "updatedAt velho devia dar stalled");
+  // Lote vivo e recente: nada de fechar.
+  fs.writeFileSync(file, JSON.stringify({ ...base, pid: process.pid, updatedAt: new Date().toISOString() }), "utf8");
+  assert(dryRun([]).health.state === "running", "lote vivo devia dar health running");
+  // A janela grava `error` quando o pid morreu (mark_failed, sem Tk).
+  const marker = path.join(dir, "mark_failed.py");
+  fs.writeFileSync(marker, [
+    "import json, sys",
+    `sys.path.insert(0, ${JSON.stringify(path.join(root, "scripts"))})`,
+    "import progress_hud as hud",
+    `print(json.dumps({"changed": hud.mark_failed(${JSON.stringify(file)}, "processo 999999 encerrou")}))`,
+    `print(json.dumps({k: json.load(open(${JSON.stringify(file)}, encoding="utf-8"))[k] for k in ("status", "active", "stage")}))`,
+  ].join("\n"), "utf8");
+  const marked = spawnSync(py, [marker], { encoding: "utf8", env });
+  assert.strictEqual(marked.status, 0, `${marked.stderr || marked.stdout}`);
+  assert(/"changed": true/.test(marked.stdout || ""), marked.stdout);
+  assert(/"status": "error"/.test(marked.stdout || ""), marked.stdout);
+  // Processo do lote morre no meio: o guarda de saída deixa `error` no arquivo.
+  const exitFile = path.join(dir, "exit-progress.json");
+  const trackerUrl = pathToFileURL(path.join(root, "src", "progress-tracker.js")).href;
+  const crashCode = [
+    `import { createProgressTracker } from ${JSON.stringify(trackerUrl)};`,
+    `const t = createProgressTracker({ progressFile: ${JSON.stringify(exitFile)}, taskType: "text_batch", total: 5 });`,
+    `t.setStage({ stage: "Fase 2" });`,
+    "process.exit(7);",
+  ].join("\n");
+  const crash = spawnSync(process.execPath, ["--input-type=module", "-e", crashCode], { encoding: "utf8", env });
+  assert.strictEqual(crash.status, 7, `${crash.stderr || crash.stdout}`);
+  const crashed = JSON.parse(fs.readFileSync(exitFile, "utf8"));
+  assert(crashed.status === "error" && crashed.active === false, JSON.stringify(crashed));
+  assert(/encerrou sem concluir/.test(String(crashed.stage)), JSON.stringify(crashed));
+  // Erro depois do pipeline (escrita das tabelas) também termina em `error`.
+  const slug2 = `test-hud-tail-${process.pid}`;
+  const pm2 = await import("../src/project-manager.js");
+  const proj2 = pm2.createProject({ name: "HUD Tail", slug: slug2, activate: false });
+  const tablesDir = path.join(proj2.paths.translated, "tables");
+  fs.mkdirSync(tablesDir, { recursive: true });
+  fs.mkdirSync(path.join(tablesDir, "Dialog_en.xml"), { recursive: true }); // readFileSync → EISDIR no sync
+  const tr2 = await import("../src/translate.js");
+  let threw = "";
+  try {
+    await tr2.toolTranslateTexts([], {
+      records: [{ table: "Dialog_en", id: "1", field: "content", source: "你好。", pivot: "Hello." }],
+      projectSlug: slug2, sourceLang: "zh", pivotLang: "en", pipelineMode: "single", resume: false,
+      generate: async () => "1|Olá.",
+      unload: async () => ({ ok: true }),
+    });
+  } catch (e) {
+    threw = String(e?.message || e);
+  }
+  assert(threw.length > 0, "a escrita da tabela devia falhar (diretório no lugar do XML)");
+  const tail = JSON.parse(fs.readFileSync(path.join(proj2.paths.logs, "progress.json"), "utf8"));
+  assert(tail.status === "error" && tail.active === false, JSON.stringify(tail));
+  assert(/^Erro:/.test(String(tail.stage)), JSON.stringify(tail));
+  fs.rmSync(proj2.dir, { recursive: true, force: true });
+  ok("HUD sem lote vivo: pid morto/progresso parado fecham e erro no fim do lote grava status error");
+}
+
+const TOTAL = 106;
 assert.strictEqual(pass, TOTAL, `esperava ${TOTAL} testes, rodei ${pass}`);
 console.log(`\n${pass}/${TOTAL} testes passaram.`);
