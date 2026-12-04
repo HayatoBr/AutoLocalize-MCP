@@ -53,6 +53,7 @@ import { auditTableSync, filterRecords, loadParallelTableRecords, syncTranslatio
 import { projectContext, addNeedsReview, readNeedsReview, resolveNeedsReview, readProject, touchProject, writeProjectStatus } from "./project-manager.js";
 import { logEvent, codeForIssue } from "./logger.js";
 import { applyPatches } from "./patcher.js";
+import { createProgressTracker, progressSummary } from "./progress-tracker.js";
 
 /** engine do projeto (qa_rules por engine) sem quebrar no modo legado. */
 function engineOf(ctx) {
@@ -612,6 +613,10 @@ async function runTwoPhasePipeline(records, pending, cfg) {
   stats.homophones = items.filter((item) => item.homophoneFixed).length;
   const results = new Map();
   const repairCfg = { ...cfg, stats };
+  const progress = cfg.progress || null;
+  progress?.setStage({
+    stage: "Fase 1 — Rascunho fiel (ZH → PT)", activeModel: cfg.draftModel, total: items.length,
+  });
 
   // ---- Fase 1: rascunho fiel, lotes curtos
   for (let start = 0; start < items.length; start += 5) {
@@ -643,6 +648,12 @@ async function runTwoPhasePipeline(records, pending, cfg) {
       item.draft = text || item.bodyZh;
       item.draftFallback = !text;
     }
+    // Fase 1 vale metade do lote: o item só está pronto depois do polimento.
+    progress?.tick({
+      current: Math.round((start + chunk.length) * 0.5),
+      previewSource: chunk[chunk.length - 1].bodyZh,
+      previewTarget: chunk[chunk.length - 1].draft,
+    });
   }
 
   // ---- Descarga explícita: a Fase 2 precisa de VRAM livre
@@ -654,6 +665,11 @@ async function runTwoPhasePipeline(records, pending, cfg) {
   }
 
   // ---- Fase 2: polimento contexto, sempre dentro do mesmo (tabela, id)
+  progress?.setStage({ stage: "Descarregando VRAM (keep_alive: 0)", activeModel: "" });
+  progress?.setStage({
+    stage: "Fase 2 — Polimento Literário PT-BR", activeModel: cfg.polishModel,
+  });
+  let finalizedCount = 0;
   for (const window of planPolishWindows(items, cfg.windowSize)) {
     const glossary = selectGlossaryTerms(cfg.entries, window.map((w) => w.bodyZh).join(""), window.map((w) => w.bodyEn).join(" "));
     let raw = "";
@@ -707,6 +723,12 @@ async function runTwoPhasePipeline(records, pending, cfg) {
       finalized.push([item.index, finalText]);
     }
     if (cfg.onProgress) cfg.onProgress(finalized);
+    finalizedCount += finalized.length;
+    progress?.tick({
+      current: Math.min(items.length, Math.round(items.length * 0.5) + finalizedCount),
+      previewSource: window[window.length - 1].bodyZh,
+      previewTarget: finalized.length ? finalized[finalized.length - 1][1] : "",
+    });
   }
 
   stats.seconds = Number(((Date.now() - started) / 1000).toFixed(2));
@@ -720,6 +742,9 @@ async function runSinglePass(records, batches, cfg) {
     speakers: { extracted: 0, normalized: 0 }, homophones: 0, cjkResidual: 0, structureFailed: 0,
   };
   const results = new Map();
+  const totalItems = batches.reduce((n, b) => n + b.length, 0);
+  let done = 0;
+  cfg.progress?.setStage({ stage: "Passe único — Tradução", activeModel: cfg.polishModel, total: totalItems });
   for (const batch of batches) {
     const prepared = batch.map((record) => preparePipelineRecord(record, record.index, cfg.entries, cfg.sourceLang));
     stats.speakers.extracted += prepared.filter((item) => item.speaker).length;
@@ -762,6 +787,13 @@ async function runSinglePass(records, batches, cfg) {
       if (item.speaker) stats.speakers.normalized++;
       results.set(item.index, finalText);
     }
+    done += prepared.length;
+    const last = prepared[prepared.length - 1];
+    cfg.progress?.tick({
+      current: done,
+      previewSource: last ? last.bodyZh : "",
+      previewTarget: last ? (results.get(last.index) || "") : "",
+    });
   }
   return { results, stats };
 }
@@ -853,28 +885,48 @@ export async function toolTranslateTexts(texts, opts = {}) {
 
   const pending = records.map((r, i) => i).filter((i) => translations[i] === null);
   const batches = planTranslationBatches(pending.map((i) => records[i]), { batchSize: opts.batchSize ?? 40 });
+  // HUD (janela nativa fora do stdio): só quando há trabalho novo — lote 100%
+  // em memória/retomada não abre janela; falha da UI nunca derruba a tradução.
+  const tableNames = [...new Set(records.map((r) => r.table).filter(Boolean))];
+  const progress = pending.length ? createProgressTracker({
+    ctx,
+    taskType: "text_batch",
+    title: tableNames.length
+      ? `Tradução de Textos (${tableNames.slice(0, 2).join(", ")}${tableNames.length > 2 ? ` +${tableNames.length - 2}` : ""})`
+      : "Tradução de Textos",
+    stage: pipelineMode === "2phase" ? "Preparando lote" : "Passe único — Tradução",
+    activeModel: pipelineMode === "2phase" ? draftModel : polishModel,
+    total: pending.length,
+  }) : null;
   let translated = 0;
   let pipeline = null;
-  if (pending.length && pipelineMode === "2phase") {
-    pipeline = await runTwoPhasePipeline(records, pending, {
-      entries, sourceLang, host, generate, unload,
-      draftModel, polishModel, windowSize, polishNumCtx, polishTemperature,
-      onProgress: (finalized) => {
-        if (!resumeFile) return;
-        for (const [idx, text] of finalized) resume.set(translationRecordKey(records[idx]), text);
-        saveResume(resumeFile, resume);
-      },
-    });
-    for (const [idx, value] of pipeline.results) { translations[idx] = value; translated++; }
-  } else if (pending.length) {
-    const buildPrompt = (batch) => (pivotLang || batch.some((b) => b.table || b.id || b.field))
-      ? buildStructuredTranslationPrompt(batch, { sourceLang, pivotLang: pivotLang || "en", glossary, tone })
-      : buildTranslationPrompt(batch.map((b) => b.source), { sourceLang, glossary, tone });
-    pipeline = await runSinglePass(records, batches, {
-      entries, sourceLang, host, generate, polishModel, model,
-      polishNumCtx, polishTemperature, buildPrompt,
-    });
-    for (const [idx, value] of pipeline.results) { translations[idx] = value; translated++; }
+  try {
+    if (pending.length && pipelineMode === "2phase") {
+      pipeline = await runTwoPhasePipeline(records, pending, {
+        entries, sourceLang, host, generate, unload,
+        draftModel, polishModel, windowSize, polishNumCtx, polishTemperature,
+        progress,
+        onProgress: (finalized) => {
+          if (!resumeFile) return;
+          for (const [idx, text] of finalized) resume.set(translationRecordKey(records[idx]), text);
+          saveResume(resumeFile, resume);
+        },
+      });
+      for (const [idx, value] of pipeline.results) { translations[idx] = value; translated++; }
+    } else if (pending.length) {
+      const buildPrompt = (batch) => (pivotLang || batch.some((b) => b.table || b.id || b.field))
+        ? buildStructuredTranslationPrompt(batch, { sourceLang, pivotLang: pivotLang || "en", glossary, tone })
+        : buildTranslationPrompt(batch.map((b) => b.source), { sourceLang, glossary, tone });
+      pipeline = await runSinglePass(records, batches, {
+        entries, sourceLang, host, generate, polishModel, model,
+        polishNumCtx, polishTemperature, buildPrompt, progress,
+      });
+      for (const [idx, value] of pipeline.results) { translations[idx] = value; translated++; }
+    }
+    progress?.finish({ current: translated, stage: "Concluído" });
+  } catch (e) {
+    progress?.fail(e);
+    throw e;
   }
 
   const pairs = records.map((r, i) => ({
@@ -976,6 +1028,7 @@ export async function toolTranslateTexts(texts, opts = {}) {
     reused: records.length - pending.length,
     reusedFrom: source.reduce((acc, s) => { if (s) acc[s] = (acc[s] || 0) + 1; return acc; }, {}),
     translated,
+    progress: progressSummary(progress),
     memoryAdded: remembered.added, memoryUpdated: remembered.updated,
   };
 }

@@ -1,6 +1,6 @@
 # AutoLocalize-MCP — STATUS
 
-**Versão:** 0.28.1 · **Tools MCP:** 29 · **Testes:** 102/102 (`npm test`, sem GPU)
+**Versão:** 0.29.0 · **Tools MCP:** 29 · **Testes:** 104/104 (`npm test`, sem GPU)
 
 > Histórico detalhado por versão/validação: `CHANGELOG.md`.
 > Capacidades vigentes: `core/CAPABILITIES.md` + `engines/<engine>/CAPABILITIES.md`.
@@ -43,6 +43,12 @@
 - **Build**: `build_translation_patch` (árvore + manifesto) e `build_offset_patch`
   (entrega leve: diff byte-exato, `replace_file` com `orig_md5`, applier que
   auto-detecta a Steam). Slot nunca cresce: `overflow > 0` = encurtar.
+- **HUD de progresso (v0.29.0)**: `translate_texts`/`translate_texture`/
+  `translate_textures_batch` gravam `logs/progress.json` de forma atômica e
+  abrem **uma** janela nativa (`scripts/progress_hud.py`, tkinter, 300 ms) fora
+  do stdio do MCP — modelo ativo, barra, `atual/total`, `%`, itens/min, ETA e
+  prévia da fala/textura. `AUTOLOCALIZE_NO_HUD=1` (e `npm test`) desliga só a
+  janela; o arquivo continua sendo escrito.
 - **Telemetria** append-only (`logs/events.jsonl` → `STATUS.md` do projeto);
   `logs/errors.jsonl` espelha `severity=error`; `auto_fixed` fecha o erro.
 - **Memória**: `project_journal` grava cada correção com `scope`
@@ -101,6 +107,9 @@ fontes, offset patch): `engines/unity/CAPABILITIES.md`.
   vazia e glifo ausente. `GameServer_Data/` (servidor dedicado) não é patchado:
   não renderiza UI.
 - **Telemetria cresce append-only** (`events.jsonl` não é rotacionado).
+- **HUD depende de tkinter/PIL opcional**: sem `tools/env` cai no `pythonw` do
+  PATH; sem PIL a prévia de textura vira texto. A janela é acessória —
+  `progress.json` é a fonte (`--dry-run`/`--selftest` para diagnóstico headless).
 - **Projetos ficam fora do git** (dados de jogo): `.gitignore` exclui `projects/`,
   `temp/`, `node_modules/`, `tools/env/` e binários de `tools/`.
 

@@ -39,6 +39,8 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _HERE)
 import ocr_and_style as oas  # noqa: E402
 import comfy_server as cs  # noqa: E402
+sys.path.insert(0, os.path.dirname(_HERE))
+import progress_tracker as pt  # noqa: E402,F401  (HUD: scripts/progress_hud.py)
 
 try:
     from PIL import Image, ImageDraw, ImageFont, ImageFilter
@@ -343,7 +345,7 @@ def accept_gate(gate, mode, metrics=None):
 def translate_texture(input_path, out_dir, glossary=None, lang="pt", dilate_px=None,
                       skip_comfy=False, session=None, manage_server=True,
                       gpu=True, comfy_dir=None, comfy_url=None, clean_dir=None,
-                      style_mode="auto"):
+                      style_mode="auto", progress=None, item_index=0, item_total=0):
     """Pipeline completo de 1 textura. Retorna dict JSON-serializavel.
 
     style_mode: auto | ui_clean | art_phrase | art_title. Em auto o perfil sai
@@ -356,6 +358,8 @@ def translate_texture(input_path, out_dir, glossary=None, lang="pt", dilate_px=N
     sobe o ComfyUI e o desliga no fim (comportamento padrao).
     clean_dir: projeto multi-jogo separa `*_clean.png` (04_textures/clean) do
     render final (04_textures/pt); sem ele, ambos ficam em out_dir.
+    progress: `progress_tracker.Progress` do lote (HUD ao vivo, fora do stdio);
+    None = sem progresso. item_index/item_total posicionam o arquivo no lote.
     """
     os.makedirs(out_dir, exist_ok=True)
     if clean_dir:
@@ -367,6 +371,8 @@ def translate_texture(input_path, out_dir, glossary=None, lang="pt", dilate_px=N
     tmp_rgb = os.path.join(out_dir, base + ".rgb.png")
     rgb_model.save(tmp_rgb)
 
+    if progress:
+        progress.stage("OCR da textura", preview_image_path=input_path)
     recs = oas.ocr_image(input_path)
     if not recs:
         guess = oas.ollama_read_region(input_path)
@@ -410,8 +416,14 @@ def translate_texture(input_path, out_dir, glossary=None, lang="pt", dilate_px=N
         ys = [q[1] for q in p]
         boxes.append([min(xs), min(ys), max(xs), max(ys)])
     dilate = int(dilate_px) if dilate_px else DILATE_BY_MODE.get(mode, 6)
+    if progress:
+        progress.tick(current=item_index, total=item_total or None,
+                      preview_source=" | ".join(orig_texts)[:400],
+                      preview_image_path=input_path)
 
     clean_path = os.path.join(clean_dir or out_dir, base + "_clean.png")
+    if progress:
+        progress.stage("Inpaint LaMa", preview_image_path=clean_path)
     server = None
     if skip_comfy:
         clean = rgb.filter(ImageFilter.GaussianBlur(3))
@@ -443,6 +455,8 @@ def translate_texture(input_path, out_dir, glossary=None, lang="pt", dilate_px=N
                 comfy_inpaint(tmp_rgb, mask, clean_path)
                 gate = oas.validate_clean(clean_path, polys, dilate + retries * 4,
                                           original_path=input_path, original_texts=orig_texts)
+    if progress:
+        progress.stage("Gate anti-sobreposição", preview_image_path=clean_path)
     degenerate_accepted = bool(not gate.get("clean") and gate.get("method") == "degenerate-clean"
                                and accept_gate(gate, mode, metrics))
     if not gate.get("clean") and not degenerate_accepted:
@@ -463,8 +477,13 @@ def translate_texture(input_path, out_dir, glossary=None, lang="pt", dilate_px=N
 
     out_name = base + "_pt" + (fmt["ext"] if fmt["ext"] in (".png", ".tga") else ".png")
     out_path = os.path.join(out_dir, out_name)
+    if progress:
+        progress.stage("Render PT-BR", preview_image_path=clean_path)
     render_info = render_translation(clean_for_render, alpha, texts_pt, boxes, style,
                                      out_path, clean_validated=True, mode=mode)
+    if progress:
+        progress.tick(current=item_index + 1, preview_target=" | ".join(texts_pt)[:400],
+                      preview_image_path=out_path)
     notes = []
     if degenerate_accepted:
         notes.append("Fundo uniforme (degenerate-clean) aceito como base: texto luminoso "
@@ -490,6 +509,8 @@ def main():
     ap.add_argument("--project-slug", default="")
     ap.add_argument("--project-dir", default="")
     ap.add_argument("--glossary", default="")
+    ap.add_argument("--progress-file", default="",
+                    help="progress.json do HUD (src/progress-tracker.js cria; vazio = sem HUD)")
     ap.add_argument("--style-mode", default="auto", choices=list(STYLE_MODES),
                     help="auto detecta o perfil; ui_clean usa fonte unica; "
                          "art_phrase/art_title usam mascara poligonal + tipografia estilizada")
@@ -522,11 +543,22 @@ def main():
         sys.exit(1)
     # Glossário de textura + glossário curado do projeto (este vence no conflito).
     gloss = load_glossary_doc(a.glossary, paths["glossary"] if paths else None)
+    progress = pt.Progress(
+        path=a.progress_file or pt.progress_path(slug),
+        task_type="texture", slug=slug or "",
+        title=f"Textura — {os.path.basename(a.input)}",
+        stage="Preparando textura", total=1)
     try:
         r = translate_texture(a.input, a.out, gloss, skip_comfy=a.skip_comfy,
                               manage_server=not a.no_manage_server, gpu=not a.no_gpu,
                               comfy_dir=a.comfy_dir, comfy_url=a.comfy_url,
-                              clean_dir=a.clean_dir or None, style_mode=a.style_mode)
+                              clean_dir=a.clean_dir or None, style_mode=a.style_mode,
+                              progress=progress)
+        if r.get("ok"):
+            progress.complete(preview_image_path=r.get("new_texture_path") or r.get("clean_path") or "")
+        else:
+            progress.complete(stage=f"Barrada no gate: {r.get('reason') or r.get('status')}",
+                             preview_image_path=r.get("clean_path") or "")
         print(json.dumps(r, ensure_ascii=False))
         if not r.get("ok") and r.get("status") == "needs_review":
             if paths:
@@ -535,6 +567,7 @@ def main():
                                      "current": r.get("clean_path") or "", "status": "needs_review"})
             sys.exit(2)
     except Exception as e:
+        progress.fail(e)
         print(json.dumps({"ok": False, "status": "error", "error": str(e)[:500]}, ensure_ascii=False))
         sys.exit(1)
 

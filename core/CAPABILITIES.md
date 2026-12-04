@@ -44,6 +44,12 @@ o gate `build_nsis_installer` roda sem `force` depois da revalidação.
 auditoria memória x `03_translated/tables/*.xml` (o pacote levaria texto
 pré-revisão).
 
+**HUD de progresso (v0.29.0).** `translate_texts`, `translate_texture` e
+`translate_textures_batch` mantêm `projects/<slug>/logs/progress.json` (atômico,
+`.tmp` + rename) e abrem uma janela nativa única (`scripts/progress_hud.py`)
+fora do stdio do MCP; `AUTOLOCALIZE_NO_HUD=1` desliga a janela sem parar a
+telemetria. O arquivo é acessório: erro nele nunca derruba o lote.
+
 ## 4. Apoio (fora da linha principal)
 
 As 29 tools do servidor se dividem em 21 de pipeline (tabela do §1) e 8 de apoio:

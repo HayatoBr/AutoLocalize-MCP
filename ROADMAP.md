@@ -5,7 +5,39 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.28.1 · 29 tools · 102/102 testes**.
+> Atual: **v0.29.0 · 29 tools · 104/104 testes**.
+
+## ✅ HUD de progresso ao vivo (`progress.json` + janela nativa) — feito (v0.29.0, 29 tools, 104 testes)
+
+Lote de tradução demorado não mostrava nada: 1.200 falas em três fases (rascunho,
+unload, polimento) e um lote de texturas com OCR/LaMa/gate/render ficavam sem
+sinal visível — só o fim. Agora `translate_texts`, `translate_texture` e
+`translate_textures_batch` mantêm `projects/<slug>/logs/progress.json` (legado:
+`temp/workspace/progress.json`) com **escrita atômica** (`.tmp` + rename) e
+abrem **uma** janela nativa por lote:
+
+- **`src/progress-tracker.js`**: `percentOf`/`ratePerMinute`/`etaSecondsFor`,
+  tracker com `setStage`/`tick`/`finish`/`fail`, lock `progress.json.hud.pid`
+  (PID vivo) e disparo de `scripts/progress_hud.py` com `detached: true`,
+  `stdio: "ignore"`, `child.unref()` — o MCP continua stdio puro.
+- **Texto**: Fase 1 (rascunho) vale metade do lote, depois
+  `Descarregando VRAM (keep_alive: 0)` e Fase 2 (polimento) fecham `current`;
+  cada janela publica `previewSource`/`previewTarget` da última fala.
+- **Textura**: `scripts/progress_tracker.py` (espelho Python) escreve as etapas
+  `OCR da textura` → `Inpaint LaMa` → `Gate anti-sobreposição` → `Render PT-BR`,
+  com `previewImagePath` na `*_clean.png`/`*_pt.png`; o lote avança por arquivo.
+- **`scripts/progress_hud.py`**: tkinter + ttk, 540×360 no canto inferior
+direito, tema escuro, badge do modelo na GPU, barra suave, itens/min, ETA,
+prévia lado a lado (Original/PT-BR) ou miniatura (PIL opcional), toggles
+`Sempre no topo`/`Manter aberto`, leitura a cada 300 ms e fechamento 8 s após
+`completed`/`error`. `--dry-run`/`--selftest` para headless.
+- **Testes 103/104**: `progress.json` íntegro durante o lote (sem `.tmp`),
+  `%`/itens/min/ETA, `status: completed`, prévia, nenhuma janela sob
+  `AUTOLOCALIZE_NO_HUD=1`; `--selftest`/`--dry-run` do HUD e o caminho headless
+do processo.
+
+Próximo passo conhecido: ETA da Fase 1 é meia-barra (uma unidade por rascunho),
+então o número serve de orientação, não de promessa.
 
 ## ✅ Arquitetura híbrida + trava de glossário + memória x tabela — feito (v0.28.0, 29 tools, 102 testes)
 

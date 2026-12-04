@@ -579,6 +579,25 @@ auto_fixed, suggested_action}` e `stage` ∈ `01_extract | 02_glossary |
 | `I_FONT_PATCHED` | `patch_font` injetou glifos nas fontes (com `stillMissing` vazio) |
 | `I_UI_TEXTURE_OVERRIDE` | `04_textures/ui/*.png` substituiu `Texture2D` de prompt (`uiTextures`) |
 
+### HUD de progresso (v0.29.0)
+
+`translate_texts`, `translate_texture` e `translate_textures_batch` mantêm
+`projects/<slug>/logs/progress.json` (legado: `temp/workspace/progress.json`)
+com escrita **atômica** (`.tmp` + rename) por `src/progress-tracker.js` no JS e
+`scripts/progress_tracker.py` nos scripts de textura, e abrem **uma** janela
+nativa por lote (`scripts/progress_hud.py`, tkinter, 540×360, canto inferior
+direito) disparada com `detached: true`, `stdio: "ignore"` e `child.unref()` —
+o canal stdio do MCP nunca é tocado e o lote não espera a UI. Campos: `active,
+taskType, projectSlug, title, stage, activeModel, current, total, percent,
+itemsPerMin, etaSeconds, previewSource, previewTarget, previewImagePath,
+warnings, errors, startedAt, updatedAt, status`. Atualize o arquivo a cada fase
+(texto: Fase 1, `keep_alive: 0`, Fase 2, janela concluída; textura: `OCR`,
+`Inpaint LaMa`, `Gate anti-sobreposição`, `Render PT-BR`) e termine com
+`status: "completed"`/`"error"` + `active: false`. Lock `progress.json.hud.pid`
+evita duas janelas no mesmo projeto. `AUTOLOCALIZE_NO_HUD=1` (ou `npm test`)
+desliga **só a janela**: o arquivo continua sendo escrito, e nenhum teste abre
+Tk. Diagnóstico sem GUI: `--dry-run`/`--selftest`.
+
 `auto_fixed: true` fecha o erro correspondente (`openErrors` do `STATUS.md`).
 O evento que fecha precisa ter **o mesmo `code`** e o mesmo alvo de chave
 (`table`/`id`/`field`); erros de superfície inteira (ex.:

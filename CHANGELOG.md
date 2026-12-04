@@ -6,6 +6,24 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.29.0:** **HUD de progresso ao vivo.** Lote longo (1.200 falas, 619 de
+`Dialog`) não dava sinal nenhum até terminar. Entraram `src/progress-tracker.js`
+e `scripts/progress_tracker.py` (espelho): gravam
+`projects/<slug>/logs/progress.json` (legado `temp/workspace/progress.json`) com
+escrita atômica `.tmp` + rename, `percent`, `itemsPerMin` e `etaSeconds`, e
+`scripts/progress_hud.py` — janela tkinter 540×360 no canto inferior direito,
+tema escuro, lendo a cada 300 ms, com badge do modelo ativo na GPU, barra,
+`atual/total`, `%`, itens/min, ETA, prévia Original/PT-BR da última fala (ou
+miniatura da textura via PIL), toggles `Sempre no topo`/`Manter aberto` e
+fechamento 8 s depois de `completed`/`error`. O MCP dispara a janela **uma vez**
+por lote com `detached: true`, `stdio: "ignore"` e `child.unref()` (lock
+`progress.json.hud.pid` por PID): canal stdio intacto e lote sem esperar UI.
+Fases de texto (Fase 1 → `keep_alive: 0` → Fase 2, janela concluída) e etapas de
+textura (`OCR` → `Inpaint LaMa` → `Gate anti-sobreposição` → `Render PT-BR`, com
+`previewImagePath`) atualizam o arquivo; `AUTOLOCALIZE_NO_HUD=1` (e `npm test`)
+desliga só a janela. Testes 103/104 (104/104): arquivo atômico/íntegro durante o
+lote, `%`/ETA, prévia, nenhum Tk sob a env, `--selftest`/`--dry-run` do HUD.
+
 **v0.28.1:** **eco de prompt e falante longo.** A retradução do `Dialog` do
 Bloody Spell devolveu lixo em 12 falas: o gemma 12B copiou o bloco de entrada
 (`[ZH] … [PIVOT_EN] … [RASCUNHO_MT] …`) e o QA não reclamou porque a origem já é

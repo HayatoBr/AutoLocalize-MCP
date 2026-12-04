@@ -11,6 +11,9 @@ const tex = await import("../src/textures.js");
 const engines = await import("../src/engines.js");
 const textkit = await import("../src/textkit.js");
 const rea = await import("../src/rea.js");
+// Nenhum teste pode abrir a janela do HUD: o tracker/scripts respeitam esta env
+// (e `npm test` também marca npm_lifecycle_event=test).
+process.env.AUTOLOCALIZE_NO_HUD = "1";
 let pass = 0;
 const ok = (name) => { pass++; console.log(`PASS ${name}`); };
 // Estado limpo: uma execucao abortada no meio deixa projetos de teste para tras
@@ -3057,6 +3060,98 @@ makeNsisFixture();
   ok("retradução seletiva (par ZH+EN, tableFilter, forceRetranslate ignora memória, sem tocar outras tabelas)");
 }
 
-const TOTAL = 102;
+// 103. HUD de progresso: progress.json atômico, %, itens/min e ETA durante o lote
+{
+  const tr = await import("../src/translate.js");
+  const tracker = await import("../src/progress-tracker.js");
+  const pm = await import("../src/project-manager.js");
+  // Fórmulas puras (mesma conta que a janela faz).
+  assert.strictEqual(tracker.percentOf(145, 1200), 12.1);
+  assert.strictEqual(tracker.percentOf(9, 0), 0);
+  assert.strictEqual(tracker.percentOf(2000, 100), 100);
+  assert.strictEqual(tracker.ratePerMinute(38, 59.375), 38.4);
+  const eta = tracker.etaSecondsFor(145, 1200, 230);
+  assert(eta > 1500 && eta < 1800, `ETA fora da faixa: ${eta}`);
+  assert.strictEqual(tracker.etaSecondsFor(1200, 1200, 300), 0);
+  // A suíte precisa conseguir desligar a janela (sem isso o teste abriria Tk).
+  assert.strictEqual(tracker.hudDisabled(), true, "AUTOLOCALIZE_NO_HUD=1 deve desligar o HUD");
+  assert.deepStrictEqual(tracker.ensureHud("").started, false);
+
+  const slug = `test-progress-${process.pid}`;
+  fs.rmSync(path.join(root, "projects", slug), { recursive: true, force: true });
+  const p = pm.createProject({ name: "Progress", slug, activate: false });
+  const progressFile = path.join(p.paths.logs, "progress.json");
+  const during = [];
+  const r = await tr.toolTranslateTexts([], {
+    records: [
+      { table: "Dialog_en", id: "1", field: "content", source: "重伤弟子：这些魔物为什么可以毫发无伤地通过师门结界？" },
+      { table: "Dialog_en", id: "2", field: "content", source: "它们好像对师门的地形也了如指掌..." },
+    ],
+    projectSlug: slug, sourceLang: "zh", pipelineMode: "single", resume: false,
+    generate: async () => {
+      // Durante o lote o arquivo já existe, é JSON íntegro e não deixa `.tmp`.
+      const mid = tracker.readProgress(progressFile);
+      if (mid) during.push(mid);
+      assert(!fs.existsSync(`${progressFile}.tmp`), "escrita atômica não pode deixar .tmp");
+      return "[1] Discípulo: Por que estes monstros atravessam a barreira?\n[2] Eles conhecem o terreno da seita...";
+    },
+  });
+  assert(during.length >= 1, "progress.json precisa existir durante a tradução");
+  const mid = during[0];
+  assert(mid.active === true && mid.status === "running", JSON.stringify(mid));
+  assert(mid.taskType === "text_batch" && mid.total === 2, JSON.stringify(mid));
+  assert(mid.title.includes("Dialog_en") && mid.stage.length > 0, JSON.stringify(mid));
+  assert(mid.projectSlug === slug, JSON.stringify(mid));
+  assert(/Z$/.test(mid.startedAt) && /Z$/.test(mid.updatedAt), JSON.stringify(mid));
+  const final = tracker.readProgress(progressFile);
+  assert(final.status === "completed" && final.active === false, JSON.stringify(final));
+  assert(final.percent === 100 && final.current === 2 && final.total === 2, JSON.stringify(final));
+  assert(final.etaSeconds === 0, JSON.stringify(final));
+  assert(final.itemsPerMin >= 0 && final.previewSource.includes("师门"), JSON.stringify(final));
+  assert(final.previewTarget.includes("seita") || final.previewTarget.includes("barreira"), JSON.stringify(final));
+  assert(!fs.existsSync(`${progressFile}.tmp`), "sem .tmp depois do lote");
+  assert(!fs.existsSync(`${progressFile}.hud.pid`), "AUTOLOCALIZE_NO_HUD=1 não pode disparar a janela");
+  assert(r.progress && r.progress.status === "completed" && r.progress.percent === 100, JSON.stringify(r.progress));
+  assert(r.progress.hud === "disabled", JSON.stringify(r.progress));
+  ok("HUD: progress.json atômico (%, itens/min, ETA, prévia) sem abrir janela no teste");
+}
+// 104. HUD nativo: sintaxe, selftest headless e --dry-run (sem Tk)
+{
+  const { spawnSync } = await import("node:child_process");
+  const hud = path.join(root, "scripts", "progress_hud.py");
+  assert(fs.existsSync(hud), "scripts/progress_hud.py ausente");
+  const py = [path.join(root, "tools", "env", "Scripts", "python.exe"),
+    path.join(root, "tools", "env", "bin", "python")].find((c) => fs.existsSync(c))
+    || (process.platform === "win32" ? "python" : "python3");
+  const env = { ...process.env, AUTOLOCALIZE_NO_HUD: "1", PYTHONIOENCODING: "utf-8" };
+  const dir = path.join(root, "temp", "test-hud");
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, "progress.json");
+  const state = {
+    active: false, taskType: "text_batch", projectSlug: "hud-test", title: "Tradução de Textos",
+    stage: "Concluído", activeModel: "qwen3.5:9b", current: 145, total: 1200, percent: 12.1,
+    itemsPerMin: 38.4, etaSeconds: 1648, previewSource: "重伤弟子：…", previewTarget: "Discípulo…",
+    previewImagePath: "", warnings: 0, errors: 0,
+    startedAt: "2026-12-03T21:00:00.000Z", updatedAt: "2026-12-03T21:03:45.000Z", status: "completed",
+  };
+  fs.writeFileSync(file, JSON.stringify(state), "utf8");
+  const selftest = spawnSync(py, [hud, "--progress-file", file, "--selftest"], { encoding: "utf8", env });
+  assert.strictEqual(selftest.status, 0, `${selftest.stderr || selftest.stdout}`);
+  const st = JSON.parse((selftest.stdout || "").trim().split("\n").pop());
+  assert(st.ok === true && st.checks >= 7, JSON.stringify(st));
+  const dry = spawnSync(py, [hud, "--progress-file", file, "--dry-run"], { encoding: "utf8", env });
+  assert.strictEqual(dry.status, 0, `${dry.stderr || dry.stdout}`);
+  const summary = JSON.parse((dry.stdout || "").trim().split("\n").pop());
+  assert(summary.ok === true && summary.status === "completed" && summary.percent === 12.1, JSON.stringify(summary));
+  assert(summary.previewTarget.includes("Discípulo"), JSON.stringify(summary));
+  // Sem --dry-run/--selftest, a env desliga a janela e o processo só sai.
+  const headless = spawnSync(py, [hud, "--progress-file", file], { encoding: "utf8", env });
+  assert.strictEqual(headless.status, 0, `${headless.stderr || headless.stdout}`);
+  assert(/disabled/.test(headless.stdout || ""), headless.stdout);
+  ok("HUD nativo: selftest/dry-run headless e AUTOLOCALIZE_NO_HUD impede a janela");
+}
+
+const TOTAL = 104;
 assert.strictEqual(pass, TOTAL, `esperava ${TOTAL} testes, rodei ${pass}`);
 console.log(`\n${pass}/${TOTAL} testes passaram.`);

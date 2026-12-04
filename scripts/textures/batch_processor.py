@@ -27,6 +27,8 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _HERE)
 import comfy_server as cs  # noqa: E402
 from texture_pipeline import translate_texture, load_glossary_doc, STYLE_MODES  # noqa: E402
+sys.path.insert(0, os.path.dirname(_HERE))
+import progress_tracker as pt  # noqa: E402  (HUD ao vivo: scripts/progress_hud.py)
 
 
 def append_review(path, item):
@@ -76,6 +78,8 @@ def main():
     ap.add_argument("--checkpoint-dir", default="")
     ap.add_argument("--review-file", default="")
     ap.add_argument("--glossary", default="")
+    ap.add_argument("--progress-file", default="",
+                    help="progress.json do HUD (vazio = deriva do projeto/legado)")
     ap.add_argument("--style-mode", default="auto", choices=list(STYLE_MODES),
                     help="auto detecta o perfil por textura; ui_clean/art_phrase/art_title forcam o render")
     ap.add_argument("--limit", type=int, default=0)
@@ -132,11 +136,17 @@ def main():
             summary = {}
 
     ok_n = review_n = err_n = 0
+    progress = pt.Progress(
+        path=a.progress_file or pt.progress_path(slug),
+        task_type="texture_batch", slug=slug or "",
+        title=f"Lote de Texturas ({len(items)})" if len(items) != 1 else "Textura",
+        stage="Lote de texturas", total=len(items))
     ctx = (contextlib.nullcontext(None) if a.skip_comfy else
            cs.comfy_session(a.comfy_dir, a.comfy_url,
                             manage=not a.no_manage_server, gpu=not a.no_gpu))
     with ctx as server:
         if server is not None and not server.get("ok"):
+            progress.fail(server.get("error") or "ComfyUI indisponível")
             print(json.dumps({"ok": False, "status": "comfyui-unavailable",
                               "error": server.get("error"), "hint": server.get("hint"),
                               "logTail": server.get("logTail")}, ensure_ascii=False), flush=True)
@@ -153,6 +163,7 @@ def main():
                 ok_n += 1
                 continue
             print(f"[{idx}/{len(items)}] {os.path.basename(src)} ...", flush=True)
+            progress.stage(f"Textura {idx}/{len(items)}", preview_image_path=src)
             try:
                 if not os.path.exists(src):
                     summary[src] = {"ok": False, "status": "error", "error": "arquivo nao encontrado"}
@@ -162,7 +173,8 @@ def main():
                     continue
                 r = translate_texture(src, a.output, gloss, skip_comfy=a.skip_comfy,
                                       session=server, clean_dir=a.clean_dir or None,
-                                      style_mode=a.style_mode)
+                                      style_mode=a.style_mode, progress=progress,
+                                      item_index=idx - 1, item_total=len(items))
                 summary[src] = r
                 if r.get("ok"):
                     ok_n += 1
@@ -181,6 +193,11 @@ def main():
                 append_review(a.review_file, {"type": "texture", "path": src, "original": src,
                                               "reason": str(e)[:200], "status": "error"})
                 err_n += 1
+            # HUD: item concluído (mesmo barrado no gate) com a última imagem gerada.
+            progress.tick(current=idx,
+                          preview_image_path=(summary.get(src) or {}).get("new_texture_path")
+                          or (summary.get(src) or {}).get("clean_path") or src,
+                          errors=err_n, preview_source=os.path.basename(src))
             mode_done = (summary.get(src) or {}).get("style_mode") or a.style_mode
             with open(done_path, "a", encoding="utf-8") as df:
                 df.write(f"{src}\t{mode_done}\n")
@@ -189,6 +206,8 @@ def main():
                 json.dump(summary, open(summary_path, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
 
     json.dump(summary, open(summary_path, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    progress.complete(stage=f"Fim: ok={ok_n} revisão={review_n} erros={err_n}", errors=err_n,
+                      warnings=review_n)
     print(f"FIM ok={ok_n} needs_review={review_n} erros={err_n} -> {summary_path}", flush=True)
     if err_n or review_n:
         sys.exit(3)

@@ -4,10 +4,15 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-**Versão:** v0.28.1 · **29 tools MCP** · **102 testes** — os mesmos valores de
+**Versão:** v0.29.0 · **29 tools MCP** · **104 testes** — os mesmos valores de
 `package.json` e `STATUS.md`.
 
-- **29 tools MCP** (stdio) e **102 testes** locais que rodam **sem GPU**.
+- **29 tools MCP** (stdio) e **104 testes** locais que rodam **sem GPU**.
+- **HUD de progresso ao vivo** (v0.29.0): lote de texto ou textura abre uma
+  janela nativa compacta (modelo ativo na GPU, barra, `atual/total`, `%`,
+  itens/min, ETA e prévia da última fala ou da textura) alimentada por
+  `projects/<slug>/logs/progress.json`, escrito atomicamente e **fora do canal
+  stdio** do MCP. `AUTOLOCALIZE_NO_HUD=1` desliga só a janela.
 - **Arquitetura híbrida de tradução** (v0.28.0): Fase 1 de rascunho fiel com
   `ali6parmak/hy-mt1.5:latest` (4,6 GB), descarga de VRAM (`keep_alive: 0`) e
   Fase 2 **roteada por tipo de texto** — `MHKetbi/Unsloth_gemma3-12b-it:q3_K_M`
@@ -200,7 +205,7 @@ reaproveita essas traduções e só manda ao Ollama o que ainda não existe.
 npm install
 # dependências Python do pipeline (PIL, OCR, download de modelos)
 tools\env\Scripts\python.exe -m pip install -r requirements.txt
-npm test      # 102 testes, sem GPU e sem ComfyUI ativo
+npm test      # 104 testes, sem GPU e sem ComfyUI ativo
 npm start     # sobe o servidor MCP (stdio: Claude Desktop / app MCP)
 ```
 
@@ -708,6 +713,44 @@ a região mascarada, com `mask_blend_pixels: 4`).
 (`ConvertPirAttribute2RuntimeAttribute`); o pipeline instancia com
 `enable_mkldnn=False` e normaliza a saída (`rec_texts/rec_polys`) do 3.x.
 
+## HUD de progresso (v0.29.0)
+
+`translate_texts`, `translate_texture` e `translate_textures_batch` mantêm
+`projects/<slug>/logs/progress.json` (modo legado: `temp/workspace/progress.json`)
+e, na primeira escrita do lote, disparam **uma** janela com
+`tools/env/Scripts/pythonw.exe scripts/progress_hud.py --progress-file <arquivo>`
+(`detached: true`, `stdio: "ignore"`, `child.unref()`). O servidor continua
+stdio puro: nenhum byte de UI passa pelo MCP e o lote nunca espera a janela.
+
+```json
+{
+  "active": true, "taskType": "text_batch", "projectSlug": "bloodyspell",
+  "title": "Tradução de Textos (Dialog_en)", "stage": "Fase 2 — Polimento Literário PT-BR",
+  "activeModel": "MHKetbi/Unsloth_gemma3-12b-it:q3_K_M",
+  "current": 145, "total": 1200, "percent": 12.1, "itemsPerMin": 38.4, "etaSeconds": 1648,
+  "previewSource": "重伤弟子：这些魔物为什么可以毫发无伤地通过师门结界？",
+  "previewTarget": "Discípulo gravemente ferido: Por que esses monstros conseguem atravessar…",
+  "previewImagePath": "", "warnings": 0, "errors": 0,
+  "startedAt": "2026-12-03T21:00:00.000Z", "updatedAt": "2026-12-03T21:03:45.000Z",
+  "status": "running"
+}
+```
+
+- **Quem escreve**: `src/progress-tracker.js` (texto e orquestração das
+texturas) e `scripts/progress_tracker.py` (`texture_pipeline.py` /
+`batch_processor.py`, etapas `OCR` → `Inpaint LaMa` → `Gate anti-sobreposição` →
+`Render PT-BR`, com `previewImagePath` na última `*_clean.png`/`*_pt.png`).
+Sempre `.tmp` + `rename`: o HUD nunca lê JSON pela metade.
+- **Quem lê**: `scripts/progress_hud.py` (tkinter + ttk, 540×360, canto
+inferior direito, tema escuro, `Sempre no topo` e `Manter aberto`), a cada
+300 ms. Ao ver `status: completed|error` mostra o resumo e fecha em 8 s.
+- **Janela única**: lock `progress.json.hud.pid` com PID; o HUD remove o lock ao
+sair. Sem `tools/env`, cai para `pythonw` do PATH.
+- **Headless/diagnóstico**: `python scripts/progress_hud.py --progress-file <f>
+--dry-run` imprime o estado; `--selftest` valida %/ETA sem abrir Tk.
+- **Desligar**: `AUTOLOCALIZE_NO_HUD=1` (os testes já ligam essa env, então
+`npm test` nunca abre janela). O `progress.json` continua sendo escrito.
+
 ## Config (variáveis de ambiente)
 
 | Variável | Padrão | Para quê |
@@ -716,6 +759,7 @@ a região mascarada, com `mask_blend_pixels: 4`).
 | `AUTOLOCALIZE_PROJECTS` | `projects` | raiz dos projetos |
 | `AUTOLOCALIZE_WORKSPACE` | `temp/workspace` | fallback legado (sem projeto) |
 | `AUTOLOCALIZE_TRANSLATED` | `temp/translated` | fallback legado (traduções) |
+| `AUTOLOCALIZE_NO_HUD` | vazio | `1` não abre a janela do HUD (`progress.json` continua) |
 | `TRANSLATE_MODEL` | `qwen3.5:9b` | modelo de tradução de texto (Ollama) |
 | `OLLAMA_HOST` | `http://127.0.0.1:11434` | servidor Ollama |
 | `COMFYUI_DIR` | `C:\ComfyUI` | instalação do ComfyUI (`main.py`) |
@@ -731,7 +775,7 @@ a região mascarada, com `mask_blend_pixels: 4`).
 
 ## Testes
 
-`npm test` roda **102 testes** sem GPU, sem ComfyUI ativo e sem rede. Cobrem:
+`npm test` roda **104 testes** sem GPU, sem ComfyUI ativo e sem rede. Cobrem:
 estrutura/metadados de projeto, `init_project`/`select_project`/`list_projects`,
 isolamento total entre dois projetos, `detect_engine` registrando `project.json`,
 `validate_patch` alimentando `05_review/`, memória de tradução (sha1 e chave
@@ -815,6 +859,14 @@ byte) e vizinhança por `bisect`; cena sem nenhuma marca de componente de UI
 devolve lista vazia em vez de varrer o arquivo. No Bloody Spell as 199 cenas
 passam de ~2 h para ~3 min, com os mesmos 32 rótulos (ids idênticos) no
 `level4`/`level48`.
+
+**v0.29.0** adiciona (103–104): HUD de progresso — `progress.json` existe,
+é JSON íntegro e não deixa `.tmp` **durante** `translate_texts` (escrita
+atômica), `percentOf`/`ratePerMinute`/`etaSecondsFor` conferidos, estado final
+`completed`/`active:false`/`percent 100` com `previewSource`/`previewTarget`, e
+nenhuma janela nem lock `*.hud.pid` sob `AUTOLOCALIZE_NO_HUD=1`; e
+`scripts/progress_hud.py` em modo headless (`--selftest`, `--dry-run` e a env
+desligando o Tk). Nenhum teste abre janela gráfica.
 
 ## Manutenção da documentação
 

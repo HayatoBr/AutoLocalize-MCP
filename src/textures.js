@@ -21,6 +21,7 @@ import { CONFIG, PROJECT_ROOT } from "./config.js";
 import { buildGlossaryPrompt, buildGlossaryCandidates } from "./translation-guide.js";
 import { projectContext, addNeedsReview, touchProject, writeProjectStatus, projectSummary, PROJECTS_DIR, readActiveSlug, registerStageTools } from "./project-manager.js";
 import { assessTextUiSurfaces } from "./extract-plan.js";
+import { createProgressTracker, progressSummary } from "./progress-tracker.js";
 
 const TEX_DIR = path.join(PROJECT_ROOT, "scripts", "textures");
 const STYLE_MODES = ["auto", "ui_clean", "art_phrase", "art_title"];
@@ -156,6 +157,12 @@ export function toolTranslateTexture(sourceImagePath, targetLanguage = "Portugue
   const ctx = projectContext(projectSlug);
   const out = ctx.dirs.pt;
   fs.mkdirSync(out, { recursive: true });
+  // HUD: uma textura = um item; as etapas (OCR, LaMa, gate, render) vêm do
+  // scripts/textures/texture_pipeline.py pelo mesmo arquivo de progresso.
+  const progress = createProgressTracker({
+    ctx, taskType: "texture", title: `Textura — ${path.basename(sourceImagePath)}`,
+    stage: "Preparando textura", activeModel: "ComfyUI / LaMa (GPU)", total: 1,
+  });
   // No projeto, a textura de origem fica registrada em 04_textures/original/.
   let originalCopy = null;
   if (!ctx.legacy) {
@@ -172,6 +179,7 @@ export function toolTranslateTexture(sourceImagePath, targetLanguage = "Portugue
     "--style-mode", mode,
     "--comfy-dir", CONFIG.comfyDir, "--comfy-url", CONFIG.comfyUrl];
   if (!ctx.legacy) args.push("--project-slug", ctx.slug);
+  if (progress.file) args.push("--progress-file", progress.file);
   if (!CONFIG.comfyManageServer) args.push("--no-manage-server");
   if (!CONFIG.comfyGpu) args.push("--no-gpu");
   const r = runPython(args);
@@ -179,24 +187,31 @@ export function toolTranslateTexture(sourceImagePath, targetLanguage = "Portugue
     let parsed = null;
     try { parsed = parseLastJson(r.stdout); } catch { /* usa stderr */ }
     if (parsed && parsed.status === "needs_review") {
+      progress.finish({ stage: `Barrada no gate: ${parsed.reason || "needs_review"}`,
+        previewImagePath: parsed.clean_path || "", errors: 0 });
       queueTextureReview(ctx, sourceImagePath, parsed);
       touchProject(ctx.slug);
       if (!ctx.legacy) writeProjectStatus(ctx.slug);
-      return { ok: false, project: ctx.slug, ...parsed };
+      return { ok: false, project: ctx.slug, progress: progressSummary(progress), ...parsed };
     }
+    progress.fail(new Error(parsed?.error || `exit ${r.status ?? "?"}`));
     const err = ((r.stderr || "") + "\n" + (r.stdout || "")).slice(-2000);
     throw new Error(`Pipeline interno de textura falhou (exit ${r.status ?? "?"} via ${r.python}): ${parsed?.error || err || "sem saída"}`);
   }
   const parsed = parseLastJson(r.stdout);
   if (!parsed || parsed.ok !== true) {
     if (parsed && parsed.status === "needs_review") {
+      progress.finish({ stage: `Barrada no gate: ${parsed.reason || "needs_review"}`,
+        previewImagePath: parsed.clean_path || "" });
       queueTextureReview(ctx, sourceImagePath, parsed);
       touchProject(ctx.slug);
       if (!ctx.legacy) writeProjectStatus(ctx.slug);
-      return { ok: false, project: ctx.slug, ...parsed };
+      return { ok: false, project: ctx.slug, progress: progressSummary(progress), ...parsed };
     }
+    progress.fail(new Error(`Pipeline interno: ${(JSON.stringify(parsed) || "").slice(0, 200)}`));
     throw new Error(`Pipeline interno falhou: ${(JSON.stringify(parsed) || "").slice(0, 500)}`);
   }
+  progress.finish({ previewImagePath: parsed.new_texture_path || parsed.clean_path || "" });
   if (!ctx.legacy) {
     touchProject(ctx.slug);
     writeProjectStatus(ctx.slug);
@@ -204,6 +219,7 @@ export function toolTranslateTexture(sourceImagePath, targetLanguage = "Portugue
   return {
     ok: true,
     project: ctx.slug,
+    progress: progressSummary(progress),
     new_texture_path: parsed.new_texture_path,
     clean_path: parsed.clean_path,
     original_copy: originalCopy,
@@ -237,12 +253,21 @@ export async function toolTranslateTexturesBatch(manifestPath, outputDir, opts =
   const out = outputDir || ctx.dirs.pt;
   fs.mkdirSync(out, { recursive: true });
   const mode = normalizeStyleMode(opts.styleMode);
+  // HUD do lote: total = manifesto filtrado; o progresso fino (OCR/LaMa/gate/
+  // render e a imagem de prévia) vem do batch_processor.py pelo mesmo arquivo.
+  const progress = createProgressTracker({
+    ctx, taskType: "texture_batch",
+    title: `Lote de Texturas (${items.length})`,
+    stage: "Lote de texturas", activeModel: "ComfyUI / LaMa (GPU)",
+    total: opts.limit ? Math.min(items.length, Number(opts.limit) || items.length) : items.length,
+  });
   const args = [path.join("scripts", "textures", "batch_processor.py"),
     "--manifest", manifestPath, "--output", out,
     "--glossary", glossaryPaths(projectSlug).main,
     "--style-mode", mode,
     "--comfy-dir", CONFIG.comfyDir, "--comfy-url", CONFIG.comfyUrl];
   if (!ctx.legacy) args.push("--project-slug", ctx.slug);
+  if (progress.file) args.push("--progress-file", progress.file);
   if (!CONFIG.comfyManageServer) args.push("--no-manage-server");
   if (!CONFIG.comfyGpu) args.push("--no-gpu");
   if (opts.limit) args.push("--limit", String(opts.limit));
@@ -257,15 +282,21 @@ export async function toolTranslateTexturesBatch(manifestPath, outputDir, opts =
   const tail = ((r.stdout || "") + "\n" + (r.stderr || "")).slice(-3000);
   // exit 3 = parcial com needs_review (esperado quando há residual) — não é erro fatal.
   if (r.status !== 0 && r.status !== 3) {
+    progress.fail(new Error(`batch_processor exit ${r.status ?? "?"}`));
     touchProject(ctx.slug);
-    return { ok: false, project: ctx.slug, out, glossaryPrepass, summaryPath: fs.existsSync(summaryPath) ? summaryPath : null, summary, logTail: tail };
+    return { ok: false, project: ctx.slug, out, progress: progressSummary(progress), glossaryPrepass, summaryPath: fs.existsSync(summaryPath) ? summaryPath : null, summary, logTail: tail };
   }
+  progress.finish({
+    stage: r.status === 3 ? "Lote concluído com revisão pendente" : "Concluído",
+    previewImagePath: (summary && Object.values(summary).map((s) => s && (s.new_texture_path || s.clean_path)).filter(Boolean).pop()) || "",
+  });
   if (!ctx.legacy) {
     touchProject(ctx.slug);
     writeProjectStatus(ctx.slug);
   }
   return {
     ok: r.status === 0, project: ctx.slug, out, styleMode: mode, glossaryPrepass, summaryPath,
+    progress: progressSummary(progress),
     summaryKeys: summary ? Object.keys(summary).length : 0, partial: r.status === 3,
     ocrAssessment: assessment,
     ocrSkipped: assessment.textual && items.length === 0 ? assessment.reason : null,
