@@ -75,6 +75,33 @@ export function assessTextUiSurfaces(textSurfaces, opts = {}) {
 }
 
 /**
+ * Pareamento automático (v0.28.0): `<Tabela>.xml` (origem ZH) + `<Tabela>_<uiLang>.xml`
+ * (pivô EN). O `unity-locate-surfaces.py` já descobre os grupos paralelos; aqui o
+ * papel de cada um vira regra explícita do projeto — o ZH manda no sentido mesmo
+ * em projeto criado com `sourceLang: "en"`, e o EN só apoia a estrutura.
+ */
+export function detectParallelPairing(tables = [], uiLang = "en") {
+  const pairs = (tables || []).filter((g) => g.parallel).map((g) => ({
+    base: g.base,
+    primary: g.primary?.table || null,
+    primaryLang: g.primary?.lang || "",
+    pivot: g.pivot?.table || null,
+    pivotLang: g.pivot?.lang || uiLang,
+    records: (g.surfaces || []).reduce((n, s) => n + (s.records || 0), 0),
+  }));
+  const primaryLang = pairs.find((p) => p.primaryLang && p.primaryLang !== uiLang)?.primaryLang || "";
+  return {
+    primaryLang,
+    pivotLang: uiLang,
+    groups: pairs.length,
+    tables: pairs,
+    rule: primaryLang
+      ? `${primaryLang} é primário (sentido) e ${uiLang} é pivô (estrutura): translate_texts(sourceLang:"${primaryLang}", pivotLang:"${uiLang}", pairTables:true)`
+      : "nenhum par primário+pivô com idiomas distintos",
+  };
+}
+
+/**
  * locate_text_surfaces: descobre TextAssets + tabelas MonoBehaviour, classifica
  * formato/idioma/path_id/slot e grava o mapa em project.json (chave textSurfaces).
  * O plan_extraction passa a usar esse mapa (pareamento primário + pivô, UI textual).
@@ -113,8 +140,14 @@ export function toolLocateTextSurfaces(gameDir, projectSlug, opts = {}) {
     json: outJson,
     recordsFile: doc.recordsFile || null,
   };
+  const pairing = detectParallelPairing(compact.tables, String(opts.uiLang || compact.activeLang || "en"));
   if (!ctx.legacy) {
-    updateProject(ctx.slug, { textSurfaces: compact, uiLang: String(opts.uiLang || "en") });
+    updateProject(ctx.slug, {
+      textSurfaces: compact,
+      uiLang: String(opts.uiLang || "en"),
+      primaryLang: pairing.primaryLang || undefined,
+      pivotLang: pairing.pivotLang || undefined,
+    });
     logEvent(ctx.slug, {
       stage: "01_extract",
       severity: doc.errors?.length ? "warning" : "info",
@@ -138,6 +171,7 @@ export function toolLocateTextSurfaces(gameDir, projectSlug, opts = {}) {
       primary: g.primary?.table || null, pivot: g.pivot?.table || null,
       records: g.surfaces.reduce((n, s) => n + (s.records || 0), 0),
     })),
+    pairing,
     textureAssessment: assessTextUiSurfaces(compact, { candidateTextures: textures }),
     json: outJson,
     recordsFile: compact.recordsFile,
@@ -216,6 +250,18 @@ export function toolPlanExtraction(gameDir, project) {
       out: ws("sweep.jsonl"),
     });
   }
+  // Pareamento primário + pivô: com `<Tabela>.xml` e `<Tabela>_en.xml` extraídos,
+  // a tradução parte do ZH (sentido) apoiada no EN (estrutura).
+  const parallelGroups = surfaces?.counts?.parallelGroups ?? 0;
+  if (parallelGroups) {
+    const pairing = detectParallelPairing(surfaces?.tables || [], surfaces?.activeLang || "en");
+    steps.push({
+      n: steps.length + 1, tool: "traduzir pelo par primário+pivô (automático)",
+      what: `${parallelGroups} grupo(s) <Tabela>.xml + <Tabela>_${pairing.pivotLang}.xml extraídos — ${pairing.rule}`,
+      cmd: `translate_texts(sourceLang:"${pairing.primaryLang || "zh"}", pivotLang:"${pairing.pivotLang}", pairTables:true${pairing.tables[0] ? `, tableFilter:["${pairing.tables[0].base}"]` : ""})`,
+      out: ws("tables/"),
+    });
+  }
   // Texturas: se a UI é 100% textual e não há textura de menu candidata, marca o
   // OCR em lote como dispensável (evita processar 2.000 texturas sem motivo).
   const candidateTextures = ctx.legacy ? 0 : projectSummary(ctx.slug).texturesOriginal;
@@ -258,13 +304,14 @@ export function toolPlanExtraction(gameDir, project) {
         generatedAt: surfaces.generatedAt,
       }
       : null,
+    pairing: parallelGroups ? detectParallelPairing(surfaces?.tables || [], surfaces?.activeLang || "en") : null,
     texture,
     steps,
     guards: [
       "Ordem: locate -> dados -> levels -> tabelas -> sweep -> coverage. Só traduza com coverage sem órfãos.",
       "clean_map antes de traduzir (identificadores quebram o jogo) + build_glossary antes de translate_texts.",
       "TextAsset/MonoBehaviour tabular: traduza só registros com translatable=true; id/número/campo vazio ficam intactos.",
-      "Com par primário+pivô, envie sourceLang do primário e pivotLang='en' (o inglês só apoia a estrutura).",
+      "Com par primário+pivô, envie sourceLang do primário e pivotLang='en' (o inglês só apoia a estrutura); pairTables:true pareia os `<Tabela>.xml` extraídos por (id, campo) e faz write-back em 03_translated/tables.",
       "validate_patch audita o 06_build: contagem, CJK residual, estrutura e glifos acentuados da fonte.",
     ],
   };

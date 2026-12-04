@@ -8,16 +8,20 @@ import crypto from "node:crypto";
 import { CONFIG } from "./config.js";
 import {
   TRANSLATE_MODEL,
+  UI_MODEL,
+  GLOSSARY_MODEL,
   SUPPORTED_SOURCE_LANGS,
   SUPPORTED_TONES,
   DRAFT_MODEL,
   DRAFT_TEMPERATURE,
   DRAFT_SYSTEM_PROMPT,
+  POLISH_MODEL,
   POLISH_SYSTEM_PROMPT,
   POLISH_NUM_CTX,
   POLISH_TEMPERATURE,
   POLISH_WINDOW_SIZE,
   REPAIR_SYSTEM_PROMPT,
+  classifyTranslationTask,
   buildTranslationPrompt,
   buildStructuredTranslationPrompt,
   buildGlossaryPrompt,
@@ -27,8 +31,10 @@ import {
   buildRepairPrompt,
   buildSegmentPrompt,
   canonicalSpeaker,
+  pivotSpeakerName,
   cleanTagEdges,
   fixHighlightTags,
+  glossaryMisses,
   joinSpeakerLine,
   maskStructure,
   mergeGlossaryDefaults,
@@ -43,6 +49,7 @@ import {
   validateTranslations,
 } from "./translation-guide.js";
 import { loadGlossary, loadQaLimits, loadQaRules, reviewPairs } from "./textkit.js";
+import { auditTableSync, filterRecords, loadParallelTableRecords, syncTranslationsToTables } from "./tables.js";
 import { projectContext, addNeedsReview, readNeedsReview, resolveNeedsReview, readProject, touchProject, writeProjectStatus } from "./project-manager.js";
 import { logEvent, codeForIssue } from "./logger.js";
 import { applyPatches } from "./patcher.js";
@@ -53,7 +60,7 @@ function engineOf(ctx) {
   try { return String(readProject(ctx.slug).engine || ""); } catch { return ""; }
 }
 
-export { TRANSLATE_MODEL, SUPPORTED_SOURCE_LANGS, SUPPORTED_TONES, buildGlossaryCandidates, validateTranslations };
+export { TRANSLATE_MODEL, UI_MODEL, GLOSSARY_MODEL, SUPPORTED_SOURCE_LANGS, SUPPORTED_TONES, buildGlossaryCandidates, validateTranslations, classifyTranslationTask };
 
 async function ollamaGenerate(prompt, model, host, options = {}) {
   const payload = { model, prompt, stream: false, think: false };
@@ -107,7 +114,7 @@ export function normalizeTranslateInput(input) {
   const raw = Array.isArray(input) ? input : (input?.records || input?.texts || []);
   return (Array.isArray(raw) ? raw : []).map((item, index) => {
     if (typeof item === "string") {
-      return { index, table: "", id: "", field: "", node: "", kind: "", source: item, pivot: "" };
+      return { index, table: "", id: "", field: "", node: "", kind: "", occurrence: null, source: item, pivot: "" };
     }
     const record = item || {};
     const source = String(record.source ?? record.text ?? record.original ?? "");
@@ -119,6 +126,7 @@ export function normalizeTranslateInput(input) {
       field: String(record.field ?? ""),
       node: String(record.node ?? ""),
       kind: String(record.kind ?? ""),
+      occurrence: Number.isInteger(record.occurrence) ? record.occurrence : null,
       source: source || pivot,
       pivot: source ? pivot : "",
       translate: record.translate,
@@ -223,6 +231,8 @@ export function rememberApproved(file, pairs, rejected = new Set(), meta = {}) {
     if (rejected.has(i)) continue;
     const { source, translation } = pairs[i] || {};
     if (!source || !translation) continue;
+    // Eco de prompt nunca vira memória (senão se autoperpetua em todo lote).
+    if (PROMPT_ECHO_RE.test(String(translation))) continue;
     const key = translationMemoryKey(source, pairs[i]);
     const cur = mem.get(key);
     if (cur && cur.translation === translation) continue;
@@ -230,6 +240,10 @@ export function rememberApproved(file, pairs, rejected = new Set(), meta = {}) {
       source, translation, at: ts, ...meta,
       ...(pairs[i]?.table ? { table: pairs[i].table } : {}),
       ...(pairs[i]?.field ? { field: pairs[i].field } : {}),
+      ...(pairs[i]?.id ? { id: pairs[i].id } : {}),
+      // Ocorrência é o que permite auditar a n-ésima `<content>` do mesmo id
+      // contra o XML injetado (write-back memória x tabela, v0.28.0).
+      ...(Number.isInteger(pairs[i]?.occurrence) ? { occurrence: pairs[i].occurrence } : {}),
     });
     if (cur) updated++; else added++;
   }
@@ -254,7 +268,7 @@ function saveQaReport(ctx, flagged, meta = {}) {
 function parseNumbered(out, count) {
   const lines = {};
   for (const line of out.split("\n")) {
-    const m = line.trim().match(/^\[?(\d+)\]?[).:\-]*\s*(.*)$/);
+    const m = line.trim().match(/^\[?(\d+)\]?[|).:\-]*\s*(.*)$/);
     if (m) {
       const i = Number(m[1]) - 1;
       if (i >= 0 && i < count && m[2].trim()) lines[i] = m[2].trim().replace(/^["']|["']$/g, "");
@@ -284,7 +298,8 @@ export async function toolBuildGlossary(texts, opts = {}) {
   if (!candidates.length) {
     return { ok: true, model: TRANSLATE_MODEL, sourceLang, candidates: [], entries: [], message: "Nenhum candidato (textos curtos/dispersos)." };
   }
-  const model = opts.model || CONFIG.translateModel || TRANSLATE_MODEL;
+  // Glossário é tarefa curta e estruturada: qwen3.5:9b (não precisa do 12B).
+  const model = opts.model || CONFIG.translateGlossaryModel || GLOSSARY_MODEL;
   const host = opts.host || CONFIG.ollamaHost;
   const generate = opts.generate || ollamaGenerate;
   const raw = await generate(buildGlossaryPrompt(candidates, { sourceLang }), model, host);
@@ -391,7 +406,9 @@ function preparePipelineRecord(record, index, entries, sourceLang) {
     bodyEn: record.pivot || "",
     maskedBody: masked,
     tokens,
-    speaker: canonicalSpeaker(parsed.speaker, pivot.speaker, entries),
+    // Origem ZH com falante => o prefixo do pivô é nome de personagem mesmo com
+    // mais de 24 chars ("Seriously injured disciple:"); sem isso o nome sumia da fala.
+    speaker: canonicalSpeaker(parsed.speaker, pivot.speaker || (parsed.speaker ? pivotSpeakerName(record.pivot || "") : ""), entries),
     homophoneFixed: normalized.changed,
     hasColorTag: /<color=/i.test(String(record.source ?? "")),
     draft: "",
@@ -399,16 +416,115 @@ function preparePipelineRecord(record, index, entries, sourceLang) {
   };
 }
 
+const PROMPT_ECHO_RE = /\[(ZH|PIVOT_EN|RASCUNHO_MT|LIMITE)\]|^\s*#{2,3}\s*\d+\s*$/m;
+const PH_LEFTOVER_RE = /__PH_\d+__/g;
+
+const GLOSSARY_REPAIR_SYSTEM_PROMPT =
+  "Você revisa uma tradução pt-BR de um jogo. Reescreva a linha INTEIRA mantendo o prefixo "
+  + "de quem fala, as tags <color=...>...</color> (com o nome da habilidade traduzido lá dentro) "
+  + "e as quebras de linha. Nomes de item/sistema do original NUNCA são resumidos nem "
+  + "colocados dentro da tag. Responda só a linha traduzida, sem comentários.";
+
+/**
+ * Dica de posição do termo na origem: `嗜血印主动技能<color>借酒浇愁</color>` qualifica o
+ * que está dentro da tag, então o alvo entra ANTES dela (o modelo tende a colocar no
+ * lugar errado quando só recebe `origem => alvo`).
+ */
+function termPlacementHint(bodyZh, source) {
+  const zh = String(bodyZh ?? "");
+  const at = zh.indexOf(String(source ?? ""));
+  if (at < 0) return "";
+  const nextColor = zh.indexOf("<color", at + String(source).length);
+  if (nextColor >= 0 && nextColor - (at + String(source).length) <= 8) {
+    return "vem imediatamente ANTES da tag <color> e qualifica o nome dentro dela; não coloque o termo dentro da tag";
+  }
+  const prevClose = zh.lastIndexOf("</color>", at);
+  if (prevClose >= 0 && at - prevClose <= 8) return "vem logo DEPOIS do fechamento de uma tag <color>";
+  return "";
+}
+
+/**
+ * Reparo dirigido por glossário: uma chamada por fala que perdeu termo obrigatório.
+ * É a causa (o modelo ignorou o glossário), não a string: o termo entra pela
+ * instrução e a linha só é aceita se o QA determinístico concordar.
+ */
+async function repairGlossaryText(item, text, misses, cfg) {
+  if (!cfg?.generate || !text) return "";
+  const terms = misses.map((m) => {
+    const hint = termPlacementHint(item.bodyZh, m.source);
+    return `- ${m.source} => ${m.target}${hint ? ` (${hint})` : ""}`;
+  }).join("\n");
+  const prompt = `ORIGINAL (ZH): ${item.bodyZh}\nPIVÔ (EN): ${item.bodyEn || "(sem pivô)"}\n`
+    + `TRADUÇÃO ATUAL: ${text}\nTERMOS OBRIGATÓRIOS:\n${terms}`;
+  let out = "";
+  try {
+    const raw = await cfg.generate(prompt, cfg.polishModel, cfg.host, {
+      temperature: 0.1, num_ctx: cfg.polishNumCtx, num_predict: 600, system: GLOSSARY_REPAIR_SYSTEM_PROMPT,
+    });
+    if (cfg.stats) cfg.stats.polishCalls = (cfg.stats.polishCalls || 0) + 1;
+    // Fala com \n é multi-linha: mantém as linhas até o modelo começar a comentar.
+    const kept = [];
+    for (const line of String(raw ?? "").replace(/\r/g, "").split("\n").map((l) => l.trim()).filter(Boolean)) {
+      if (/^(nota|observa[çc][ãa]o|explica[çc][ãa]o|corre[çc][ãa]o)\s*[:\-]/i.test(line)) break;
+      kept.push(line.replace(/^\s*\d+\s*[|.]\s*/, ""));
+    }
+    out = kept.join("\n").replace(/^Falante:\s*/i, "").replace(/^["“']([\s\S]*)["”']$/, "$1").trim();
+  } catch { return ""; }
+  if (!out || PROMPT_ECHO_RE.test(out)) return "";
+  if (!["zh", "ja"].includes(String(cfg.sourceLang || "")) && CJK_ANY_RE.test(out)) return "";
+  return out;
+}
+
+/** Aplica o reparo de glossário numa linha finalizada (sem tocar no que já está ok). */
+async function applyGlossaryRepair(item, text, cfg, stats) {
+  if (!text || !cfg.entries?.length || !cfg.generate) return text;
+  const miss = (value) => glossaryMisses({ source: item.source, pivot: item.bodyEn, translation: value }, cfg.entries);
+  const misses = miss(text);
+  if (!misses.length) return text;
+  stats.glossaryRepairs ||= { attempted: 0, fixed: 0 };
+  stats.glossaryRepairs.attempted++;
+  const fixed = await repairGlossaryText(item, text, misses, { ...cfg, stats });
+  if (fixed && !miss(fixed).length) {
+    stats.glossaryRepairs.fixed++;
+    return fixed;
+  }
+  return text;
+}
+const CJK_ANY_RE = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/;
+
+/**
+ * O corpo devolvido pelo modelo é usável como tradução?
+ * Rejeita eco do prompt (`[ZH]…[PIVOT_EN]…[RASCUNHO_MT]`) e CJK residual num
+ * projeto cuja origem NÃO é CJK — o gemma 12B às vezes devolve o bloco inteiro,
+ * e sem esta guarda o texto ia para o QA (que não vê CJK quando a origem tem).
+ */
+function usableTranslationBody(text, item, sourceLang) {
+  const body = String(text ?? "");
+  if (!body.trim()) return false;
+  if (PROMPT_ECHO_RE.test(body)) return false;
+  if (!["zh", "ja"].includes(String(sourceLang || "")) && CJK_ANY_RE.test(body)) return false;
+  if (item?.tokens?.length && !structureStatus(body, item.tokens).ok) return false;
+  return true;
+}
+
 /** Restaura markup, limpa bordas de tag e recoloca o falante canônico. */
 function finalizePipelineItem(item, body, entries) {
   const restored = restoreStructure(body, item.tokens);
-  const highlighted = fixHighlightTags(item.source, cleanTagEdges(restored.text), entries);
+  // Sobra `__PH_n__` que não existe na origem é alucinação do polimento (o modelo
+  // vê os marcadores no prompt): sai do texto em vez de ir para o XML.
+  const stray = (restored.text.match(PH_LEFTOVER_RE) || []);
+  // Vira espaço (não some) para não colar palavras: `Finalmente__PH_3__saí`.
+  const cleaned = stray.length
+    ? restored.text.replace(/[ \t]*__PH_\d+__[ \t]*/g, " ").replace(/[ \t]{2,}/g, " ").replace(/\s+([,.;:!?…])/g, "$1").trim()
+    : restored.text;
+  const highlighted = fixHighlightTags(item.source, cleanTagEdges(cleaned), entries);
   const normalized = normalizeAliases(highlighted.text, entries, { ignoreCase: true });
   const text = joinSpeakerLine(item.speaker, normalized.text);
   return {
     text,
     cjk: cjkCount(text),
-    structureOk: !restored.missing.length,
+    structureOk: !restored.missing.length && !stray.length,
+    stray,
     aliases: normalized.replaced,
   };
 }
@@ -485,6 +601,10 @@ async function runTwoPhasePipeline(records, pending, cfg) {
     repairs: { attempted: 0, fixed: 0, failed: 0, segmentSplit: 0 },
     speakers: { extracted: 0, normalized: 0 },
     homophones: 0, cjkResidual: 0, structureFailed: 0, unload: null, seconds: 0,
+    // Candidato recusado (eco de prompt/CJK) e linha que ficou sem tradução.
+    rejected: 0, rejectedOut: 0,
+    // Reparo dirigido por glossário (termo obrigatório ausente na linha).
+    glossaryRepairs: { attempted: 0, fixed: 0 },
   };
   const started = Date.now();
   const items = pending.map((index) => preparePipelineRecord(records[index], index, cfg.entries, cfg.sourceLang));
@@ -564,17 +684,27 @@ async function runTwoPhasePipeline(records, pending, cfg) {
     }
     const finalized = [];
     for (const item of window) {
-      let body = item.polished || item.draft;
-      if (!structureStatus(body, item.tokens).ok) {
-        const repaired = await repairPipelineItem(item, repairCfg);
-        if (repaired) body = repaired;
+      // Candidato válido = sem eco de prompt, sem CJK e com todos os tokens.
+      let body = "";
+      if (usableTranslationBody(item.polished, item, cfg.sourceLang)) {
+        body = item.polished;
+      } else {
+        stats.rejected++;
+        if (usableTranslationBody(item.draft, item, cfg.sourceLang)) {
+          body = item.draft;
+        } else {
+          const repaired = await repairPipelineItem(item, repairCfg);
+          if (repaired && usableTranslationBody(repaired, item, cfg.sourceLang)) body = repaired;
+        }
       }
+      if (!body) stats.rejectedOut++;
       const out = finalizePipelineItem(item, body, cfg.entries);
+      const finalText = await applyGlossaryRepair(item, out.text, cfg, stats);
       stats.cjkResidual += out.cjk;
       if (!out.structureOk) stats.structureFailed++;
       if (item.speaker) stats.speakers.normalized++;
-      results.set(item.index, out.text);
-      finalized.push([item.index, out.text]);
+      results.set(item.index, finalText);
+      finalized.push([item.index, finalText]);
     }
     if (cfg.onProgress) cfg.onProgress(finalized);
   }
@@ -618,17 +748,19 @@ async function runSinglePass(records, batches, cfg) {
           }
         } catch { /* mantém o rascunho */ }
       }
-      if (item.tokens.length && !structureStatus(value, item.tokens).ok) {
+      if (!usableTranslationBody(value, item, cfg.sourceLang)) value = "";
+      if (!value) {
         const repairCfg = { ...cfg, stats: { polishCalls: 0, repairs: { attempted: 0, fixed: 0, failed: 0, segmentSplit: 0 } } };
         const repaired = await repairPipelineItem(item, repairCfg);
         stats.calls += repairCfg.stats.polishCalls;
         if (repaired) { value = repaired; stats.repaired++; }
       }
       const out = finalizePipelineItem(item, value, cfg.entries);
+      const finalText = await applyGlossaryRepair(item, out.text, cfg, stats);
       stats.cjkResidual += out.cjk;
       if (!out.structureOk) stats.structureFailed++;
       if (item.speaker) stats.speakers.normalized++;
-      results.set(item.index, out.text);
+      results.set(item.index, finalText);
     }
   }
   return { results, stats };
@@ -649,10 +781,28 @@ export async function toolTranslateTexts(texts, opts = {}) {
     throw new Error(`sourceLang inválido: ${sourceLang} (use ${SUPPORTED_SOURCE_LANGS.join("|")}).`);
   }
   const tone = SUPPORTED_TONES.includes(opts.tone) ? opts.tone : "neutro";
-  const records = normalizeTranslateInput(opts.records ? { records: opts.records } : texts);
-  if (!records.length) throw new Error("texts/records vazio.");
-  const pivotLang = opts.pivotLang || (records.some((r) => r.pivot) ? "en" : "");
   const ctx = projectContext(opts.projectSlug ?? opts.project);
+  // Pareamento ZH (origem) + EN (pivô): o `<Tabela>.xml` extraído manda no
+  // sentido mesmo em projeto criado com sourceLang "en"; o `_en` só apoia a
+  // estrutura. Sem os dois arquivos, os `records` informados valem como estão.
+  const pairing = (opts.pairTables || opts.tablesDir)
+    ? loadParallelTableRecords(opts.tablesDir || path.join(ctx.dirs.extracted, "tables"), {
+      tableFilter: opts.tableFilter, ids: opts.ids, pivotLang: opts.pivotLang || "en",
+    })
+    : null;
+  const inputRecords = normalizeTranslateInput(
+    pairing && pairing.records.length
+      ? { records: pairing.records }
+      : (opts.records ? { records: opts.records } : texts),
+  );
+  // Retradução seletiva: só as tabelas/ids pedidos entram no lote.
+  const records = filterRecords(inputRecords, { tableFilter: opts.tableFilter, ids: opts.ids });
+  if (!records.length) {
+    throw new Error(opts.pairTables
+      ? "nenhum par ZH+EN encontrado em 01_extracted/tables para este tableFilter/ids."
+      : "texts/records vazio (ou tableFilter/ids não casaram).");
+  }
+  const pivotLang = opts.pivotLang || (records.some((r) => r.pivot) ? "en" : "");
   const { entries: projectEntries } = loadGlossary(opts.glossaryPath || ctx.dirs.glossary);
   // Base canônica ZH (controles + entidades) sem sobrescrever o glossário do projeto.
   const entries = mergeGlossaryDefaults(projectEntries, sourceLang);
@@ -670,7 +820,13 @@ export async function toolTranslateTexts(texts, opts = {}) {
     : opts.pipelineMode === "single" ? "single"
       : (customGenerate ? "single" : "2phase");
   const draftModel = opts.draftModel || CONFIG.translateDraftModel || DRAFT_MODEL;
-  const polishModel = opts.polishModel || opts.model || CONFIG.translateModel || TRANSLATE_MODEL;
+  // Roteamento híbrido: UI curta/controles pedem concisão (qwen3.5:9b);
+  // diálogo, lore e itens pedem voz (gemma3 12B quantizado).
+  const task = opts.task === "ui" || opts.task === "literary" ? opts.task : classifyTranslationTask(records);
+  const polishDefault = task === "ui"
+    ? (CONFIG.translateUiModel || UI_MODEL)
+    : (CONFIG.translatePolishModel || POLISH_MODEL);
+  const polishModel = opts.polishModel || opts.model || polishDefault;
   const model = polishModel;
   const windowSize = Math.max(1, Number(opts.windowSize ?? POLISH_WINDOW_SIZE));
   const polishNumCtx = Number(opts.polishNumCtx ?? POLISH_NUM_CTX);
@@ -681,11 +837,18 @@ export async function toolTranslateTexts(texts, opts = {}) {
 
   const translations = new Array(records.length).fill(null);
   const source = new Array(records.length).fill(null);
+  // `forceRetranslate` ignora memória E retomada para os registros pedidos: é
+  // assim que um texto ruim herdado do passe antigo deixa de se autoperpetuar.
+  const forceRetranslate = opts.forceRetranslate === true;
   records.forEach((r, i) => {
     const key = translationRecordKey(r);
+    if (forceRetranslate) { resume.delete(key); return; }
     if (resume.has(key)) { translations[i] = resume.get(key); source[i] = "resume"; return; }
     const hit = memory.get(translationMemoryKey(r.source, r)) || memory.get(translationMemoryKey(r.source));
-    if (hit?.translation) { translations[i] = hit.translation; source[i] = "memory"; }
+    if (hit?.translation && !PROMPT_ECHO_RE.test(String(hit.translation))) {
+      translations[i] = hit.translation;
+      source[i] = "memory";
+    }
   });
 
   const pending = records.map((r, i) => i).filter((i) => translations[i] === null);
@@ -716,7 +879,7 @@ export async function toolTranslateTexts(texts, opts = {}) {
 
   const pairs = records.map((r, i) => ({
     source: r.source, translation: translations[i], table: r.table, id: r.id, field: r.field, kind: r.kind,
-    pivot: r.pivot, index: i,
+    pivot: r.pivot, occurrence: r.occurrence, index: i,
   }));
   const review = reviewPairs(pairs, {
     sourceLang, glossary, glossaryMap,
@@ -731,6 +894,7 @@ export async function toolTranslateTexts(texts, opts = {}) {
   let savedTo = null;
   let remembered = { added: 0, updated: 0, total: memory.size };
   let resumePath = null;
+  let tableSync = null;
   if (!ctx.legacy) {
     savedTo = path.join(ctx.dirs.translated, "translations.jsonl");
     const ts = new Date().toISOString();
@@ -745,6 +909,15 @@ export async function toolTranslateTexts(texts, opts = {}) {
       resume.set(translationRecordKey(records[p.index]), p.translation);
     }
     resumePath = saveResume(resumeFile, resume);
+    // Write-back memória -> tabela: `03_translated/tables/*.xml` é o que o build
+    // injeta (TextAsset inteiro), então o texto aprovado tem de estar lá.
+    const tablesDir = path.join(ctx.dirs.translated, "tables");
+    if (opts.writeTables !== false && fs.existsSync(tablesDir)) {
+      tableSync = syncTranslationsToTables(
+        tablesDir,
+        pairs.filter((p) => p.translation && !errorIdx.has(p.index)),
+      );
+    }
     saveQaReport(ctx, review.flagged, { model, sourceLang, tone, checked: pairs.length, severity: review.summary });
     const queued = [
       ...review.flagged.flatMap((f) => (f.issues || []).filter((i) => i.severity !== "info").map((i) => ({
@@ -770,7 +943,8 @@ export async function toolTranslateTexts(texts, opts = {}) {
       severity: review.ok ? "info" : "warning",
       code: review.ok ? "I_TRANSLATE_BATCH" : "W_TRANSLATE_QA",
       target: { file: savedTo },
-      message: `${translated} traduzido(s) · ${records.length - pending.length} reutilizado(s) (memória/resume) · ${batches.length} lote(s)${pipelineNote} · QA: ${review.summary.errors} erro(s) / ${review.summary.warnings} aviso(s)`,
+      message: `${translated} traduzido(s) · ${records.length - pending.length} reutilizado(s) (memória/resume) · ${batches.length} lote(s)${pipelineNote}${forceRetranslate ? " · força-retradução" : ""} · QA: ${review.summary.errors} erro(s) / ${review.summary.warnings} aviso(s)`
+        + (tableSync ? ` · tabelas: ${tableSync.updated} escrita(s)${tableSync.missed.length ? `, ${tableSync.missed.length} sem nó` : ""}` : ""),
       suggested_action: review.ok ? "" : "apply_patches -> review_translation -> promote_fix",
     });
     writeProjectStatus(ctx.slug);
@@ -779,6 +953,13 @@ export async function toolTranslateTexts(texts, opts = {}) {
     ok: review.ok,
     model, sourceLang, pivotLang: pivotLang || null, tone, project: ctx.slug,
     pipelineMode,
+    task,
+    routing: { task, draftModel, polishModel, uiModel: CONFIG.translateUiModel || UI_MODEL },
+    tableFilter: opts.tableFilter ?? null,
+    ids: opts.ids ?? null,
+    forceRetranslate,
+    pairing: pairing ? pairing.tables : null,
+    tableSync,
     draftModel: pipelineMode === "2phase" ? draftModel : null,
     polishModel: pipelineMode === "2phase" ? polishModel : model,
     pipeline: pipeline?.stats ? { mode: pipelineMode, ...pipeline.stats } : null,
@@ -815,6 +996,7 @@ export async function toolReviewTranslation(pairs, opts = {}) {
     field: String(p.field ?? ""),
     kind: String(p.kind ?? ""),
     source: String(p.source ?? p.text ?? p.original ?? ""),
+    pivot: String(p.pivot ?? ""),
     translation: String(p.translation ?? p.target ?? ""),
   })).filter((p) => p.source || p.translation);
   if (!withTranslation.length) throw new Error("pairs vazio (esperava [{source, translation}]).");
@@ -841,6 +1023,22 @@ export async function toolReviewTranslation(pairs, opts = {}) {
     qaRules: { rules: qaRules.rules.length, files: qaRules.files, suppressed: (review.suppressed || []).length },
   };
   if (!ctx.legacy) {
+    // Auditoria memória x tabela: o build injeta `03_translated/tables/*.xml`
+    // inteiro, então um valor só na memória nunca chega ao jogo.
+    const tableAudit = auditTableSync(path.join(ctx.dirs.translated, "tables"), ctx.dirs.translationMemory);
+    if (!tableAudit.skipped) {
+      result.tableSync = tableAudit;
+      if (tableAudit.diverged.length) {
+        logEvent(ctx.slug, {
+          stage: "05_review",
+          severity: "warning",
+          code: "W_TABLE_SYNC_DIVERGENCE",
+          target: { file: path.join(ctx.dirs.translated, "tables") },
+          message: `${tableAudit.diverged.length} de ${tableAudit.checked} registro(s) divergem entre translation_memory.json e as tabelas XML (ex.: ${tableAudit.diverged.slice(0, 3).map((d) => `${d.table}:${d.id}:${d.field}`).join(", ")}).`,
+          suggested_action: "Retraduzir com translate_texts (forceRetranslate + writeTables) ou corrigir o XML: o build empacotaria texto pré-revisão.",
+        });
+      }
+    }
     result.qaReport = saveQaReport(ctx, review.flagged, {
       sourceLang, step: "review_translation", checked: withTranslation.length, severity: review.summary,
     });

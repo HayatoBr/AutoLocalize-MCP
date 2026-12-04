@@ -1,7 +1,12 @@
 /**
  * Guia de tradução — fonte única de verdade para PT-BR natural em jogos.
  *
- * Modelo padrão de TRADUÇÃO DE TEXTO: qwen3.5:9b (Ollama local).
+ * Arquitetura híbrida (v0.28.0), todos locais no Ollama:
+ *   - Fase 1 (rascunho fiel ZH->PT): `ali6parmak/hy-mt1.5:latest` (4,6 GB).
+ *   - Fase 2 (polimento literário): `MHKetbi/Unsloth_gemma3-12b-it:q3_K_M` (6,0 GB).
+ *   - UI curta / glossário (concisão + teto de largura): `qwen3.5:9b` (6,6 GB).
+ * O motor de rascunho é descarregado da VRAM (`keep_alive: 0`) entre as fases:
+ * a RTX 2060 Super tem 8 GB e não cabe o 4,6 GB + o 6,0 GB ao mesmo tempo.
  * ATENÇÃO: não confundir com o modelo de VISÃO (qwen3-vl:8b), usado só para
  * classificar textura/fonte na tool externa de imagens.
  *
@@ -138,6 +143,8 @@ export function wordBoundaryRegex(needle, flags = "iu") {
 
 const SEVERITY = {
   empty: "error",
+  // Trava do glossário (v0.28.0): termo obrigatório ausente/trocado bloqueia o QA.
+  "glossary-miss": "error",
   "placeholder-mismatch": "error",
   "cjk-residual": "error",
   "tag-mismatch": "error",
@@ -419,6 +426,105 @@ export function normalizeGlossaryEntry(entry) {
 }
 
 /**
+ * Que tipo de texto é este lote? UI curta/controles vão para o modelo de UI
+ * (qwen3.5:9b: obedece teto de largura e concisão); diálogo/lore/itens vão para
+ * o localizador literário (gemma3 12B). Determinístico, sem chamada extra.
+ */
+const UI_TABLE_RE = /(^|[^a-z])(ui|uitable|msgtips|controls?|tips?|help|tutorial)([^a-z]|$)/i;
+const UI_FIELD_RE = /^(keys?|keys2|hotkey|button|bind|input|label|title|tip)$/i;
+
+export function classifyTranslationTask(records = []) {
+  const list = (Array.isArray(records) ? records : []).filter((r) => r && String(r.source ?? "").trim());
+  if (!list.length) return "literary";
+  let ui = 0;
+  for (const r of list) {
+    const table = String(r.table ?? "");
+    const field = String(r.field ?? "");
+    const source = String(r.source ?? "");
+    if (UI_TABLE_RE.test(table) || UI_FIELD_RE.test(field)) ui++;
+    else if (!table && !field && source.length <= 40) ui++; // string solta e curta = UI
+  }
+  return ui * 2 >= list.length ? "ui" : "literary";
+}
+
+/** Palavras de ligação que não identificam termo nenhum. */
+const GLOSSARY_STOPWORDS = new Set([
+  "de", "da", "do", "das", "dos", "e", "a", "o", "as", "os", "um", "uma",
+  "no", "na", "nos", "nas", "para", "com", "por", "que", "the", "of", "and",
+]);
+
+/**
+ * Formas aceitas de um termo do glossário na tradução: o alvo canônico, os
+ * aliases já em PT-BR e cada palavra de conteúdo do alvo (flexão/elipse natural:
+ * "barreira mágica" aceita "barreira"). Variantes em inglês/chinês não contam.
+ */
+export function allowedGlossaryForms(entry) {
+  const e = normalizeGlossaryEntry(entry);
+  const forms = new Set();
+  const add = (v) => { const s = String(v ?? "").trim(); if (s) forms.add(s); };
+  add(e.target);
+  for (const alias of e.aliases) if (!CJK_ANY.test(alias)) add(alias);
+  for (const word of String(e.target).split(/[^\p{L}\p{N}]+/u)) {
+    if (word.length >= 4 && !GLOSSARY_STOPWORDS.has(word.toLowerCase())) add(word);
+  }
+  return [...forms];
+}
+
+/** Comparação sem acento e sem caixa: "encantacao" casa "encantação". */
+export function foldForGlossary(text) {
+  return String(text ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+}
+
+/**
+ * Trava do glossário (E_GLOSSARY_MISS): termo obrigatório que aparece na origem
+ * (ZH) ou no pivô (EN) tem de reaparecer na tradução numa forma autorizada.
+ * Determinístico: nenhuma chamada de modelo, nenhuma heurística de similaridade.
+ *
+ * Quem é obrigatório: termo com origem CJK (curadoria de lore, onde o erro
+ * "结界 = selo" nasceu) ou entrada marcada `mandatory: true`. Glossário legado
+ * de palavra comum em EN ("disciple => discípulo") não vira erro: em ZH o sujeito
+ * oculto é a regra e exigir o substantivo em toda fala criaria falso positivo.
+ * `translate:false` (nomes próprios/siglas/teclas) fica fora da checagem.
+ */
+export function glossaryMisses(pair = {}, entries = []) {
+  const pt = String(pair.translation ?? "");
+  if (!pt.trim() || pair.translate === false) return [];
+  const source = String(pair.source ?? "");
+  // Prefixo de falante (`Seriously injured disciple:`) não é texto da fala.
+  const pivot = String(pair.pivot ?? pair.pivotText ?? "").replace(/^\s*[^:\n]{1,40}:\s*/, "");
+  const folded = foldForGlossary(pt);
+  const issues = [];
+  const seen = new Set();
+  for (const raw of entries || []) {
+    const e = normalizeGlossaryEntry(raw);
+    if (!e.translate || !e.source || !e.target) continue;
+    if (!CJK_ANY.test(e.source) && raw?.mandatory !== true) continue;
+    const key = e.source.toLowerCase();
+    if (seen.has(key)) continue;
+    const forms = [e.source, ...e.aliases].filter(Boolean);
+    // Termo com origem CJK só é obrigatório quando o CJK está na ORIGEM. O pivô
+    // EN é paráfrase: "old man"/"sect" aparecem em fala que não tem 老翁/师门 e
+    // criavam erro falso. Num projeto de origem EN (sem CJK) o pivô volta a valer.
+    const sourceHasCjk = CJK_ANY.test(source);
+    const latinRef = sourceHasCjk ? "" : (pivot || source);
+    const inSource = forms.some((form) => (CJK_ANY.test(form)
+      ? source.includes(form)
+      : Boolean(latinRef) && wordBoundaryRegex(form, "iu").test(latinRef)));
+    if (!inSource) continue;
+    seen.add(key);
+    if (allowedGlossaryForms(e).some((form) => folded.includes(foldForGlossary(form)))) continue;
+    issues.push({
+      kind: "glossary-miss",
+      severity: "error",
+      source: e.source,
+      target: e.target,
+      detail: `Glossário manda '${e.source} => ${e.target}' e a tradução não aplica (nem uma variante aceita: ${allowedGlossaryForms(e).join(" / ")}).`,
+    });
+  }
+  return issues;
+}
+
+/**
  * Normalização pós-tradução: variações do mesmo personagem/termo viram o alvo
  * canônico do glossário (aliases -> target). `translate:false` fica intocado.
  */
@@ -446,8 +552,12 @@ export function normalizeAliases(text, entries = [], opts = {}) {
 
 /** Modelo da Fase 1 (tradução automática fiel, roda sem contexto grande). */
 export const DRAFT_MODEL = "ali6parmak/hy-mt1.5:latest";
-/** Modelo da Fase 2 (polimento de PT-BR natural). */
-export const POLISH_MODEL = "qwen3.5:9b";
+/** Modelo da Fase 2 (polimento literário de diálogo/lore em PT-BR). */
+export const POLISH_MODEL = "MHKetbi/Unsloth_gemma3-12b-it:q3_K_M";
+/** UI curta, controles e MsgTips: concisão e teto de largura vencem estilo. */
+export const UI_MODEL = "qwen3.5:9b";
+/** Glossário/candidatos: tarefa curta e estruturada, cabe no modelo menor. */
+export const GLOSSARY_MODEL = "qwen3.5:9b";
 export const POLISH_NUM_CTX = 3072;
 export const POLISH_TEMPERATURE = 0.3;
 export const DRAFT_TEMPERATURE = 0.1;
@@ -500,6 +610,22 @@ export function splitSpeakerLine(text) {
   const body = raw.slice(m[0].length).trim();
   if (!body || /[。！？，、；.!?,]/.test(speaker)) return { speaker: "", body: raw.trim() };
   return { speaker, body };
+}
+
+/**
+ * Nome do falante no pivô EN sem o limite de 24 chars do `PREFIX_RE`:
+ * "Seriously injured disciple:Why..." tem 26 caracteres e o limite existe para
+ * não tratar "Notice: ..." como nome, não para cortar nome de personagem. Só é
+ * chamado quando a origem ZH **já provou** que a linha tem falante.
+ */
+export function pivotSpeakerName(text) {
+  const raw = String(text ?? "");
+  const at = raw.search(/[:：]/);
+  if (at <= 0 || at > 60) return "";
+  const speaker = raw.slice(0, at).trim();
+  const body = raw.slice(at + 1).trim();
+  if (!body || !speaker || /[。！？，、；.!?,]/.test(speaker)) return "";
+  return speaker;
 }
 
 /** Recoloca o nome canônico em PT-BR na frente da fala traduzida. */
@@ -705,14 +831,15 @@ export const POLISH_SYSTEM_PROMPT =
   "3. Elimine calques literais e ordens sintáticas do chinês: nada de 'o irmão mais velho está aqui', 'pedra de sede de sangue'. Fale como um personagem brasileiro falaria em dublagem.\n" +
   "4. Frases curtas e secas, sem floreio, sem tom de novela. Tom: sombrio, marcial, ameaçador quando for o caso.\n" +
   "5. Preserve exatamente todos os tokens __PH_n__, na mesma ordem relativa, sem duplicar, mover nem remover. Traduza o texto que fica entre os tokens: ele será reinserido dentro da tag original.\n" +
-  "6. Não junte nem divida falas: uma linha de saída por fala de entrada, no formato 'N|texto', sem comentários, sem markdown.\n" +
+  "6. Não junte nem divida falas: uma linha de saída por fala de entrada, no formato 'N|texto', sem comentários, sem markdown. NUNCA copie os rótulos [ZH], [PIVOT_EN], [RASCUNHO_MT], [LIMITE] nem o texto chinês para a resposta — eles são só referência.\n" +
   "7. Não invente metáforas, imagens ou superlativos que não estejam no [ZH] nem no [RASCUNHO_MT]. Traduza o que está escrito.\n" +
   "8. Revise a concordância de gênero e número do português brasileiro antes de responder.\n" +
   "9. Não acrescente prefixo de falante: a fala já vem sem o nome de quem fala.\n" +
   "10. Tags de destaque: quando o [ZH] destacar um termo dentro de <color=...>...</color> (mascarado como __PH_i__termo__PH_j__), mantenha DENTRO da tag exclusivamente o termo destacado — não mova palavras de fora para dentro, não acrescente texto extra e não vaze o fechamento.\n" +
   "11. Sujeito oculto: quando o falante comenta a própria ação ou estado sem pronome explícito no [ZH] (ex.: 终于出来了), conjugue o verbo em 1ª pessoa do singular em PT-BR ('Finalmente saí'), nunca em 3ª pessoa ('saiu').\n" +
   "12. Concisão: 1 ideograma ocupa ~2 colunas, então o PT-BR pode ter no máximo ~1,6x a largura do [ZH]. Corte artigo antes de comando/tecla ('aperte a tecla X' → 'aperte X'), advérbios vazios ('continuamente', 'realmente'), muletas ('você pode', 'por aqui') e fechos longos ('e depois termine com ele' → 'e finalize').\n" +
-  "13. Quantidade: [ZH] '消耗<item>×n' é verbo + item + quantidade ('Consome <item> ×n'), nunca locução nominal ('do consumo de <item>').";
+  "13. Quantidade: [ZH] '消耗<item>×n' é verbo + item + quantidade ('Consome <item> ×n'), nunca locução nominal ('do consumo de <item>').\n" +
+  "14. Modal 可以/能/会 + verbo é CAPACIDADE: a frase DEVE conter 'consegue/conseguem' (ou 'é capaz de') antes do verbo — nunca só o verbo no presente ('passam') nem no passado ('atravessaram'). Ex.: '这些魔物为什么可以毫发无伤地通过师门结界？' = 'Por que esses monstros conseguem atravessar a barreira da nossa seita sem um arranhão?'. 毫发无伤 = 'sem um arranhão' (não troque por outra metáfora); 师门 = 'nossa seita'.";
 
 export const REPAIR_SYSTEM_PROMPT =
   "Você é revisor de ESTRUTURA de strings de jogo. Recebe uma fala com tokens " +

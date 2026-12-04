@@ -173,11 +173,22 @@ corrigido".
       2. `draftModel` (default `ali6parmak/hy-mt1.5:latest`, `temperature 0.1`)
          traduz ZH + pivô EN de forma fiel, gravando `translate_resume.json`;
       3. descarga explícita de VRAM (`keep_alive: 0`) do modelo de rascunho;
-      4. `polishModel` (default `qwen3.5:9b`, `temperature 0.3`, `num_ctx 3072`)
-         reescreve janelas de até `windowSize` (6) falas **do mesmo `table/id`**;
+      4. `polishModel` (`temperature 0.3`, `num_ctx 3072`) reescreve janelas de
+         até `windowSize` (6) falas **do mesmo `table/id`**, com **roteamento
+         híbrido** (`classifyTranslationTask`, pelo `table`/`field` do lote):
+         diálogo/lore/itens → `MHKetbi/Unsloth_gemma3-12b-it:q3_K_M`;
+         UI curta/controles/`MsgTips`/`UITable` → `qwen3.5:9b` (concisão e teto
+         de largura). `draftModel`/`polishModel` explícitos vencem; string solta
+         e curta conta como UI. Nunca carregue os dois modelos grandes juntos:
+         a Fase 1 é descarregada antes da Fase 2;
     - `pipelineMode: "single"` faz um passe único; também é o fallback
       automático quando um gerador é injetado (teste/offline não distingue modelos);
-    - **3 blindagens**: homófono `这一代` → `这一带` no [ZH] antes da Fase 1 +
+    - **4 blindagens**: saída com eco de prompt (`[ZH]`/`[PIVOT_EN]`/
+      `[RASCUNHO_MT]`) ou CJK residual num projeto de origem ZH é recusada por
+      `usableTranslationBody` e cai para o rascunho/reparo (nunca vai para o XML
+      nem para a memória; o nome do falante do pivô acima de 24 chars também é
+      preservado; sobra `__PH_n__` alucinada vira espaço); homófono `这一代` →
+      `这一带` no [ZH] antes da Fase 1 +
       glossário base ZH (controles/entidades, o projeto vence); toda linha com
       `<color=` passa pela Fase 2, com bordas internas limpas
       (`<color=...> texto </color>` → `<color=...>texto</color>`) e o termo do
@@ -187,11 +198,31 @@ corrigido".
       estrito e `segment_split` para `\n` (posição reconstruída, não adivinhada),
       CJK residual contado, aliases normalizados e telemetria `I_TRANSLATE_BATCH`
       com fases, unload e reparos;
+    - **reparo dirigido por glossário**: fala que perdeu termo obrigatório recebe
+      **uma** chamada com a lista `origem => alvo` e a dica de posição (termo que
+      vem antes de `<color>` qualifica o nome da tag e não entra nela); só é
+      aceita se `glossaryMisses` concordar (`pipeline.glossaryRepairs`);
     - idioma original manda no sentido; o pivô (`en`) só apoia a estrutura;
     - campos irmãos do mesmo `id` (`name`, `description`, `detail`) ficam no
       mesmo lote, impedindo descrições contraditórias;
     - memória contextual `sha1(table\0field\0source)` + retomada automática
-      (`translate_resume.json`): reexecutar não recolhe tokens de novo.
+      (`translate_resume.json`): reexecutar não recolhe tokens de novo;
+    - **trava do glossário (`E_GLOSSARY_MISS`, determinística)**: termo
+      obrigatório (origem CJK curada ou `mandatory: true`) presente na origem
+      ZH/pivô EN tem de reaparecer na tradução como alvo, alias ou palavra de
+      conteúdo (`barreira mágica` aceita `barreira`/`barreiras`); sinônimo não
+      autorizado (`结界` → `selo`) bloqueia o QA e vai para a fila. Glossário
+      legado de palavra comum em EN não entra (sujeito oculto do ZH seria falso
+      positivo), `translate:false` também não;
+    - **write-back memória → tabela**: toda tradução aprovada é gravada em
+      `03_translated/tables/*.xml` por `(id, field, ocorrência)` (é esse XML que
+      o build injeta; a memória sozinha nunca chega ao jogo).
+      `writeTables: false` desliga;
+    - **retradução seletiva**: `tableFilter`/`ids` recortam o lote e
+      `forceRetranslate: true` ignora memória e retomada só desses registros;
+      `pairTables: true` lê `01_extracted/tables/<Tabela>.xml` (ZH, manda no
+      sentido) + `<Tabela>_en.xml` (EN, apoio) por `(id, field, ocorrência)`
+      mesmo em projeto nascido com `sourceLang: "en"`.
 14. Cada lote emite `I_TRANSLATE_BATCH` / `W_TRANSLATE_QA` em `logs/events.jsonl`.
 
 ## 6. Patches Declarativos, QA e Promoção
@@ -538,6 +569,8 @@ auto_fixed, suggested_action}` e `stage` ∈ `01_extract | 02_glossary |
 | `E_CJK_RESIDUAL` | caractere/pontuação chinesa no texto traduzido |
 | `E_FIELD_DIVERGENCE` | `description` e `detail` do mesmo `id` divergem |
 | `E_ALIAS_DRIFT` | termo do glossário aparece com variante não canônica |
+| `E_GLOSSARY_MISS` | termo obrigatório do glossário sumiu/trocado por sinônimo na tradução (trava do QA) |
+| `W_TABLE_SYNC_DIVERGENCE` | `03_translated/tables/*.xml` diverge da memória aprovada antes do build |
 | `E_INJECT_SIZE_MISMATCH` | tradução maior que o slot do `.assets` (fechado por build/`validate_patch` sem overflow, `auto_fixed`) |
 | `W_STALE_PATCH` | regra declarativa sem ocorrências (obsoleta) |
 | `W_FONT_MISSING_GLYPH` | fonte do jogo não cobre acento usado |

@@ -5,9 +5,11 @@ import { spawnSync } from "node:child_process";
 import { PROJECT_ROOT } from "./config.js";
 import { projectContext, addNeedsReview, writeProjectStatus } from "./project-manager.js";
 import { logEvent, CODES } from "./logger.js";
+import { tableNameParts } from "./tables.js";
 import {
   checkLiteralness,
   classifyFieldDomain,
+  glossaryMisses,
   isKeyField,
   isVisualField,
   issueSeverity,
@@ -119,11 +121,17 @@ export function loadQaLimits(engine = "", projectSlug = "") {
   return { slots, files: used };
 }
 
-/** Orçamento do campo; a camada mais específica (gravada por último) vence. */
+/**
+ * Orçamento do campo; a camada mais específica (gravada por último) vence.
+ * `Dialog_en` e `Dialog` são a mesma superfície (`_en` é o idioma do TextAsset),
+ * então o teto medido em `Dialog` vale para os registros de `Dialog_en`.
+ */
 export function columnBudget(slots = [], table = "", field = "") {
+  const base = tableNameParts(table).base;
   for (let i = slots.length - 1; i >= 0; i--) {
     const s = slots[i];
-    if ((s.table === "*" || s.table === table) && (s.field === "*" || s.field === field)) return s;
+    const sameTable = s.table === "*" || s.table === table || s.table === base;
+    if (sameTable && (s.field === "*" || s.field === field)) return s;
   }
   return null;
 }
@@ -362,6 +370,12 @@ export function reviewPairs(pairs = [], opts = {}) {
       slot: slot || opts.slot,
       translate: p.translate ?? entry?.translate,
     });
+    // Trava do glossário (v0.28.0): termo obrigatório presente na origem/pivô
+    // tem de reaparecer na tradução numa forma autorizada. Erro, não aviso.
+    for (const miss of glossaryMisses({
+      source: p.source, pivot: p.pivot, translation: p.translation,
+      translate: p.translate ?? entry?.translate,
+    }, opts.glossary || [])) issues.push(miss);
     if (issues.length) literal.push({ index, source: p.source, translation: p.translation, field: p.field, id: p.id, table: p.table, issues: issues.map((i) => ({ ...i, severity: i.severity || issueSeverity(i.kind) })) });
   });
   const structural = checkStructural(pairs, opts);

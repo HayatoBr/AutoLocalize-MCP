@@ -1755,7 +1755,7 @@ function runPy(code, args = []) {
   assert(draftCall.prompt.includes("这一带") && !draftCall.prompt.includes("这一代"), "homófono 这一代 não normalizado");
   assert(draftCall.prompt.includes("__PH_0__终于出来了__PH_1__"), draftCall.prompt.slice(-200));
   const polishCalls = options.filter((o) => o.opts.system === guide.POLISH_SYSTEM_PROMPT);
-  assert(polishCalls.every((c) => c.model === "qwen3.5:9b" && c.opts.temperature === 0.3 && c.opts.num_ctx === 3072), JSON.stringify(polishCalls.map((c) => c.opts)));
+  assert(polishCalls.every((c) => c.model === guide.POLISH_MODEL && c.opts.temperature === 0.3 && c.opts.num_ctx === 3072), JSON.stringify(polishCalls.map((c) => [c.model, c.opts])));
   const byId = r.records.map((x) => x.translation);
   assert(byId[0] === "Sem Rosto: Finalmente saí desta área cheia de armadilhas.", byId[0]);
   assert(byId[1] === "Yejin: <color=#42CE00FF>Finalmente saí</color>", byId[1]);
@@ -2850,6 +2850,213 @@ makeNsisFixture();
   }
 }
 
-const TOTAL = 98;
+// 99. roteamento híbrido: hy-mt1.5 (rascunho) -> gemma 12B (literário) | qwen3.5 (UI)
+{
+  const tr = await import("../src/translate.js");
+  const guide = await import("../src/translation-guide.js");
+  const pm = await import("../src/project-manager.js");
+  assert(guide.DRAFT_MODEL === "ali6parmak/hy-mt1.5:latest", guide.DRAFT_MODEL);
+  assert(guide.POLISH_MODEL === "MHKetbi/Unsloth_gemma3-12b-it:q3_K_M", guide.POLISH_MODEL);
+  assert(guide.UI_MODEL === "qwen3.5:9b" && guide.GLOSSARY_MODEL === "qwen3.5:9b", `${guide.UI_MODEL}/${guide.GLOSSARY_MODEL}`);
+  assert(CONFIG.translatePolishModel === guide.POLISH_MODEL && CONFIG.translateUiModel === guide.UI_MODEL, JSON.stringify(CONFIG.translateUiModel));
+  assert(guide.classifyTranslationTask([{ table: "Dialog", id: "1", field: "content", source: "这是一段很长的对白，需要文学化的处理。" }]) === "literary");
+  assert(guide.classifyTranslationTask([{ table: "UITable", id: "1", field: "ui_en", source: "Start" }, { table: "MsgTips", id: "2", field: "text", source: "Pause" }]) === "ui");
+  assert(guide.classifyTranslationTask([{ table: "controls", id: "3", field: "keys", source: "LB" }]) === "ui");
+  // Falante do pivô com mais de 24 chars continua sendo nome (o PREFIX_RE não corta).
+  assert(guide.splitSpeakerLine("Seriously injured disciple:Why can they pass?").speaker === "", "PREFIX_RE limita a 24 chars de propósito");
+  assert(guide.pivotSpeakerName("Seriously injured disciple:Why can they pass?") === "Seriously injured disciple");
+  assert(guide.pivotSpeakerName("Notice: patch 1.2") === "Notice" && guide.pivotSpeakerName("sem dois pontos") === "");
+  const slug = `test-routing-${process.pid}`;
+  fs.rmSync(path.join(root, "projects", slug), { recursive: true, force: true });
+  pm.createProject({ name: "Routing", slug, activate: false });
+  const calls = [];
+  const generate = async (prompt, model, host, opts = {}) => {
+    calls.push({ model, system: opts.system });
+    if (opts.system === guide.DRAFT_SYSTEM_PROMPT) return "1|rascunho";
+    return "1|texto polido";
+  };
+  await tr.toolTranslateTexts([], {
+    records: [{ table: "Dialog", id: "1", field: "content", source: "这是很长的一段对白，需要语气。", pivot: "This is a long line." }],
+    projectSlug: slug, sourceLang: "zh", pipelineMode: "2phase", generate, unload: async () => ({ ok: true }),
+    resume: false,
+  });
+  const dialoguePolish = calls.filter((c) => c.system === guide.POLISH_SYSTEM_PROMPT);
+  assert(dialoguePolish.length && dialoguePolish.every((c) => c.model === guide.POLISH_MODEL), JSON.stringify(dialoguePolish));
+  calls.length = 0;
+  await tr.toolTranslateTexts([], {
+    records: [{ table: "UITable", id: "7", field: "ui_en", source: "开始游戏" }],
+    projectSlug: slug, sourceLang: "zh", pipelineMode: "2phase", generate, unload: async () => ({ ok: true }),
+    resume: false,
+  });
+  assert(calls.some((c) => c.model === guide.DRAFT_MODEL), "Fase 1 precisa ser hy-mt1.5 mesmo em UI");
+  const uiPolish = calls.filter((c) => c.system === guide.POLISH_SYSTEM_PROMPT);
+  assert(uiPolish.length && uiPolish.every((c) => c.model === guide.UI_MODEL), JSON.stringify(uiPolish));
+  // Eco do prompt/CJK residual no polimento não pode ir para o texto final.
+  const echoed = await tr.toolTranslateTexts([], {
+    records: [{ table: "Dialog", id: "3", field: "content", source: "这一句对白需要重新检查。" }],
+    projectSlug: slug, sourceLang: "zh", pipelineMode: "2phase", resume: false,
+    generate: async (prompt, model, host, opts = {}) => (opts.system === guide.DRAFT_SYSTEM_PROMPT
+      ? "1|Ok, então vamos."
+      : "1|[ZH] 这一句对白需要重新检查。\n[PIVOT_EN] Esta fala precisa de revisão."),
+    unload: async () => ({ ok: true }),
+  });
+  assert(echoed.records[0].translation === "Ok, então vamos.", JSON.stringify(echoed.records[0]));
+  assert(echoed.pipeline.rejected >= 1 && echoed.pipeline.cjkResidual === 0, JSON.stringify(echoed.pipeline));
+  // Reparo dirigido por glossário: termo obrigatório ausente entra por instrução.
+  const glPath = path.join(root, "temp", `glossary-repair-${Date.now()}.json`);
+  fs.writeFileSync(glPath, JSON.stringify({ entries: [{ source: "结界", target: "barreira", aliases: ["enchantment"] }] }), "utf8");
+  let repairCalls = 0;
+  const repaired = await tr.toolTranslateTexts([], {
+    records: [{ table: "Dialog", id: "9", field: "content", source: "快通过结界吧。" }],
+    projectSlug: slug, sourceLang: "zh", pipelineMode: "2phase", resume: false, glossaryPath: glPath,
+    generate: async (prompt, model, host, opts = {}) => {
+      if (/TERMOS OBRIGATÓRIOS/.test(prompt)) { repairCalls++; return "Passe pela barreira, rápido."; }
+      return "1|Passe pelo selo, rápido.";
+    },
+    unload: async () => ({ ok: true }),
+  });
+  assert(repaired.records[0].translation === "Passe pela barreira, rápido.", JSON.stringify(repaired.records[0]));
+  assert(repairCalls === 1 && repaired.pipeline.glossaryRepairs.fixed === 1, JSON.stringify(repaired.pipeline));
+  fs.unlinkSync(glPath);
+  ok("roteamento híbrido (hy-mt1.5 rascunho -> gemma 12B diálogo | qwen3.5 UI curta; eco de prompt rejeitado; termo perdido reparado)");
+}
+// 100. E_GLOSSARY_MISS: termo obrigatório omitido/trocado bloqueia o QA
+{
+  const guide = await import("../src/translation-guide.js");
+  const textkit = await import("../src/textkit.js");
+  const glossary = [
+    { source: "结界", target: "barreira", aliases: ["enchantment", "barreira mágica"] },
+    { source: "师门", target: "nossa seita", aliases: ["sect"] },
+    { source: "小鲤", target: "Xiao Li" },
+    { source: "Bloody Spell", target: "Bloody Spell", translate: false },
+  ];
+  const zh = "这些魔物为什么可以毫发无伤地通过师门结界？";
+  const wrong = guide.glossaryMisses({ source: zh, translation: "Como esses monstros atravessam o selo?" }, glossary);
+  assert(wrong.length === 2 && wrong.every((i) => i.kind === "glossary-miss" && i.severity === "error"), JSON.stringify(wrong));
+  const synonym = guide.glossaryMisses({ source: zh, translation: "Como passam pela encantação da seita?" }, glossary);
+  assert(synonym.length === 1 && /结界/.test(synonym[0].detail), JSON.stringify(synonym));
+  const good = guide.glossaryMisses({
+    source: zh,
+    translation: "Por que esses monstros conseguem atravessar a barreira da nossa seita sem um arranhão?",
+  }, glossary);
+  assert(good.length === 0, JSON.stringify(good));
+  const flexed = guide.glossaryMisses({ source: "结界", translation: "as barreiras" }, glossary);
+  assert(flexed.length === 0, "flexão de plural do alvo precisa passar");
+  const pivotOnly = guide.glossaryMisses({ source: "看到小鲤了吗？", pivot: "Did you see Xiao Li?", translation: "Você viu a Xiao Li?" }, glossary);
+  assert(pivotOnly.length === 0, JSON.stringify(pivotOnly));
+  // Alias EN de termo CJK não pode exigir o termo a partir do pivô (paráfrase).
+  const pivotParaphrase = guide.glossaryMisses({
+    source: "想要为师父报仇的话，就跟我来吧！",
+    pivot: "If you want to avenge our master, follow me!",
+    translation: "Se quer vingar o Mestre, venha comigo!",
+  }, glossary);
+  assert(pivotParaphrase.length === 0, JSON.stringify(pivotParaphrase));
+  // Projeto de origem EN (sem CJK na origem) continua podendo usar o pivô.
+  const enOrigin = guide.glossaryMisses({
+    source: "The sect barrier protects us.",
+    translation: "A barreira protege a gente.",
+  }, glossary);
+  assert(enOrigin.length === 1 && /师门/.test(enOrigin[0].detail), JSON.stringify(enOrigin));
+  const invariant = guide.glossaryMisses({ source: "Bloody Spell", translation: "Bloody Spell", translate: false }, glossary);
+  assert(invariant.length === 0, "translate:false não entra na trava");
+  const reviewed = textkit.reviewPairs([
+    { table: "Dialog_en", id: "12002", field: "content", source: zh, translation: "Como esses monstros atravessam o selo?" },
+  ], { glossary });
+  assert(reviewed.ok === false && reviewed.issues.some((i) => i.kind === "glossary-miss" && i.severity === "error"), JSON.stringify(reviewed.summary));
+  ok("E_GLOSSARY_MISS (termo do glossário omitido/sinônimo reprova; alvo/variante/plural passa)");
+}
+// 101. memória x tabela: write-back no XML e auditoria de divergência
+{
+  const tr = await import("../src/translate.js");
+  const tables = await import("../src/tables.js");
+  const pm = await import("../src/project-manager.js");
+  const slug = `test-tablesync-${process.pid}`;
+  fs.rmSync(path.join(root, "projects", slug), { recursive: true, force: true });
+  const p = pm.createProject({ name: "Table Sync", slug, activate: false });
+  const tablesDir = path.join(p.paths.translated, "tables");
+  fs.mkdirSync(tablesDir, { recursive: true });
+  const xml = '<root>\n  <dialog id = "12002">\n    <content>old one</content>\n    <content>old two</content>\n  </dialog>\n</root>\n';
+  fs.writeFileSync(path.join(tablesDir, "Dialog_en.xml"), xml, "utf8");
+  const r = await tr.toolTranslateTexts([], {
+    records: [
+      { table: "Dialog_en", id: "12002", field: "content", occurrence: 0, source: "这些魔物…", pivot: "old one" },
+      { table: "Dialog_en", id: "12002", field: "content", occurrence: 1, source: "它们好像…", pivot: "old two" },
+    ],
+    projectSlug: slug, sourceLang: "zh", pipelineMode: "single",
+    generate: async (prompt) => (prompt.includes("这些魔物") ? "[1] Estes monstros…\n[2] Eles parecem…" : "[1] Estes monstros…\n[2] Eles parecem…"),
+    resume: false,
+  });
+  assert(r.tableSync && r.tableSync.updated === 2, JSON.stringify(r.tableSync));
+  const after = fs.readFileSync(path.join(tablesDir, "Dialog_en.xml"), "utf8");
+  assert(after.includes("<content>Estes monstros…</content>") && after.includes("<content>Eles parecem…</content>"), after);
+  assert(!after.includes("old one") && !after.includes("old two"));
+  const audit = tables.auditTableSync(tablesDir, p.paths.translationMemory || path.join(p.paths.translated, "translation_memory.json"));
+  assert(audit.checked === 2 && audit.diverged.length === 0, JSON.stringify(audit));
+  // Divergência: memória diz uma coisa, XML (o que o build injeta) diz outra.
+  const memFile = path.join(p.paths.translated, "translation_memory.json");
+  const mem = JSON.parse(fs.readFileSync(memFile, "utf8"));
+  const key = Object.keys(mem.entries).find((k) => mem.entries[k].source === "它们好像…");
+  assert(key, "memória sem a segunda linha");
+  mem.entries[key].translation = "Eles parecem muito familiares…";
+  fs.writeFileSync(memFile, JSON.stringify(mem, null, 1), "utf8");
+  const drifted = tables.auditTableSync(tablesDir, memFile);
+  assert(drifted.diverged.length === 1 && drifted.diverged[0].id === "12002", JSON.stringify(drifted));
+  ok("memória x tabela (write-back grava no XML injetado; divergência é detectada)")
+}
+// 102. retradução seletiva: par ZH+EN por (id, field, ocorrência) e forceRetranslate
+{
+  const tr = await import("../src/translate.js");
+  const tables = await import("../src/tables.js");
+  const pm = await import("../src/project-manager.js");
+  const slug = `test-parallel-${process.pid}`;
+  fs.rmSync(path.join(root, "projects", slug), { recursive: true, force: true });
+  const p = pm.createProject({ name: "Parallel", slug, activate: false });
+  const extractedTables = path.join(p.paths.extracted, "tables");
+  const translatedTables = path.join(p.paths.translated, "tables");
+  fs.mkdirSync(extractedTables, { recursive: true });
+  fs.mkdirSync(translatedTables, { recursive: true });
+  fs.writeFileSync(path.join(extractedTables, "Dialog.xml"), '<root>\n  <dialog id = "12002">\n    <content>这些魔物为什么可以毫发无伤地通过师门结界？</content>\n    <content>它们好像对师门的地形也了如指掌...</content>\n  </dialog>\n</root>\n', "utf8");
+  fs.writeFileSync(path.join(extractedTables, "Dialog_en.xml"), '<root>\n  <dialog id = "12002">\n    <content>Why can these monsters pass through the enchantment?</content>\n    <content>They seem familiar with the terrain...</content>\n  </dialog>\n</root>\n', "utf8");
+  fs.writeFileSync(path.join(extractedTables, "item.xml"), '<root>\n  <item id = "1" title="血精" description="旧"/>\n</root>\n', "utf8");
+  fs.writeFileSync(path.join(extractedTables, "item_en.xml"), '<root>\n  <item id = "1" title="Blood Essence" description="Old"/>\n</root>\n', "utf8");
+  fs.writeFileSync(path.join(translatedTables, "Dialog_en.xml"), '<root>\n  <dialog id = "12002">\n    <content>Como esses monstros atravessam o selo?</content>\n    <content>Eles parecem conhecer o terreno...</content>\n  </dialog>\n</root>\n', "utf8");
+  const itemBefore = '<root>\n  <item id = "1" title="Essência de Sangue" description="Antigo"/>\n</root>\n';
+  fs.writeFileSync(path.join(translatedTables, "item_en.xml"), itemBefore, "utf8");
+  const loaded = tables.loadParallelTableRecords(extractedTables, { tableFilter: ["Dialog"] });
+  assert(loaded.records.length === 2 && loaded.tables[0].primary === "Dialog" && loaded.tables[0].table === "Dialog_en", JSON.stringify(loaded.tables));
+  assert(/毫发无伤/.test(loaded.records[0].source) && loaded.records[0].pivot.startsWith("Why can these monsters"), JSON.stringify(loaded.records[0]));
+  assert(loaded.records[0].occurrence === 0 && loaded.records[1].occurrence === 1, JSON.stringify(loaded.records.map((r) => r.occurrence)));
+  const guide = await import("../src/translation-guide.js");
+  const prompts = [];
+  const r = await tr.toolTranslateTexts([], {
+    projectSlug: slug, sourceLang: "zh", pivotLang: "en", pairTables: true,
+    tableFilter: "Dialog", pipelineMode: "2phase", resume: false,
+    generate: async (prompt, model, host, opts = {}) => {
+      prompts.push(prompt);
+      if (opts.system === guide.DRAFT_SYSTEM_PROMPT) return "1|Por que esses monstros passam pela barreira?\n2|Eles conhecem o terreno da seita.";
+      return "1|Por que esses monstros conseguem atravessar a barreira da nossa seita sem um arranhão?\n2|Eles parecem conhecer bem o terreno da nossa seita...";
+    },
+    unload: async () => ({ ok: true }),
+  });
+  assert(r.translated === 2 && r.forceRetranslate === false, JSON.stringify(r).slice(0, 300));
+  assert(r.pairing && r.pairing[0].primary === "Dialog" && r.pairing[0].table === "Dialog_en", JSON.stringify(r.pairing));
+  assert(prompts.some((pr) => pr.includes("毫发无伤")), "a origem ZH precisa chegar ao prompt");
+  assert(r.records.every((rec) => rec.table === "Dialog_en"), JSON.stringify(r.records.map((x) => x.table)));
+  const dialog = fs.readFileSync(path.join(translatedTables, "Dialog_en.xml"), "utf8");
+  assert(dialog.includes("barreira da nossa seita sem um arranhão") && !dialog.includes("atravessam o selo"), dialog);
+  assert(fs.readFileSync(path.join(translatedTables, "item_en.xml"), "utf8") === itemBefore, "tabela fora do filtro não pode mudar");
+  // Segunda passada com força: ignora memória/resume e chama o modelo de novo.
+  let calls = 0;
+  const forced = await tr.toolTranslateTexts([], {
+    projectSlug: slug, sourceLang: "zh", pivotLang: "en", pairTables: true, tableFilter: "Dialog",
+    forceRetranslate: true, pipelineMode: "single", resume: false,
+    generate: async () => { calls++; return "1|Por que estes monstros atravessam a barreira da nossa seita ilesos?\n2|Eles conhecem o terreno da nossa seita..."; },
+  });
+  assert(calls === 1 && forced.translated === 2 && forced.forceRetranslate === true, JSON.stringify(forced).slice(0, 300));
+  assert(forced.records[0].translation.includes("ilesos"), JSON.stringify(forced.records[0]));
+  ok("retradução seletiva (par ZH+EN, tableFilter, forceRetranslate ignora memória, sem tocar outras tabelas)");
+}
+
+const TOTAL = 102;
 assert.strictEqual(pass, TOTAL, `esperava ${TOTAL} testes, rodei ${pass}`);
 console.log(`\n${pass}/${TOTAL} testes passaram.`);

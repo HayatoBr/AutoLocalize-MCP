@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** AutoLocalize-MCP v0.26.0 — 29 tools (pipeline estruturado + telemetria events.jsonl, patches declarativos, promote_fix, patch_font, project_journal e o gate de release build_nsis_installer). */
+/** AutoLocalize-MCP v0.28.0 — 29 tools (pipeline estruturado + telemetria events.jsonl, patches declarativos, promote_fix, patch_font, project_journal e o gate de release build_nsis_installer). */
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -37,7 +37,7 @@ ensureProjectsRoot();
 fs.mkdirSync(CONFIG.workspaceDir, { recursive: true });
 fs.mkdirSync(CONFIG.translatedDir, { recursive: true });
 
-const server = new McpServer({ name: "AutoLocalize-MCP", version: "0.25.0" });
+const server = new McpServer({ name: "AutoLocalize-MCP", version: "0.28.0" });
 const asText = (r) => ({ content: [{ type: "text", text: JSON.stringify(r, null, 2) }] });
 
 // ---- Projetos isolados (3 tools) ----
@@ -185,6 +185,12 @@ server.tool("translate_texts", {
   draftModel: z.string().optional(), polishModel: z.string().optional(),
   windowSize: z.number().optional(), polishNumCtx: z.number().optional(),
   polishTemperature: z.number().optional(),
+  tableFilter: z.union([z.string(), z.array(z.string())]).optional(),
+  ids: z.array(z.union([z.string(), z.number()])).optional(),
+  forceRetranslate: z.boolean().optional(),
+  pairTables: z.boolean().optional(),
+  tablesDir: z.string().optional(),
+  writeTables: z.boolean().optional(),
 }, async (a) => asText(await toolTranslateTexts(a.records || a.texts || [], {
   sourceLang: a.sourceLang || "en", pivotLang: a.pivotLang, tone: a.tone || "neutro",
   model: a.model, projectSlug: a.projectSlug,
@@ -192,6 +198,8 @@ server.tool("translate_texts", {
   pipelineMode: a.pipelineMode, draftModel: a.draftModel, polishModel: a.polishModel,
   windowSize: a.windowSize, polishNumCtx: a.polishNumCtx,
   polishTemperature: a.polishTemperature,
+  tableFilter: a.tableFilter, ids: a.ids, forceRetranslate: a.forceRetranslate,
+  pairTables: a.pairTables, tablesDir: a.tablesDir, writeTables: a.writeTables,
 })));
 server.tool("review_translation", {
   pairs: z.array(z.object({
@@ -213,4 +221,4 @@ server.tool("smoke_test_game", { exePath: z.string(), company: z.string().option
 
 const transport = new StdioServerTransport();
 await server.connect(transport);
-console.error("AutoLocalize-MCP online (stdio). 28 tools registradas (pipeline estruturado + telemetria events.jsonl + patches declarativos + promote_fix + patch_font + project_journal).");
+console.error("AutoLocalize-MCP online (stdio). 29 tools registradas (pipeline estruturado + telemetria events.jsonl + patches declarativos + promote_fix + patch_font + project_journal).");

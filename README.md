@@ -4,10 +4,39 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-**Versão:** v0.27.6 · **29 tools MCP** · **98 testes** — os mesmos valores de
+**Versão:** v0.28.1 · **29 tools MCP** · **102 testes** — os mesmos valores de
 `package.json` e `STATUS.md`.
 
-- **29 tools MCP** (stdio) e **98 testes** locais que rodam **sem GPU**.
+- **29 tools MCP** (stdio) e **102 testes** locais que rodam **sem GPU**.
+- **Arquitetura híbrida de tradução** (v0.28.0): Fase 1 de rascunho fiel com
+  `ali6parmak/hy-mt1.5:latest` (4,6 GB), descarga de VRAM (`keep_alive: 0`) e
+  Fase 2 **roteada por tipo de texto** — `MHKetbi/Unsloth_gemma3-12b-it:q3_K_M`
+  para diálogo/lore/`en -> pt-BR` e `qwen3.5:9b` para UI curta, controles,
+  `MsgTips`, `UITable` e `build_glossary`, onde concisão e teto de largura
+  vencem estilo. Cabe nos 8 GB da RTX 2060 Super porque nunca há dois modelos
+  grandes residentes ao mesmo tempo.
+- **Eco de prompt não vira tradução** (v0.28.1): saída do modelo que repete os
+  rótulos `[ZH]`/`[PIVOT_EN]`/`[RASCUNHO_MT]` (ou traz CJK residual num projeto
+  de origem ZH) é recusada por `usableTranslationBody`, cai para o rascunho da
+  Fase 1 e, se ele também falhar, para o reparo — nunca para o XML nem para a
+  memória. No mesmo passo, o nome do falante do pivô com mais de 24 caracteres
+  (`Seriously injured disciple:`) deixou de ser descartado, então a fala não sai
+  mais sem quem a diz. Fala que perdeu termo obrigatório ganha **um** reparo
+  dirigido (lista `origem => alvo` + posição em relação à tag, aceito só se o QA
+  concordar) e sobra de `__PH_n__` alucinada vira espaço em vez de ir ao XML.
+- **Trava de glossário `E_GLOSSARY_MISS`** (v0.28.0): termo obrigatório
+  (origem CJK curada ou `mandatory: true`) que aparece na origem ZH/pivô EN tem
+  de reaparecer na tradução numa forma autorizada (alvo, alias ou palavra de
+  conteúdo — `barreira mágica` aceita `barreira`, `barreiras`). Sinônimo não
+  autorizado (`结界` virando `selo`) bloqueia o QA e vai para a fila de revisão,
+  sem gastar chamada de modelo.
+- **Memória x tabela, sem pacote pré-revisão** (v0.28.0): o build injeta
+  `03_translated/tables/*.xml` inteiro, então toda tradução aprovada é gravada
+  de volta no XML (`write-back`, por `id`/campo/ocorrência) e `review_translation`
+  + `build_offset_patch` auditam memória x tabela (`W_TABLE_SYNC_DIVERGENCE`).
+  `translate_texts` aceita `tableFilter`/`ids`/`forceRetranslate`/`pairTables`
+  para retraduzir só um recorte (ex.: `Dialog`) pareando `Dialog.xml` (ZH) com
+  `Dialog_en.xml` (EN).
 - **Instalador por VPatch** (v0.25.0): o build gera um `.pat` por arquivo
   (`GenPat.exe` do NSIS) de `_backup_jogo_original` → `06_build/patch` e o
   `.nsi` aplica com `vpatch::vpatchfile`; o CRC do `.pat` recusa jogo de outra
@@ -171,7 +200,7 @@ reaproveita essas traduções e só manda ao Ollama o que ainda não existe.
 npm install
 # dependências Python do pipeline (PIL, OCR, download de modelos)
 tools\env\Scripts\python.exe -m pip install -r requirements.txt
-npm test      # 91 testes, sem GPU e sem ComfyUI ativo
+npm test      # 102 testes, sem GPU e sem ComfyUI ativo
 npm start     # sobe o servidor MCP (stdio: Claude Desktop / app MCP)
 ```
 
@@ -264,7 +293,8 @@ para o fallback de OCR) e ComfyUI em `C:\ComfyUI` com `main.py`.
    traduzido (mesmo personagem = mesmo nome em todo o jogo).
 2. `translate_texts(records | texts, sourceLang?, pivotLang?, tone?, model?,
    batchSize?, resume?, projectSlug?, pipelineMode?, draftModel?, polishModel?,
-   windowSize?, polishNumCtx?, polishTemperature?)` — aceita registros
+   windowSize?, polishNumCtx?, polishTemperature?, tableFilter?, ids?,
+   forceRetranslate?, pairTables?, tablesDir?, writeTables?)` — aceita registros
    estruturados (`{table,id,field,source,pivot}`), pareia tabelas paralelas
    (`equipment.xml` zh + `equipment_en.xml`) e manda origem + pivô no prompt
    (segue o sentido do original, inglês só como apoio); agrupa campos irmãos
@@ -272,15 +302,27 @@ para o fallback de OCR) e ComfyUI em `C:\ComfyUI` com `main.py`.
    `translate_resume.json`.
    **Pipeline em 2 fases é o padrão** (`pipelineMode: "2phase"`): `<falante>：`
    sai antes de mascarar, `ali6parmak/hy-mt1.5:latest` faz o rascunho fiel
-   (`temperature 0.1`), o modelo é descarregado (`keep_alive: 0`) e
-   `qwen3.5:9b` faz o polimento em janelas de até 6 falas do **mesmo
-   `table/id`** (`temperature 0.3`, `num_ctx 3072`). Placeholders/tags viram
-   `__PH_n__` e são restaurados/validados; `\n` perdido é reconstruído por
-   `segment_split`. `pipelineMode: "single"` faz um passe único (fallback de
-   mocks/offline). **Blindagens**: homófono `这一代` → `这一带`, glossário base
-   ZH (controles/entidades), toda linha com `<color=...>` passa pela Fase 2 com
-   bordas internas limpas e o termo devolvido para dentro da tag, e sujeito
-   oculto conjugado em 1ª pessoa do singular.
+   (`temperature 0.1`), o modelo é descarregado (`keep_alive: 0`) e a Fase 2
+   polimenta em janelas de até 6 falas do **mesmo `table/id`** (`temperature
+   0.3`, `num_ctx 3072`). **Roteamento por tipo de texto**: diálogo/lore/itens →
+   `MHKetbi/Unsloth_gemma3-12b-it:q3_K_M`; UI curta, controles, `MsgTips`,
+   `UITable` e `build_glossary` → `qwen3.5:9b` (concisão e teto de largura).
+   `classifyTranslationTask` decide pelo `table`/`field` de cada lote (string
+   solta e curta conta como UI), e `draftModel`/`polishModel` explícitos vencem.
+   Placeholders/tags viram `__PH_n__` e são restaurados/validados; `\n` perdido
+   é reconstruído por `segment_split`. `pipelineMode: "single"` faz um passe
+   único (fallback de mocks/offline). **Blindagens**: homófono `这一代` → `这一带`,
+   glossário base ZH (controles/entidades), toda linha com `<color=...>` passa
+   pela Fase 2 com bordas internas limpas e o termo devolvido para dentro da
+   tag, sujeito oculto conjugado em 1ª pessoa do singular e modal `可以/能/会`
+   traduzido como capacidade (`conseguem atravessar`), nunca como fato passado.
+   **Retradução seletiva**: `tableFilter` (nome ou base da tabela) e `ids`
+   recortam o lote; `forceRetranslate` ignora memória e retomada para esses
+   registros; `pairTables: true` lê `01_extracted/tables/<Tabela>.xml` (ZH) +
+   `<Tabela>_en.xml` (pivô) por `(id, field, ocorrência)` e usa o ZH como
+   `source`, mesmo em projeto nascido com `sourceLang: "en"`. Toda tradução
+   aprovada é gravada de volta em `03_translated/tables/*.xml` (`writeTables:false`
+   desliga), porque é esse XML que o build injeta.
 3. `review_translation(pairs, sourceLang?, backTranslate?, projectSlug?)` — QA
    com **severidade**: `error` bloqueia (CJK residual, placeholder/tag, glossário,
    `description`×`detail` divergentes, descrição duplicada, vazio), `warning`
@@ -689,7 +731,7 @@ a região mascarada, com `mask_blend_pixels: 4`).
 
 ## Testes
 
-`npm test` roda **71 testes** sem GPU, sem ComfyUI ativo e sem rede. Cobrem:
+`npm test` roda **102 testes** sem GPU, sem ComfyUI ativo e sem rede. Cobrem:
 estrutura/metadados de projeto, `init_project`/`select_project`/`list_projects`,
 isolamento total entre dois projetos, `detect_engine` registrando `project.json`,
 `validate_patch` alimentando `05_review/`, memória de tradução (sha1 e chave

@@ -32,11 +32,15 @@ export const CONFIG = {
   comfyShutdown: process.env.COMFYUI_SHUTDOWN || "auto", // auto | force | keep
   textureDefaultLanguage: process.env.TEXTURE_DEFAULT_LANGUAGE || "Portuguese (Brazil)",
 
-  // ---- Tradução de texto (Ollama local) ----
-  // Modelo de TEXTO: qwen3.5:9b (confirmado instalado). Visão fica na tool externa.
+  // ---- Tradução de texto (Ollama local, arquitetura híbrida v0.28.0) ----
+  // UI curta/controles/glossário: qwen3.5:9b (concisão + teto de largura).
   translateModel: process.env.TRANSLATE_MODEL || "qwen3.5:9b",
-  // Fase 1 do pipeline (rascunho fiel); a Fase 2 usa translateModel.
+  translateUiModel: process.env.TRANSLATE_UI_MODEL || "qwen3.5:9b",
+  translateGlossaryModel: process.env.TRANSLATE_GLOSSARY_MODEL || "qwen3.5:9b",
+  // Fase 1 do pipeline (rascunho fiel ZH -> PT).
   translateDraftModel: process.env.TRANSLATE_DRAFT_MODEL || "ali6parmak/hy-mt1.5:latest",
+  // Fase 2 (polimento literário de diálogo/lore); descarrega a Fase 1 antes (8 GB de VRAM).
+  translatePolishModel: process.env.TRANSLATE_POLISH_MODEL || "MHKetbi/Unsloth_gemma3-12b-it:q3_K_M",
   ollamaHost: process.env.OLLAMA_HOST || "http://127.0.0.1:11434",
 
   // ---- Ferramentas externas opcionais ----

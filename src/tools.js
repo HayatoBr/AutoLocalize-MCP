@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import { CONFIG, PROJECT_ROOT } from "./config.js";
 import { projectContext, initProject, selectProject, listProjectsDetailed, resolveNeedsReview, touchProject, writeProjectStatus, readCredits, registerStageTools, registerProjectTool } from "./project-manager.js";
 import { loadQaLimits, reviewPairs } from "./textkit.js";
+import { auditTableSync } from "./tables.js";
 import { logEvent, CODES } from "./logger.js";
 import { applyPatches } from "./patcher.js";
 
@@ -532,6 +533,20 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
   const patchedAssets = opts.assetsPatched || path.join(buildDir, "patch", dataDir, "resources.assets");
   const outDir = path.join(buildDir, "offset_patch");
   fs.mkdirSync(outDir, { recursive: true });
+  // Antes de empacotar (v0.28.0): memória e tabela XML têm de contar a mesma
+  // história — o build injeta o XML inteiro, nunca o texto que só vive na memória.
+  const tableAudit = auditTableSync(path.join(ctx.dirs.translated, "tables"), ctx.dirs.translationMemory);
+  if (!tableAudit.skipped) {
+    fs.writeFileSync(path.join(outDir, "table_sync_report.json"), JSON.stringify(tableAudit, null, 1), "utf8");
+    if (tableAudit.diverged.length) {
+      logEvent(ctx.slug, {
+        stage: "06_build", severity: "warning", code: CODES.TABLE_SYNC_DIVERGENCE,
+        target: { file: path.join(ctx.dirs.translated, "tables") },
+        message: `${tableAudit.diverged.length} de ${tableAudit.checked} registro(s) do XML divergem da memória aprovada — o pacote levaria texto pré-revisão.`,
+        suggested_action: "Retraduzir/reexecutar translate_texts (writeTables) antes do build, ou corrigir a tabela XML.",
+      });
+    }
+  }
   const manifestPath = path.join(outDir, "patch_offsets.jsonl");
   const reportPath = path.join(outDir, "patch_offsets_report.json");
   const args = [path.join(PROJECT_ROOT, "scripts", "unity-offset-patch.py"), "emit",

@@ -5,7 +5,42 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.27.6 · 29 tools · 98/98 testes**.
+> Atual: **v0.28.1 · 29 tools · 102/102 testes**.
+
+## ✅ Arquitetura híbrida + trava de glossário + memória x tabela — feito (v0.28.0, 29 tools, 102 testes)
+
+O diálogo 12002 do Bloody Spell provou que traduzir **do inglês** perde o original:
+`这些魔物为什么可以毫发无伤地通过师门结界？` virou `Como esses monstros atravessam o
+selo?` — `毫发无伤` (ileso), `师门` (nossa seita) sumiram, `结界` (barreira) virou
+`selo` e a capacidade (`可以`) virou passado. O glossário tinha
+`enchantment -> barreira mágica` e nada foi aplicado. Correções na tool:
+
+- **Guarda anti-eco (v0.28.1)**: o gemma 12B às vezes devolve o bloco de entrada
+  inteiro (`[ZH] … [PIVOT_EN] … [RASCUNHO_MT] …`) e isso passava no QA quando a
+  origem já era CJK (o `cjkResidual` era só contado). Agora `usableTranslationBody`
+  recusa eco de prompt e CJK, cai para o rascunho e depois para o reparo, e nada
+  disso entra no XML ou na memória; o falante do pivô acima de 24 caracteres
+  também deixou de virar string vazia.
+
+- **Roteamento híbrido**: Fase 1 `ali6parmak/hy-mt1.5:latest` (ZH fiel, temp 0.1)
+  → `keep_alive: 0` → Fase 2 `MHKetbi/Unsloth_gemma3-12b-it:q3_K_M` (diálogo/lore,
+  temp 0.3, `num_ctx 3072`) ou `qwen3.5:9b` (UI curta/controles/`MsgTips`/
+  `UITable`/glossário). `gemma3:12b` oficial (8,2 GB) saiu do disco: não cabe nos
+  8 GB da RTX 2060 Super junto com nada.
+- **`E_GLOSSARY_MISS`**: termo obrigatório (origem CJK curada ou `mandatory: true`)
+  presente na origem ZH ou no pivô EN tem de reaparecer como alvo, alias ou
+  palavra de conteúdo (`barreira mágica` aceita `barreira`/`barreiras`);
+  `translate:false` fica fora. Glossário legado de palavra comum em EN não vira
+  erro (sujeito oculto do ZH criaria falso positivo).
+- **Write-back + auditoria**: aprovado na memória é gravado no XML da tabela por
+  `(id, field, ocorrência)`; `review_translation` e `build_offset_patch` comparam
+  memória x XML (`W_TABLE_SYNC_DIVERGENCE`, `table_sync_report.json`), porque o
+  build injeta o XML inteiro e nunca o valor que só vive na memória.
+- **Retradução seletiva**: `tableFilter`/`ids`/`forceRetranslate` e
+  `pairTables: true` pareando `Dialog.xml` (ZH, manda no sentido) com
+  `Dialog_en.xml` (EN, apoio) por `(id, field, ocorrência)`.
+- **`locate_text_surfaces`/`plan_extraction`**: o pareamento vira regra explícita
+  do projeto (`primaryLang`/`pivotLang` em `project.json` + passo no plano).
 
 ## ✅ Legendas dos dropdowns do Modo Foto + caixa da dica — feito (v0.27.6, 29 tools, 98 testes)
 

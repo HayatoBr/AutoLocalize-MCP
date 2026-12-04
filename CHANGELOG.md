@@ -6,6 +6,61 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.28.1:** **eco de prompt e falante longo.** A retradução do `Dialog` do
+Bloody Spell devolveu lixo em 12 falas: o gemma 12B copiou o bloco de entrada
+(`[ZH] … [PIVOT_EN] … [RASCUNHO_MT] …`) e o QA não reclamou porque a origem já é
+CJK — o CJK residual era contado, não recusado —, então o texto foi escrito no
+XML e na memória. Duas correções determinísticas: (1) `usableTranslationBody`
+recusa corpo com rótulo de prompt ou CJK (projeto de origem não-CJK) e o item cai
+para o rascunho da Fase 1 e depois para o reparo; eco nunca é gravado em
+`translation_memory.json` nem lido de lá (entrada contaminada fica inerte) e a
+regra 6 do prompt de polimento proíbe copiar os rótulos; (2) `pivotSpeakerName`
+separa o falante do pivô sem o limite de 24 chars do `PREFIX_RE` —
+`Seriously injured disciple:` tem 26 e virava string vazia, então falas de
+`重伤弟子` saíam sem o nome de quem fala; o glossário do projeto ganhou os 26
+falantes do `Dialog` (147 entradas) e a regra 14 passou a exigir
+`consegue/conseguem` para o modal `可以/能/会`. Teste 99 cobre a recusa do eco e o
+falante longo; 102/102.
+
+Ainda no v0.28.1, duas correções que o lote do `Dialog` exigiu: (3) **reparo
+dirigido por glossário** — quando o QA determinístico acusa `E_GLOSSARY_MISS`
+numa fala, o item recebe UMA chamada de reparo com a lista `origem => alvo` e a
+dica de posição (termo que vem antes de `<color>` qualifica o nome que está
+dentro da tag, então não entra nela) e só é aceito se o mesmo QA concordar
+(`pipeline.glossaryRepairs`); (4) **sobra de `__PH_n__`** que o polimento alucina
+(marcador que não existe na origem) sai do texto final como espaço, em vez de ir
+para o XML — cinco ids do `Dialog` tinham `... __PH_1__` no fim da fala.
+`glossaryMisses` também deixou de exigir termo CJK a partir do **pivô EN**
+(`old man`/`sect` em paráfrase criavam erro falso): com CJK na origem, só a
+origem manda; projeto de origem EN continua usando o pivô.
+
+**v0.28.0:** **arquitetura híbrida, trava de glossário e memória x tabela.** O
+prólogo do Bloody Spell mostrou que traduzir do inglês joga fora o original:
+`这些魔物为什么可以毫发无伤地通过师门结界？` virou `Como esses monstros atravessam o
+selo?` (sem `ileso`, sem `nossa seita`, `结界` = `selo`), apesar de o glossário ter
+`enchantment -> barreira mágica` e de a memória guardar uma versão melhor. Quatro
+mudanças estruturais: (1) **roteamento híbrido** — Fase 1 `ali6parmak/hy-mt1.5:latest`
+(temp 0,1) e `keep_alive: 0` entre fases; Fase 2 `MHKetbi/Unsloth_gemma3-12b-it:q3_K_M`
+para diálogo/lore/`en -> pt-BR` e `qwen3.5:9b` para UI curta, controles, `MsgTips`,
+`UITable` e `build_glossary` (`classifyTranslationTask`, determinístico), porque a
+RTX 2060 Super tem 8 GB e `gemma3:12b` oficial (8,2 GB) foi removido; (2)
+**`E_GLOSSARY_MISS`** — termo obrigatório (origem CJK curada ou `mandatory: true`)
+da origem ZH/pivô EN tem de reaparecer como alvo, alias ou palavra de conteúdo;
+prefixo de falante do pivô é ignorado e `translate:false` fica fora; (3)
+**write-back memória -> `03_translated/tables/*.xml`** por `(id, field, ocorrência)`
+com auditoria `W_TABLE_SYNC_DIVERGENCE` no `review_translation` e no
+`build_offset_patch` (`table_sync_report.json`) — antes a memória podia ter a
+tradução boa enquanto o build empacotava o texto antigo; (4) **retradução
+seletiva** com `tableFilter`/`ids`/`forceRetranslate` e `pairTables: true`, que
+pareia `<Tabela>.xml` (ZH) + `<Tabela>_en.xml` (EN) por `(id, field, ocorrência)`
+mesmo em projeto criado com `sourceLang: "en"`; `locate_text_surfaces` grava
+`primaryLang`/`pivotLang` e `plan_extraction` inclui o passo do par. Prompt de
+polimento ganhou a regra 14 (modal `可以/能/会` = capacidade: `conseguem
+atravessar`, nunca passado). 102 testes: 99 roteamento (hy-mt1.5 -> gemma/qwen),
+100 `E_GLOSSARY_MISS` (sinônimo reprova, alvo/plural/variante passa), 101
+write-back + divergência detectada, 102 retradução seletiva pareada sem tocar
+outras tabelas.
+
 **v0.27.6:** **legendas dos dropdowns e caixa da dica.** As legendas de
 `Feminina`/`Masculina`/`Dança` continuavam em chinês (`默认`) com as opções já em
 PT: o texto exibido na caixa fechada é um rótulo do prefab (o `Dropdown` só

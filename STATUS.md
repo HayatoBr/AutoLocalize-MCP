@@ -1,6 +1,6 @@
 # AutoLocalize-MCP — STATUS
 
-**Versão:** 0.27.6 · **Tools MCP:** 29 · **Testes:** 98/98 (`npm test`, sem GPU)
+**Versão:** 0.28.1 · **Tools MCP:** 29 · **Testes:** 102/102 (`npm test`, sem GPU)
 
 > Histórico detalhado por versão/validação: `CHANGELOG.md`.
 > Capacidades vigentes: `core/CAPABILITIES.md` + `engines/<engine>/CAPABILITIES.md`.
@@ -27,10 +27,18 @@
   dados do jogo (glossário, traduções, mapas medidos, `RESUMO.md`).
 - **Cascata de regras**: `core/` (global) → `engines/<engine>/` → `projects/<slug>/`
   (vence); `apply_patches` idempotente, regra sem ocorrência = `W_STALE_PATCH`.
-- **Tradução em 2 fases**: rascunho fiel (`hy-mt1.5`, temp 0.1) → descarga de VRAM
-  (`keep_alive: 0`) → polimento contextual (`qwen3.5:9b`, temp 0.3) em janelas do
-  mesmo `table/id`; falante fora do texto, irmãos no mesmo lote, retomada
-  automática (`translate_resume.json`).
+- **Tradução híbrida em 2 fases**: rascunho fiel (`hy-mt1.5`, temp 0.1) →
+  descarga de VRAM (`keep_alive: 0`) → polimento contextual (temp 0.3) em janelas
+  do mesmo `table/id` **roteado por tipo de texto**: diálogo/lore/itens com
+  `gemma3-12b-it:q3_K_M`, UI curta/controles/`MsgTips`/`UITable`/glossário com
+  `qwen3.5:9b`; falante fora do texto, irmãos no mesmo lote, retomada automática
+  (`translate_resume.json`), retradução seletiva por `tableFilter`/`ids`/
+  `forceRetranslate` e pareamento `pairTables` (ZH origem + EN pivô).
+- **Trava de glossário**: `E_GLOSSARY_MISS` (determinístico) quando termo
+  obrigatório da origem/pivô não reaparece na tradução numa forma autorizada.
+- **Memória x tabela**: toda aprovação faz write-back em
+  `03_translated/tables/*.xml` (o que o build injeta) e `review_translation`/
+  `build_offset_patch` auditam divergência (`W_TABLE_SYNC_DIVERGENCE`).
 - **Registro canônico** chega até a injeção: `table/id/field/node/source/pivot/kind`.
 - **Build**: `build_translation_patch` (árvore + manifesto) e `build_offset_patch`
   (entrega leve: diff byte-exato, `replace_file` com `orig_md5`, applier que
