@@ -491,12 +491,13 @@ def layout_rows(glyphs: list, usable_w: int, margin: int) -> list:
 
     Sem isso, atlas estreito (ex.: 256 px) recebia todos os glifos numa linha só
     e o placement passava da largura — uv.x > 1, célula inexistente e o acento
-    aparecia vazio no jogo.
+    aparecia vazio no jogo. A célula é medida já rotacionada (largura da célula =
+    altura do glifo), que é como ela é gravada.
     """
     rows, cur, cur_w, cur_h = [], [], 0, 0
     for g in glyphs:
-        w = int(g["width"]) + margin
-        h = int(g["height"])
+        w = int(g["height"]) + margin
+        h = int(g["width"])
         if cur and cur_w + w > usable_w:
             rows.append((cur, cur_h))
             cur, cur_w, cur_h = [], 0, 0
@@ -552,11 +553,19 @@ def pack_glyphs(img, glyphs: list, margin: int = 2, max_side: int = 8192,
         row_x = x
         row_bottom = 0
         for g in row:
-            w, h = int(g["width"]), int(g["height"])
+            # O atlas deste motor guarda o glifo ROTACIONADO 90° (é a convenção
+            # dos glifos originais: `flipped = True`, célula com largura = altura
+            # do glifo e altura = largura do glifo). Gravar em pé com
+            # `flipped = False` deixava todo acentuado deitado/de cabeça para
+            # baixo no jogo ("ch8o" em vez de "chão").
+            stored = g["image"].rotate(90, expand=True)
+            w, h = stored.size
             layer = Image.new("RGBA", (w, h), (255, 255, 255, 0))
-            layer.putalpha(g["image"])
+            layer.putalpha(stored)
             img.paste(layer, (row_x, y), layer)
-            placements.append({**{k: v for k, v in g.items() if k != "image"}, "x": row_x, "y": y, "w": w, "h": h})
+            placements.append({**{k: v for k, v in g.items() if k != "image"},
+                               "x": row_x, "y": y, "w": w, "h": h,
+                               "screenW": int(g["width"]), "screenH": int(g["height"])})
             row_x += w + margin
             row_bottom = max(row_bottom, h)
         y += row_bottom + margin
@@ -915,11 +924,14 @@ def patch_bitmap_font(font, tex, chars: list, donor_path: str = "", apply: bool 
         base = base_idx.get(ord(base_letter(p["char"]))) if base_letter(p["char"]) else None
         # acentuado nasce com o bearing/avanço da letra base, nunca com o do doador
         entry.vert.x = base.vert.x if base is not None else p["bearing_x"]
-        entry.vert.y = p["top"]
-        entry.vert.width = p["w"]
-        entry.vert.height = -p["h"]
+        # O acentuado herda a linha de base da letra: o fundo da tinta do glifo
+        # novo (inclui o acento acima) cai no mesmo y do fundo da letra base.
+        bottom = (base.vert.y + base.vert.height) if base is not None else 0.0
+        entry.vert.y = bottom + p["screenH"]
+        entry.vert.width = p["screenW"]
+        entry.vert.height = -p["screenH"]
         entry.advance = base.advance if base is not None else p["advance"]
-        entry.flipped = False
+        entry.flipped = True
         rects.append(entry)
         present.add(entry.index)
         added.append({"index": entry.index, "char": p["char"],

@@ -5,7 +5,15 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.31.0 · 29 tools · 106/106 testes**.
+> Atual: **v0.31.1 · 29 tools · 106/106 testes**.
+
+## ✅ Acento deitado no jogo — feito (v0.31.1, 29 tools, 106 testes)
+
+O atlas das fontes bitmap deste jogo guarda o glifo rotacionado 90° e com
+`flipped = True`; o `patch_font` gravava em pé com `flipped = False` e todo
+acentuado saía deitado ("ch8o"). Correção em `scripts/unity-patch-font.py`:
+célula girada, `uv` pela célula, `vert` pela tela, `vert.y` alinhado ao fundo da
+letra base e `flipped = True`.
 
 ## ✅ HUD que não fica pendurado — feito (v0.31.0, 29 tools, 106 testes)
 

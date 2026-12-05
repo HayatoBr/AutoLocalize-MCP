@@ -88,6 +88,16 @@ desloca offsets) → 3. texturas de prompt (`04_textures/ui`, atlas inline) →
   linha, `layout_rows`). O atlas modificado é **embutido** no `.assets`
   (`inline_texture` zera `m_StreamData`), porque o `.resS` (3,8 GB) não viaja no
   pacote.
+- **Glifo deitado/cabeça para baixo no jogo (v0.31.1):** esta família de fontes
+  bitmap guarda o glifo **rotacionado 90°** no atlas e com `flipped = True`
+  (conferido lendo `m_CharacterRects` e o bitmap: célula com largura = altura do
+  glifo). Injetar em pé e com `flipped = False` deixava todo acentuado deitado
+  ("ch8o" em vez de "chão"); só as letras com acento quebravam porque as demais
+  vêm do atlas original. O injetor agora grava a célula girada
+  (`rotate(90, expand=True)`), usa `uv.width/height` da célula girada,
+  `vert.width/height` da medida na tela, alinha `vert.y` ao fundo da tinta da
+  letra base e marca `flipped = True`. Verificação: desrotacionar a célula do
+  atlas (90° CW) tem de ler o glifo certo.
 - **`fontExtraAssets`** (`project.json`): nem toda `Font` mora no `resources.assets`
   — Bloody Spell tem `LUBIANJIANTI_big26` (menu) e `load` (carregamento) em
   `sharedassets1/2.assets`. Cada arquivo listado é copiado do pristino, recebe

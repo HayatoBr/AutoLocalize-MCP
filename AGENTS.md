@@ -407,6 +407,11 @@ corrigido".
     fonte, glifo ausente, célula vazia e acento ≥1,5× a base; fonte fora do
     `resources.assets` entra por `fontExtraAssets` e `fontDonors` escolhe o doador
     **por arquivo** (TTF do próprio jogo mantém o estilo do glifo mesclado).
+    **Orientação do glifo (v0.31.1):** o atlas desta família guarda o glifo
+    rotacionado 90° com `flipped = True`; gravar em pé com `flipped = False`
+    deitava todo acentuado no jogo ("ch8o"). O injetor grava a célula girada,
+    `uv` da célula, `vert` da tela, `vert.y` no fundo da letra base e
+    `flipped = True`.
     Detalhe/causas: catálogo, §5.2.
 19c. **Tabela de UI do `.assets`** (`zh`/`en`/`ja` com o jogo em inglês): traduzir
     só a coluna ZH não muda a tela — use `scripts/unity-l10n-table.py` com

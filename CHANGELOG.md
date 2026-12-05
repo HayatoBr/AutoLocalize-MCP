@@ -6,6 +6,18 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.31.1:** **Acento deitado no jogo.** O atlas das fontes bitmap deste jogo
+guarda cada glifo **rotacionado 90°** e com `flipped = True`; o `patch_font`
+desenhava o glifo em pé com `flipped = False`, então todo texto traduzido com
+acento aparecia deitado/de cabeça para baixo ("ch8o" no lugar de "chão"),
+enquanto as letras sem acento (do atlas original) saíam certas. Agora
+`scripts/unity-patch-font.py` grava a célula girada (`rotate(90, expand=True)`),
+calcula `uv.width/height` pela célula girada e `vert.width/height` pela medida na
+tela, alinha `vert.y` ao fundo da tinta da letra base e marca `flipped = True`;
+`layout_rows` mede a célula já rotacionada. Verificação: no `resources.assets`
+do jogo, `a/á/ã/ç/é` ficam todos com `flipped = True` e a célula desrotacionada
+lê o glifo correto. Teste 106; 106/106.
+
 **v0.31.0:** **HUD que não fica pendurado e lote que sempre termina.** A janela
 podia ficar aberta para sempre: se o lote falhasse depois do pipeline (QA, escrita
 das tabelas) o `progress.json` continuava `running`, e se o processo morresse
