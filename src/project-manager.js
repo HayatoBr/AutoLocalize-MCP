@@ -335,7 +335,7 @@ export function writeProjectSummary(slugOrName) {
   // isolado em projects/<slug>/ e não é promovido por aqui.
   const reusable = entries.filter((e) => normalizeJournalScope(e.scope ?? e.escopo) !== "project");
   lines.push("## Descobertas reutilizáveis (`global` / `engine:*`)", "");
-  lines.push("> Mapas específicos do jogo (`05_review/ui_table_pt.json`, `dll_strings_pt.json`, glossário) continuam em `projects/<slug>/`; só o que está listado aqui vale para outros jogos.", "");
+  lines.push("> Mapas específicos do jogo (`05_review/ui_table_pt.json`, `dll_strings_pt.json`, `dll_metadata_pt.json`, glossário) continuam em `projects/<slug>/`; só o que está listado aqui vale para outros jogos.", "");
   if (!reusable.length) {
     lines.push("_Nenhuma ainda — registre com `project_journal(scope: \"engine:unity\" | \"global\")` quando a descoberta valer para outros jogos._", "");
   } else {

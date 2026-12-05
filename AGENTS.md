@@ -447,7 +447,15 @@ corrigido".
     `'FX'`, `'无'` → `'—'`); nomes de monstro em PT-BR exigem folga de doador,
     que esse assembly não tem. O emit
     recusa origem não pristina e o `.assets` que cresce viaja inteiro
-    (`replace_file`). Detalhe: catálogo, §5.4.
+    (`replace_file`). **Nomes de enum do metadado (v0.31.2):** rótulo que não é
+    literal `#US` — caso de `InputControlType.ToString()` nas dicas de controle
+    (`Ataque leve: LeftButton`) — sai da heap `#Strings` do metadado.
+    `project.json -> dllMetadata: ["<caminho relativo>"]` +
+    `05_review/dll_metadata_pt.json` (`{arquivo: {antigo: novo}}`) passam pelo
+    `scripts/unity-dll-metadata.py apply` **no build**, sempre a partir do
+    pristino do backup, no mesmo tamanho em bytes (offset fixo na heap),
+    idempotente e com evento `I_DLL_METADATA`; o arquivo entra no pacote como
+    diff de bytes. Detalhe: catálogo, §5.4 e §5.6.
 
 20. **`validate_patch(projectSlug)` depois do build** — reextrai o `.assets`
     empacotado e confirma contagem/estrutura, ausência de CJK e cobertura de

@@ -195,3 +195,25 @@ desloca offsets) → 3. texturas de prompt (`04_textures/ui`, atlas inline) →
   console `(283,399,50,140)`.
 - Confira abrindo o PNG do build ao lado do original exportado (`preview` lado a
   lado); aplicar no jogo só depois, com `restore_all` + `apply` do manifesto.
+
+### 5.6 Nomes de enum do metadado .NET (heap `#Strings`)
+
+- Nem todo texto da UI é literal `#US`. Nome de controle exibido pela dica do
+  tutorial (`Ataque leve: LeftButton (tecla Action3)`) vem de
+  `InputControlType.ToString()`: o C# lê o **nome do membro no metadado**, na heap
+  `#Strings`, e o `#US` do arquivo não tem esse literal — traduzir tudo não muda
+  o rótulo.
+- **Restrição:** as referências do metadado guardam **offset** dentro da heap,
+  então só cabe substituição do MESMO tamanho em bytes (nome menor é preenchido
+  com espaço). Nome maior é recusado (`tooLong`); não há realocação de metadado.
+- **Receita:** `project.json -> dllMetadata: ["<caminho relativo>"]` +
+  `05_review/dll_metadata_pt.json` (`{"<arquivo>": {"<antigo>": "<novo>"}}`). O
+  `build_offset_patch` copia o pristino do `_backup_jogo_original` para
+  `06_build/patch`, roda `scripts/unity-dll-metadata.py apply` e o arquivo entra
+  no pacote como diff de bytes. A etapa é idempotente (rodar de novo sobre o já
+  renomeado devolve `unchanged`) e emite `I_DLL_METADATA`.
+- **No Bloody Spell:** `InControl.dll` → `LeftButton` `Bot. esq. `,
+  `RightButton` `Bot. dir.  `, `MiddleButton` `Bot. meio.  `; sem isso o tutorial
+  mostra `LeftButton × 3` mesmo com o `#US` todo em PT.
+- **Verificação:** `unity-dll-metadata.py selftest` (heap sintético) e, no jogo,
+  o nome antigo não pode mais existir no arquivo.

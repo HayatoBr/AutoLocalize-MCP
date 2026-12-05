@@ -4,10 +4,14 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-**Versão:** v0.31.1 · **29 tools MCP** · **106 testes** — os mesmos valores de
+**Versão:** v0.31.2 · **29 tools MCP** · **106 testes** — os mesmos valores de
 `package.json` e `STATUS.md`.
 
 - **29 tools MCP** (stdio) e **106 testes** locais que rodam **sem GPU**.
+- **Nome de enum do metadado** (v0.31.2): `LeftButton`/`RightButton` das dicas
+  saem de `InputControlType.ToString()` (heap `#Strings`, não `#US`);
+  `project.json -> dllMetadata` + `05_review/dll_metadata_pt.json` passam pelo
+  `unity-dll-metadata.py` dentro do build, no mesmo tamanho em bytes.
 - **Acento deitado corrigido** (v0.31.1): o atlas bitmap do jogo guarda o glifo
   rotacionado 90° com `flipped = True`; o injetor agora grava a célula girada e
   alinha a base, então `ã ç õ á é` saem em pé no jogo.

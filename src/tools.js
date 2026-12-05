@@ -525,6 +525,7 @@ function buildStructuredPackage(ctx, values, opts = {}) {
  */
 export function toolBuildOffsetPatch(projectSlug, opts = {}) {
   const dllExtraReports = [];
+  const dllMetadataReports = [];
   const ctx = projectContext(projectSlug ?? opts.project);
   if (!ctx.legacy) registerStageTools(ctx.slug, "06_build");
   const creditosOffsets = ctx.legacy ? { translator: "", tools: [] } : readCredits(ctx.slug);
@@ -910,6 +911,56 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
         });
       }
     }
+    // Nomes de enum do METADADO (heap #Strings): a UI chama ToString() em
+    // `InputControlType` e o rótulo sai em inglês mesmo com todo o #US traduzido
+    // ("Ataque leve: LeftButton (tecla Action3)"). `project.json -> dllMetadata`
+    // lista os assemblies e `05_review/dll_metadata_pt.json` traz os renomes,
+    // sempre do MESMO tamanho em bytes (a heap é referenciada por offset). A
+    // etapa parte do pristino do backup, então rebuild limpo não volta ao inglês.
+    const dllMetaMap = path.join(ctx.dirs.baseDir, "05_review", "dll_metadata_pt.json");
+    const dllMetadata = Array.isArray(meta.dllMetadata) ? meta.dllMetadata.filter(Boolean) : [];
+    if (dllMetadata.length && fs.existsSync(dllMetaMap)) {
+      for (const rel of dllMetadata) {
+        const relMeta = String(rel).replace(/\//g, path.sep);
+        const pristineMeta = path.join(backupTree, relMeta);
+        const targetMeta = path.join(patchTree, relMeta);
+        if (!fs.existsSync(pristineMeta) && meta.gameDir) {
+          const fromGame = path.join(meta.gameDir, relMeta);
+          if (fs.existsSync(fromGame)) {
+            fs.mkdirSync(path.dirname(pristineMeta), { recursive: true });
+            fs.copyFileSync(fromGame, pristineMeta);
+          }
+        }
+        if (!fs.existsSync(pristineMeta)) continue;
+        fs.mkdirSync(path.dirname(targetMeta), { recursive: true });
+        const metaJson = path.join(outDir, `dll_metadata_${path.basename(relMeta)}.json`);
+        const run = spawnSync(pickPython(), [path.join(PROJECT_ROOT, "scripts", "unity-dll-metadata.py"),
+          "apply", "--dll", pristineMeta, "--out", targetMeta, "--map", dllMetaMap,
+          "--rel", String(rel).replace(/\\/g, "/"), "--json", metaJson],
+        { encoding: "utf8", cwd: PROJECT_ROOT, timeout: 5 * 60 * 1000 });
+        if (run.status !== 0) {
+          throw new Error(`metadado do DLL ${rel} falhou (exit ${run.status}): ${((run.stdout || "") + (run.stderr || "")).slice(-400)}`);
+        }
+        let parsed = {};
+        try { parsed = JSON.parse((run.stdout || "").trim().split("\n").pop()); } catch { parsed = {}; }
+        dllMetadataReports.push({
+          file: String(rel).replace(/\\/g, "/"),
+          applied: parsed.applied || 0,
+          unchanged: parsed.unchanged || 0,
+          renames: (parsed.renames || []).map((r) => `${r.old}->${r.new}`),
+          bytes: parsed.bytesAfter || 0,
+        });
+        if (parsed.applied) {
+          logEvent(ctx.slug, {
+            stage: "06_build", severity: "info", code: CODES.DLL_METADATA,
+            target: { file: String(rel).replace(/\\/g, "/") },
+            message: `${parsed.applied} nome(s) de enum do metadado em PT: `
+              + (parsed.renames || []).map((r) => `${r.old}->${r.new}`).join(", "),
+            auto_fixed: true,
+          });
+        }
+      }
+    }
     // Fontes: o atlas bitmap não cobre â/ã/ç/ô/õ e os acentos existentes usam a
     // célula CJK ("Essê ncia"). O patch injeta os glifos e realinha as métricas;
     // como o atlas passa a ser inline, o resources.assets cresce e vai inteiro
@@ -1255,6 +1306,7 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
       alreadyTranslated: a.alreadyTranslated || 0, ids: a.ids || 0, error: a.error })),
     assetsLabelsManifestSynced: assetsManifestSynced,
     dllExtra: dllExtraReports,
+    dllMetadata: dllMetadataReports,
     uiTextures,
     uiWidth: uiWidth && { ok: uiWidth.ok, column: uiWidth.column, compared: uiWidth.compared,
       violations: uiWidth.violations, limits: uiWidth.limits,

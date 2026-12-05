@@ -5,7 +5,16 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.31.1 · 29 tools · 106/106 testes**.
+> Atual: **v0.31.2 · 29 tools · 106/106 testes**.
+
+## ✅ Nomes de enum do metadado no build — feito (v0.31.2, 29 tools, 106 testes)
+
+`LeftButton`/`RightButton` não são literais `#US`: vêm de
+`InputControlType.ToString()`, na heap `#Strings` do metadado. O rename virou
+etapa versionada: `scripts/unity-dll-metadata.py` (`apply`/`selftest`) +
+`project.json -> dllMetadata` + `05_review/dll_metadata_pt.json`, rodando no
+`build_offset_patch` a partir do pristino do backup, mesmo tamanho em bytes e
+evento `I_DLL_METADATA`. Rebuild limpo não devolve mais o inglês ao tutorial.
 
 ## ✅ Acento deitado no jogo — feito (v0.31.1, 29 tools, 106 testes)
 

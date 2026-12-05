@@ -6,6 +6,18 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.31.2:** **Nomes de enum do metadado como etapa do build.** O rótulo
+`Ataque leve: LeftButton (tecla Action3)` não é literal `#US`: sai de
+`InputControlType.ToString()`, ou seja, da heap `#Strings` do metadado. O rename
+estava só num script de `temp/` e num arquivo solto em `06_build/patch`, então um
+rebuild limpo devolvia o inglês ao tutorial. Agora existe
+`scripts/unity-dll-metadata.py` (`apply`/`selftest`), o mapa do projeto
+`05_review/dll_metadata_pt.json` e a chave `project.json -> dllMetadata`; o
+`build_offset_patch` copia o pristino do `_backup_jogo_original`, aplica os
+renomes no MESMO tamanho em bytes (offset fixo na heap, `tooLong` recusa nome
+maior), grava em `06_build/patch` e emite `I_DLL_METADATA`. Idempotente:
+reprocessar devolve `unchanged`. Teste 106; 106/106.
+
 **v0.31.1:** **Acento deitado no jogo.** O atlas das fontes bitmap deste jogo
 guarda cada glifo **rotacionado 90°** e com `flipped = True`; o `patch_font`
 desenhava o glifo em pé com `flipped = False`, então todo texto traduzido com
