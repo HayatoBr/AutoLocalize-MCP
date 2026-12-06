@@ -4,17 +4,24 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-**Versão:** v0.31.2 · **29 tools MCP** · **106 testes** — os mesmos valores de
+**Versão:** v0.31.3 · **29 tools MCP** · **106 testes** — os mesmos valores de
 `package.json` e `STATUS.md`.
 
 - **29 tools MCP** (stdio) e **106 testes** locais que rodam **sem GPU**.
+- **Contagem de regras com fonte única** (v0.31.3): `apply_patches` devolve
+  `rules` como a soma das camadas e `rulesByLayer` com a quebra exata
+  (global / engine / projeto); `stale` é decidido depois das tabelas XML, então
+  regra cujo texto novo já está em `03_translated/tables/*.xml` não vira
+  `W_STALE_PATCH`, e `translations.jsonl` (histórico) sai da cascata.
 - **Nome de enum do metadado** (v0.31.2): `LeftButton`/`RightButton` das dicas
   saem de `InputControlType.ToString()` (heap `#Strings`, não `#US`);
   `project.json -> dllMetadata` + `05_review/dll_metadata_pt.json` passam pelo
   `unity-dll-metadata.py` dentro do build, no mesmo tamanho em bytes.
-- **Acento deitado corrigido** (v0.31.1): o atlas bitmap do jogo guarda o glifo
-  rotacionado 90° com `flipped = True`; o injetor agora grava a célula girada e
-  alinha a base, então `ã ç õ á é` saem em pé no jogo.
+- **Acento deitado corrigido** (v0.31.1/v0.31.3): a orientação da célula segue
+  o `flipped` da letra base de cada fonte — rotacionada 90° nas fontes com
+  `flipped = True` e em pé nas que guardam o glifo em pé (`font_big`, `tck_small`,
+  `LUBIANJIANTI`); o injetor alinha a base, então `ã ç õ á é` saem em pé em todas
+  as superfícies (inclusive nas dicas do tutorial).
 - **HUD não fica pendurado** (v0.31.0): a janela lê o `pid` de quem escreve o
   `progress.json` e o `updatedAt`; processo morto vira `error` no arquivo e
   progresso parado (`--stall-seconds`, default 300 s) fecha a janela. Erro

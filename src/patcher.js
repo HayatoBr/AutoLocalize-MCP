@@ -24,7 +24,9 @@ import { applyTableUpdates, parseTableXml } from "./tables.js";
 
 export const PATCH_LAYERS = ["global", "engine", "project"];
 
-const SKIP_FILES = /^(translation_memory\.json|qa_report\.json|qa_history\.jsonl|translate_resume\.json|patches\.jsonl|build_.*)$/i;
+// `translations.jsonl` é o log do modelo (histórico), não uma superfície: reescrevê-lo
+// fazia o build contar `hits`/`applied` em registros que nunca vão para o jogo.
+const SKIP_FILES = /^(translation_memory\.json|translations\.jsonl|qa_report\.json|qa_history\.jsonl|translate_resume\.json|patches\.jsonl|build_.*)$/i;
 
 function engineFor(projectSlug) {
   try {
@@ -85,6 +87,10 @@ export function loadPatchRules(projectSlug, opts = {}) {
     }
   }
   return { files, rules };
+}
+
+function escapeRegex(text) {
+  return String(text ?? "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 function compile(pattern, flags = "g") {
@@ -183,6 +189,8 @@ export function applyPatches(projectSlug, opts = {}) {
   const touched = new Set();
   const results = [];
   const stale = [];
+  const alreadyById = new Map();
+  const tableMatched = new Set();
   let hits = 0;
 
   for (const rule of rules) {
@@ -219,22 +227,13 @@ export function applyPatches(projectSlug, opts = {}) {
       }
     }
     hits += actual;
-    const expected = Number(rule.expected_hits || 0);
-    const alreadyApplied = actual === 0 && already > 0;
-    if (expected > 0 && actual === 0 && !alreadyApplied) {
-      stale.push(rule.id);
-      logEvent(ctx.slug, {
-        stage: "05_review",
-        severity: "warning",
-        code: CODES.STALE_PATCH,
-        target: { rule: rule.id, scope: rule.layer, table: rule.match?.table || "", field: rule.match?.field || "" },
-        message: `Patch ${rule.id} não encontrou nenhuma ocorrência (expected_hits=${expected}). Regra obsoleta para este build.`,
-        suggested_action: `Revisar/remover a regra em ${path.relative(PROJECT_ROOT, rule.file)} ou atualizar expected_hits.`,
-      });
-    }
+    alreadyById.set(rule.id, (alreadyById.get(rule.id) || 0) + already);
+    // A staleness é decidida depois da passagem das tabelas: uma regra que já
+    // vive no XML (`03_translated/tables/*.xml`, o que o build injeta) não pode
+    // ser acusada só porque a memória `.jsonl` já não tem o texto antigo.
     results.push({
       id: rule.id, scope: rule.layer, engine: rule.engine || "", reason: rule.reason,
-      actual_hits: actual, expected_hits: expected, changed, already_applied: alreadyApplied,
+      actual_hits: actual, expected_hits: Number(rule.expected_hits || 0), changed,
       regex: rule.match.regex, replace: rule.replace,
     });
   }
@@ -269,7 +268,16 @@ export function applyPatches(projectSlug, opts = {}) {
       for (const rule of rules) {
         if (!targetMatches(record, rule.match)) continue;
         const n = countMatches(text, rule);
-        if (!n) continue;
+        if (!n) {
+          // Idempotência também no XML: se o texto novo já está no nó, a regra
+          // cumpriu o papel e não vira W_STALE_PATCH.
+          if (rule.replace && !/\$\d/.test(rule.replace)) {
+            const seen = countMatches(text, { match: { regex: escapeRegex(rule.replace), flags: "g" } });
+            if (seen) alreadyById.set(rule.id, (alreadyById.get(rule.id) || 0) + seen);
+          }
+          continue;
+        }
+        tableMatched.add(rule.id);
         tableHits += n;
         text = applyRuleToText(text, rule).text;
         changedByRule = true;
@@ -288,13 +296,36 @@ export function applyPatches(projectSlug, opts = {}) {
     }
   }
 
+  // Staleness: só depois de contabilizar .jsonl + tabelas XML.
+  for (const r of results) {
+    const seen = (alreadyById.get(r.id) || 0) > 0 || tableMatched.has(r.id);
+    r.already_applied = r.actual_hits === 0 && seen;
+    if (r.expected_hits > 0 && r.actual_hits === 0 && !r.already_applied) {
+      stale.push(r.id);
+      logEvent(ctx.slug, {
+        stage: "05_review",
+        severity: "warning",
+        code: CODES.STALE_PATCH,
+        target: { rule: r.id, scope: r.scope, table: (rules.find((x) => x.id === r.id)?.match?.table) || "" },
+        message: `Patch ${r.id} não encontrou nenhuma ocorrência (expected_hits=${r.expected_hits}). Regra obsoleta para este build.`,
+        suggested_action: `Revisar/remover a regra em ${path.relative(PROJECT_ROOT, rules.find((x) => x.id === r.id)?.file || "05_review/patches.jsonl")} ou atualizar expected_hits.`,
+      });
+    }
+  }
+
+  const rulesByLayer = layerFiles.filter((l) => l.exists).map((l) => ({
+    scope: l.scope, engine: l.engine || "", file: l.file,
+    rules: rules.filter((r) => r.file === l.file).length,
+  }));
+  const layerSummary = rulesByLayer.map((l) => `${l.scope} ${l.rules}`).join(" · ") || "nenhuma camada";
+
   const applied = results.reduce((n, r) => n + (r.changed || 0), 0);
   logEvent(ctx.slug, {
     stage: "05_review",
     severity: "info",
     code: dryRun ? "I_PATCH_DRY_RUN" : "I_PATCHES_APPLIED",
     target: { scope: "cascade" },
-    message: `${rules.length} regra(s) (${layerFiles.filter((l) => l.exists).map((l) => l.scope).join(" -> ") || "nenhuma camada"}) · ${hits} ocorrência(s)${dryRun ? " (dry-run)" : ""} · ${applied} registro(s) alterado(s)`
+    message: `${rules.length} regra(s) (${layerSummary}) · ${hits} ocorrência(s)${dryRun ? " (dry-run)" : ""} · ${applied} registro(s) alterado(s)`
       + (tableReport.updated ? ` · tabelas: ${tableReport.updated} nó(s) em ${tableReport.files.length} arquivo(s)` : ""),
     auto_fixed: !dryRun && applied > 0,
     suggested_action: stale.length ? `Corrigir regra(s) obsoleta(s): ${stale.join(", ")}` : "",
@@ -303,7 +334,7 @@ export function applyPatches(projectSlug, opts = {}) {
 
   return {
     ok: true, project: ctx.slug, dryRun, layers: layerFiles.map((l) => ({ scope: l.scope, engine: l.engine, file: l.file, exists: l.exists })),
-    rules: rules.length, hits, applied,
+    rules: rules.length, rulesByLayer, hits, applied,
     changedFiles: [...touched], stale,
     tables: tableReport,
     results: results.slice(0, 200),

@@ -1255,8 +1255,22 @@ function runPy(code, args = []) {
   }) + "\n");
   const stale = patcher.applyPatches(slug);
   assert(stale.stale.includes("P002"), JSON.stringify(stale.stale));
+  assert(stale.rulesByLayer.reduce((n, l) => n + l.rules, 0) === stale.rules, JSON.stringify(stale.rulesByLayer));
   assert(logger.readEvents(slug).some((e) => e.code === "W_STALE_PATCH" && e.severity === "warning"), "W_STALE_PATCH ausente");
-  ok("applyPatches (cascata global->engine->projeto, dry-run, idempotência, W_STALE_PATCH)");
+  // Regra que já vive na tabela XML não pode virar W_STALE_PATCH (idempotência no XML).
+  const tablesDir = path.join(p.paths.translated, "tables");
+  fs.mkdirSync(tablesDir, { recursive: true });
+  const tableFile = path.join(tablesDir, "Dialog_en.xml");
+  fs.writeFileSync(tableFile, '<dialog id = "9"><content>Texto velho do sino</content></dialog>\n');
+  fs.appendFileSync(p.paths.patches, JSON.stringify({
+    id: "P003", scope: "project", match: { table: "Dialog_en", id: "9", field: "content", regex: "^Texto velho do sino$", flags: "u" },
+    replace: "Texto novo do sino", expected_hits: 1, reason: "regra de tabela",
+  }) + "\n");
+  const t1 = patcher.applyPatches(slug);
+  assert(t1.tables.updated === 1 && fs.readFileSync(tableFile, "utf8").includes("Texto novo do sino"), JSON.stringify(t1.tables));
+  const t2 = patcher.applyPatches(slug);
+  assert(!t2.stale.includes("P003") && t2.tables.updated === 0, JSON.stringify({ stale: t2.stale, tables: t2.tables }));
+  ok("applyPatches (cascata global->engine->projeto, dry-run, idempotência, W_STALE_PATCH, tabela XML)");
 }
 // 54. promote_fix: glossary_alias + normalizer_patch + qa_rule consumido pelo review
 {

@@ -5,7 +5,20 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.31.2 · 29 tools · 106/106 testes**.
+> Atual: **v0.31.3 · 29 tools · 106/106 testes**.
+
+## ✅ Contagem de regras e staleness do `apply_patches` — feito (v0.31.3, 29 tools, 106 testes)
+
+`apply_patches` reportava 405 regras com 393 linhas no `patches.jsonl` do
+projeto: as 12 extras são as camadas `core` (11) e `engines/unity` (1). Agora a
+resposta traz `rules` como soma e `rulesByLayer` com a quebra por camada, e a
+mensagem do evento mostra a mesma conta. O `W_STALE_PATCH` passou a ser decidido
+**depois** da passagem das tabelas `03_translated/tables/*.xml`: o "já aplicado"
+conta o texto novo no XML, então as regras corrigidas na última rodada
+(P045/P085/P090 e as demais) deixam de ser acusadas e o build não acumula aviso
+novo. `translations.jsonl` (histórico do modelo) saiu da cascata. Verificado com
+`npm test` (106/106), `apply-detail` (`stale: []`, `hits 0`, `applied 0`) e
+`build_offset_patch` + `validate_patch`.
 
 ## ✅ Nomes de enum do metadado no build — feito (v0.31.2, 29 tools, 106 testes)
 

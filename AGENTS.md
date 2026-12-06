@@ -237,17 +237,23 @@ corrigido".
 
 15. `apply_patches(projectSlug, dryRun?)` aplica a cascata
     `core/patches.global.jsonl` → `engines/<engine>/patches.engine.jsonl` →
-    `projects/<slug>/05_review/patches.jsonl` sobre `03_translated/`. É
-    **idempotente**;    `expected_hits > 0` com 0 ocorrências emite `W_STALE_PATCH`
-    (regra obsoleta) e a regra deve ser corrigida ou removida.
+    `projects/<slug>/05_review/patches.jsonl` sobre `03_translated/` — os `.jsonl`
+    **e** as tabelas `03_translated/tables/*.xml` (valor de atributo e corpo de
+    `<content>`), que é o que o build injeta. É **idempotente** nos dois: o
+    "já aplicado" conta o texto novo presente no `.jsonl` **ou** no nó do XML,
+    então a regra que já cumpriu o papel não vira aviso. A contagem de regras é
+    a soma das três camadas e vem quebrada em `rulesByLayer`
+    (`global`/`engine`/`projeto`) — Bloody Spell: `405 = 11 + 1 + 393`; use essa
+    quebra, nunca o `wc -l` de um arquivo só. `translations.jsonl` é histórico do
+    modelo, não superfície, e fica fora da cascata. `expected_hits > 0` com 0
+    ocorrências e sem o texto novo em nenhum lugar emite `W_STALE_PATCH`; a
+    regra deve ser corrigida, ter `expected_hits` zerado (continua ativa, sem
+    cobrar ocorrência) ou ser removida.
     Normalizadores de literalidade embutidos (v0.14.7+): `GLOBAL_P005..P011`
     (`skill(s)`, `buff(s)`, `boss`, `dungeon(s)` → PT-BR) na camada global e
     `PROJ_P001..P005` (`灵虚教` → `Seita Lingxu`, `Faceless:`/`Invisível:` →
     `Sem Rosto:`, prefixo `Nome:` do pipeline antigo) na camada do projeto.
-    Atenção: `apply_patches` cobre só os `.jsonl` de `03_translated/`; as tabelas
-    `03_translated/tables/*.xml` (o que o build injeta) precisam da mesma regra
-    aplicada ao valor de atributo e ao corpo de `<content>`. Roda
-    automaticamente antes de `review_translation` e do build.
+    Roda automaticamente antes de `review_translation` e do build.
 16. `review_translation(projectSlug)` — severidade `error` bloqueia o build;
     verifica CJK residual/pontuação chinesa, `description`×`detail`, descrição
     duplicada entre ids distintos e formatação de teclas. Consome
@@ -407,11 +413,15 @@ corrigido".
     fonte, glifo ausente, célula vazia e acento ≥1,5× a base; fonte fora do
     `resources.assets` entra por `fontExtraAssets` e `fontDonors` escolhe o doador
     **por arquivo** (TTF do próprio jogo mantém o estilo do glifo mesclado).
-    **Orientação do glifo (v0.31.1):** o atlas desta família guarda o glifo
-    rotacionado 90° com `flipped = True`; gravar em pé com `flipped = False`
-    deitava todo acentuado no jogo ("ch8o"). O injetor grava a célula girada,
-    `uv` da célula, `vert` da tela, `vert.y` no fundo da letra base e
-    `flipped = True`.
+    **Orientação do glifo (v0.31.3):** a orientação é **por fonte**, tirada do
+    `flipped` da letra base (`o`/`a`/`e`) daquela fonte: as fontes com
+    `flipped = True` guardam a célula rotacionada 90°, e as fontes com
+    `flipped = False` (`font_big`, `font_daojishibig`, `tck_small`,
+    `LUBIANJIANTI`) guardam a célula em pé. O injetor grava na mesma convenção da
+    fonte, com `uv` da célula, `vert` da tela, `vert.y` no fundo da letra base e
+    `flipped` igual ao da base. Hardcodar `flipped = True` (v0.31.1) deitava os
+    acentos só nas fontes de célula em pé — era o `õ` de "botões" de cabeça para
+    baixo nas dicas do tutorial.
     Detalhe/causas: catálogo, §5.2.
 19c. **Tabela de UI do `.assets`** (`zh`/`en`/`ja` com o jogo em inglês): traduzir
     só a coluna ZH não muda a tela — use `scripts/unity-l10n-table.py` com

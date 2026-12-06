@@ -510,7 +510,7 @@ def layout_rows(glyphs: list, usable_w: int, margin: int) -> list:
 
 
 def pack_glyphs(img, glyphs: list, margin: int = 2, max_side: int = 8192,
-                allow_resize: bool = False) -> dict:
+                allow_resize: bool = False, rotate: bool = True) -> dict:
     """Desenha os glifos numa faixa livre; **sem folga, recusa** em vez de crescer.
 
     Crescer o atlas por conta própria foi o que quebrou o jogo na 0.27.x: o
@@ -558,7 +558,10 @@ def pack_glyphs(img, glyphs: list, margin: int = 2, max_side: int = 8192,
             # do glifo e altura = largura do glifo). Gravar em pé com
             # `flipped = False` deixava todo acentuado deitado/de cabeça para
             # baixo no jogo ("ch8o" em vez de "chão").
-            stored = g["image"].rotate(90, expand=True)
+            # `rotate=False` para as fontes cujos glifos originais ficam em pé
+            # (`flipped = False`): nelas a célula girada saía de cabeça para
+            # baixo (o "õ" de "botões" nas dicas do tutorial).
+            stored = g["image"].rotate(90, expand=True) if rotate else g["image"]
             w, h = stored.size
             layer = Image.new("RGBA", (w, h), (255, 255, 255, 0))
             layer.putalpha(stored)
@@ -871,8 +874,13 @@ def patch_bitmap_font(font, tex, chars: list, donor_path: str = "", apply: bool 
     if img.mode != "RGBA":
         img = img.convert("RGBA")
     old_w, old_h = img.size
+    # Convenção da própria fonte: os glifos originais dizem se a célula é
+    # gravada girada (`flipped = True`) ou em pé (`flipped = False`). Misturar
+    # as duas deixava só os acentuados deitados em parte das fontes.
+    ref = next((r for ch in "oae" for r in [next((x for x in rects if int(x.index) == ord(ch)), None)] if r is not None), None)
+    native_flipped = bool(getattr(ref, "flipped", True)) if ref is not None else True
     packed = pack_glyphs(img, glyphs, margin=margin, max_side=max_side,
-                         allow_resize=allow_resize)
+                         allow_resize=allow_resize, rotate=native_flipped)
     new_img = packed["image"]
     W, H = new_img.size
     resized = packed["resized"]
@@ -931,7 +939,7 @@ def patch_bitmap_font(font, tex, chars: list, donor_path: str = "", apply: bool 
         entry.vert.width = p["screenW"]
         entry.vert.height = -p["screenH"]
         entry.advance = base.advance if base is not None else p["advance"]
-        entry.flipped = True
+        entry.flipped = native_flipped
         rects.append(entry)
         present.add(entry.index)
         added.append({"index": entry.index, "char": p["char"],
