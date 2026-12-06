@@ -4,10 +4,15 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-**Versão:** v0.31.3 · **29 tools MCP** · **106 testes** — os mesmos valores de
+**Versão:** v0.31.4 · **29 tools MCP** · **106 testes** — os mesmos valores de
 `package.json` e `STATUS.md`.
 
 - **29 tools MCP** (stdio) e **106 testes** locais que rodam **sem GPU**.
+- **Slot medido por chave na tabela de UI** (v0.31.4): `05_review/ui_width_allow.json`
+  dá o `columns` medido na tela para o rótulo cujo original en é mais curto que a
+  caixa real (`Hard` → `Difícil` no menu de dificuldade); o scanner
+  (`--allow`) só estoura acima desse slot e as demais chaves seguem contra o
+  original.
 - **Contagem de regras com fonte única** (v0.31.3): `apply_patches` devolve
   `rules` como a soma das camadas e `rulesByLayer` com a quebra exata
   (global / engine / projeto); `stale` é decidido depois das tabelas XML, então

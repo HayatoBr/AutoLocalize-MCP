@@ -5,7 +5,20 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.31.3 · 29 tools · 106/106 testes**.
+> Atual: **v0.31.4 · 29 tools · 106/106 testes**.
+
+## ✅ Rótulo de dificuldade no texto do menu — feito (v0.31.4, 29 tools, 106 testes)
+
+O menu de seleção de dificuldade lê a tabela de UI, e o encurtamento do slot
+havia virado `Duro`/`Averno`. O texto do menu é `Difícil`/`Inferno` (e
+`setting/difficultyInfo_diyu` já fala "o Difícil"), então as duas chaves voltaram
+ao texto do menu. Como o en original é `Hard`/`Hell` (4 colunas) e a caixa real é
+a mesma lista em que `Paraíso` (7 colunas) aparece inteiro, o orçamento passou a
+ser medido por chave: `05_review/ui_width_allow.json` (`{key, columns, why}`) +
+`--allow` no `unity-ui-width-scan.py`, com `columns_budget`/`allowed_keys` no
+relatório. Sem o arquivo, o orçamento global continua. Verificado com `npm test`,
+`build_offset_patch` (relatório `ok`, `allowed_keys` preenchido) e
+`validate_patch`.
 
 ## ✅ Contagem de regras e staleness do `apply_patches` — feito (v0.31.3, 29 tools, 106 testes)
 

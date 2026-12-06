@@ -14,6 +14,11 @@ alguma chave passa do orçamento (`--max-ratio`/`--max-delta`).
 Uso:
     py -3 scripts/unity-ui-width-scan.py --orig backup/resources.assets \\
         --build 06_build/patch/resources.assets --json ui_width_report.json
+
+Slot medido por chave (rótulo en curto numa caixa maior, ex.: `Hard` ->
+`Difícil` no menu de dificuldade): `--allow 05_review/ui_width_allow.json`
+(`{"allow": [{"key", "columns", "why"}]}`); essas chaves só estouram acima de
+`columns` e as demais continuam medidas contra o original.
 """
 
 import argparse
@@ -53,9 +58,36 @@ def read_table(assets):
     return {r["key"]: r["values"] for r in rows}, obj.path_id
 
 
+def load_allow(path):
+    """`{chave: colunas}` do orçamento medido por chave (`--allow`).
+
+    Aceita `{"allow": [{"key", "columns", "why"}]}`, a mesma lista solta ou um
+    mapa `{chave: colunas}`; o `why` é só documentação e não entra na conta.
+    """
+    with open(path, encoding="utf-8") as fh:
+        data = json.load(fh)
+    entries = data.get("allow") if isinstance(data, dict) else data
+    if isinstance(entries, dict):
+        entries = [{"key": k, "columns": v} for k, v in entries.items()]
+    slots = {}
+    for entry in entries or []:
+        if not isinstance(entry, dict):
+            continue
+        key = entry.get("key")
+        cols = entry.get("columns", entry.get("cols"))
+        if key and isinstance(cols, (int, float)) and not isinstance(cols, bool):
+            slots[str(key)] = int(cols)
+    return slots
+
+
 def evaluate(orig, build, column=DEFAULT_COLUMN, max_ratio=1.6, max_delta=3,
-             min_columns=4):
-    """Compara as linhas e devolve o relatório (sem I/O)."""
+             min_columns=4, allow=None):
+    """Compara as linhas e devolve o relatório (sem I/O).
+
+    `allow` = `{chave: colunas}` medido na tela: essas chaves não usam o original
+    como régua (rótulo en curto dentro de uma caixa maior), só o slot medido.
+    """
+    allow = allow or {}
     violations, compared = [], 0
     for key in sorted(orig):
         values = orig[key]
@@ -80,6 +112,12 @@ def evaluate(orig, build, column=DEFAULT_COLUMN, max_ratio=1.6, max_delta=3,
             item["reason"] = "chave-ausente"
             violations.append(item)
             continue
+        if key in allow:
+            item["columns_budget"] = allow[key]
+            if w_dst > allow[key]:
+                item["reason"] = "largura"
+                violations.append(item)
+            continue
         grew_ratio = w_src >= min_columns and item["ratio"] >= max_ratio
         grew_abs = item["delta"] >= max_delta and w_src >= min_columns
         if grew_ratio and grew_abs:
@@ -94,16 +132,17 @@ def evaluate(orig, build, column=DEFAULT_COLUMN, max_ratio=1.6, max_delta=3,
         "rows_build": len(build),
         "compared": compared,
         "violations": len(violations),
+        "allowed_keys": sorted(allow),
         "worst": violations[:40],
     }
 
 
 def scan(orig_path, build_path, column=DEFAULT_COLUMN, max_ratio=1.6, max_delta=3,
-         min_columns=4):
+         min_columns=4, allow=None):
     orig, orig_pid = read_table(orig_path)
     build, build_pid = read_table(build_path)
     report = evaluate(orig, build, column=column, max_ratio=max_ratio,
-                      max_delta=max_delta, min_columns=min_columns)
+                      max_delta=max_delta, min_columns=min_columns, allow=allow)
     report.update({"orig": orig_path, "build": build_path,
                    "path_id_orig": orig_pid, "path_id_build": build_pid})
     return report
@@ -118,11 +157,15 @@ def main(argv=None):
     ap.add_argument("--max-delta", type=int, default=3)
     ap.add_argument("--min-columns", type=int, default=4,
                     help="ignora rótulos curtos (abaixo disso a razão engana)")
+    ap.add_argument("--allow", default="",
+                    help="JSON com o orçamento medido por chave ({chave: colunas})")
     ap.add_argument("--json", default="", help="grava o relatório")
     ap.add_argument("--no-fail", action="store_true", help="só reporta (exit 0)")
     a = ap.parse_args(argv)
     try:
-        report = scan(a.orig, a.build, a.column, a.max_ratio, a.max_delta, a.min_columns)
+        allow = load_allow(a.allow) if a.allow else {}
+        report = scan(a.orig, a.build, a.column, a.max_ratio, a.max_delta,
+                      a.min_columns, allow=allow)
     except SystemExit as exc:  # parser não achou a tabela
         print(json.dumps({"ok": False, "error": str(exc) or "tabela de UI nao encontrada"}))
         return 2

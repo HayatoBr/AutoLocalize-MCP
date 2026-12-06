@@ -436,6 +436,14 @@ corrigido".
     `--max-delta 3` colunas, emite `E_UI_TABLE_WIDTH`: o `validate_patch` reprova
     com o mesmo código e o gate do instalador recusa. `opts.uiWidth.fail` falha o
     próprio build; `opts.uiWidth.maxRatio`/`maxDelta` ajustam o orçamento.
+    **Slot medido por chave (v0.31.4):** quando o en original é mais curto que a
+    caixa real do menu (`Hard` → `Difícil` na lista de dificuldade), o original
+    não serve de régua. `05_review/ui_width_allow.json`
+    (`{"allow": [{key, columns, why}]}`) dá o `columns` medido na tela e o
+    `build_offset_patch` passa o arquivo ao scanner por `--allow`; essas chaves
+    só estouram acima do slot medido (`columns_budget`/
+    `allowed_keys` no `ui_width_report.json`) e as demais seguem contra o
+    original. Sem o arquivo, o comportamento é o global.
 19d. **Literais do `Assembly-CSharp.dll`** (dicas de carregamento, popup de sync,
     atalhos): reescrever **no mesmo tamanho** (`scripts/unity-dll-strings.py` +
     `05_review/dll_strings_pt.json`), senão os `ldstr` seguintes deslocam.

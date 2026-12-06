@@ -2654,8 +2654,12 @@ makeNsisFixture();
     "orig = {'a/b': ['键', 'Keys'], 'c/d': ['键', 'Settings'], 'e/f': ['键', 'Grid']}",
     "build = {'a/b': ['键', 'Teclado'], 'c/d': ['键', 'Configurações do jogo'], 'e/f': ['键', 'Grid']}",
     "r = uw.evaluate(orig, build)",
+    "r_allow = uw.evaluate(orig, build, allow={'a/b': 7, 'c/d': 22})",
+    "r_over = uw.evaluate(orig, build, allow={'a/b': 6})",
     "print(json.dumps({'ok': r['ok'], 'n': r['violations'], 'compared': r['compared'],",
     "  'keys': [v['key'] for v in r['worst']], 'reasons': sorted({v['reason'] for v in r['worst']}),",
+    "  'allow_ok': r_allow['ok'], 'allow_n': r_allow['violations'],",
+    "  'allow_keys': r_allow['allowed_keys'], 'over_keys': [v['key'] for v in r_over['worst']],",
     "  'cols': uw.visible_width('çãõáé'), 'cjk': uw.visible_width('滤镜强度')}))",
   ].join("\n"));
   if (!o) ok("scanner de largura da tabela de UI (SKIP: sem python)");
@@ -2664,6 +2668,10 @@ makeNsisFixture();
     assert(o.keys.includes("a/b") && o.keys.includes("c/d"), JSON.stringify(o.keys));
     assert(!o.keys.includes("e/f"), "valor igual ao original nao pode acusar");
     assert(o.reasons.length === 1 && o.reasons[0] === "largura", JSON.stringify(o.reasons));
+    // Slot medido (--allow) vale no lugar do original, mas nao e passe livre.
+    assert(o.allow_ok === true && o.allow_n === 0, JSON.stringify(o));
+    assert(o.allow_keys.length === 2 && o.over_keys.includes("a/b") && !o.over_keys.includes("e/f"),
+      JSON.stringify({ allow: o.allow_keys, over: o.over_keys }));
     assert(o.cols === 5 && o.cjk === 8, JSON.stringify(o));
     ok("scanner de largura da tabela de UI (orçamento por coluna, sem falso positivo)");
   }

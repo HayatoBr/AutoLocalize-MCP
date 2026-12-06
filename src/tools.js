@@ -659,11 +659,18 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
       // `opts.uiWidth.fail` transforma em falha dura do próprio build.
       const uiWidthFile = path.join(outDir, "ui_width_report.json");
       const limitesLargura = opts.uiWidth || {};
-      const scan = spawnSync(pickPython(), [path.join(PROJECT_ROOT, "scripts", "unity-ui-width-scan.py"),
+      // Orçamento medido por chave (`05_review/ui_width_allow.json`): rótulo cujo
+      // original en é mais curto que a caixa real do menu (ex.: `Hard` → `Difícil`
+      // na lista de dificuldade) não tem o original como régua. Só essas chaves
+      // mudam de orçamento; as demais seguem contra o original.
+      const uiAllowFile = path.join(ctx.dirs.baseDir, "05_review", "ui_width_allow.json");
+      const scanArgs = [path.join(PROJECT_ROOT, "scripts", "unity-ui-width-scan.py"),
         "--orig", origAssets, "--build", patchedAssets, "--column", "1",
         "--max-ratio", String(limitesLargura.maxRatio ?? 1.6),
         "--max-delta", String(limitesLargura.maxDelta ?? 3),
-        "--json", uiWidthFile, "--no-fail"],
+        "--json", uiWidthFile, "--no-fail"];
+      if (fs.existsSync(uiAllowFile)) scanArgs.push("--allow", uiAllowFile);
+      const scan = spawnSync(pickPython(), scanArgs,
       { encoding: "utf8", cwd: PROJECT_ROOT, timeout: 10 * 60 * 1000 });
       try { uiWidth = JSON.parse(fs.readFileSync(uiWidthFile, "utf8")); } catch { uiWidth = null; }
       if (!uiWidth) throw new Error(`scanner de largura da tabela de UI falhou (exit ${scan.status}): ${((scan.stderr || "") + (scan.stdout || "")).slice(-400)}`);
@@ -1310,6 +1317,7 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
     uiTextures,
     uiWidth: uiWidth && { ok: uiWidth.ok, column: uiWidth.column, compared: uiWidth.compared,
       violations: uiWidth.violations, limits: uiWidth.limits,
+      allowedKeys: uiWidth.allowed_keys || [],
       worst: (uiWidth.worst || []).slice(0, 8).map((v) => ({ key: v.key, source: v.source,
         target: v.target, columns_source: v.columns_source, columns_target: v.columns_target,
         delta: v.delta, ratio: v.ratio, reason: v.reason })) },
