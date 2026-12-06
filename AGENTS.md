@@ -29,6 +29,17 @@ roda o teste final dentro do jogo. Execute o pipeline abaixo do início ao fim,
 > `RESUMO.md` **antes** de decidir qualquer coisa: é ele que guarda o porquê
 > das decisões, os mapas do projeto e o último build — o `STATUS.md` só tem
 > contagens e é regerado a cada etapa.
+>
+> **Regra permanente de aplicação no jogo:** toda correção termina com o pacote
+> atual **aplicado na instalação do usuário** para ele testar na hora —
+> `npm test` 100%, build refeito e
+> `aplicar_patch.py apply --manifest 06_build/offset_patch/patch_offsets.jsonl
+> --game-dir "<jogo>"`. Se a instalação estiver com um patch antigo, o applier
+> recusa os arquivos inteiros por MD5: restaure do
+> `06_build/_backup_jogo_original` os arquivos listados em `full_files`
+> (`resources.assets`, `sharedassets*`) e aplique de novo; `--verify-only`
+> confirma (`applied: 0`, `failed: 0`, `problems: []`). Nunca abra o jogo nem
+> compile o `.exe` sem pedido.
 
 ## 0. Onde ficam as coisas
 
