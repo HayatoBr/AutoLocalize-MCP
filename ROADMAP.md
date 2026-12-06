@@ -5,7 +5,20 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.31.4 · 29 tools · 106/106 testes**.
+> Atual: **v0.31.5 · 29 tools · 106/106 testes**.
+
+## ✅ Acentuado de cabeça para baixo nas dicas — feito (v0.31.5, 29 tools, 106 testes)
+
+"atr ás" e "botões" continuavam com o acentuado 180° fora da letra (o "ã" de
+"chão" saía como um borrão acima do "a"). A comparação da célula do acentuado
+com a letra base no atlas mostrou que as letras originais (`flipped = True`) são
+gravadas giradas 90° no sentido **horário** — `pack_glyphs` girava no
+anti-horário, o que troca largura/altura igualmente mas inverte o desenho em
+180°. Agora o giro segue a letra base (`rotate(-90)`), o teste 93 confere a
+orientação por pixel e o rebuild refaz os glifos a partir do `.assets` pristino.
+As dicas do tutorial vêm dos literais do `Assembly-CSharp.dll`: `defense: F`,
+`defense: LB`, `defense: ` e `defense:  ` entraram em `dll_strings_pt.json`
+como `defesa: …`.
 
 ## ✅ Rótulo de dificuldade no texto do menu — feito (v0.31.4, 29 tools, 106 testes)
 

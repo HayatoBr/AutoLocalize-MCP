@@ -553,15 +553,17 @@ def pack_glyphs(img, glyphs: list, margin: int = 2, max_side: int = 8192,
         row_x = x
         row_bottom = 0
         for g in row:
-            # O atlas deste motor guarda o glifo ROTACIONADO 90° (é a convenção
-            # dos glifos originais: `flipped = True`, célula com largura = altura
-            # do glifo e altura = largura do glifo). Gravar em pé com
-            # `flipped = False` deixava todo acentuado deitado/de cabeça para
-            # baixo no jogo ("ch8o" em vez de "chão").
+            # O atlas deste motor guarda o glifo ROTACIONADO 90° no sentido
+            # HORÁRIO (convenção das letras originais: `flipped = True`, célula
+            # com largura = altura do glifo e altura = largura do glifo; girar a
+            # célula original 90° anti-horário devolve a letra em pé).
+            # `rotate(-90)` e não `rotate(90)`: os dois trocam largura/altura,
+            # mas o sentido oposto gravava o acentuado 180° fora da letra base
+            # ("á" de cabeça para baixo em "atrás"/"botões" nas dicas).
             # `rotate=False` para as fontes cujos glifos originais ficam em pé
             # (`flipped = False`): nelas a célula girada saía de cabeça para
-            # baixo (o "õ" de "botões" nas dicas do tutorial).
-            stored = g["image"].rotate(90, expand=True) if rotate else g["image"]
+            # baixo.
+            stored = g["image"].rotate(-90, expand=True) if rotate else g["image"]
             w, h = stored.size
             layer = Image.new("RGBA", (w, h), (255, 255, 255, 0))
             layer.putalpha(stored)

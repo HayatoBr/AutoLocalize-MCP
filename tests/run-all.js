@@ -2691,12 +2691,25 @@ makeNsisFixture();
     "import importlib.util, json",
     "spec = importlib.util.spec_from_file_location('pf', 'scripts/unity-patch-font.py')",
     "pf = importlib.util.module_from_spec(spec); spec.loader.exec_module(pf)",
-    "print(json.dumps({'rc': pf.selftest()}))",
+    // Glifo gravado girado no MESMO sentido da letra base do atlas (90 horario):
+    // um marcador no canto superior esquerdo tem de cair no canto superior direito.
+    "from PIL import Image, ImageDraw",
+    "gly = Image.new('L', (8, 10), 0)",
+    "ImageDraw.Draw(gly).rectangle([0, 0, 2, 2], fill=255)",
+    "atlas = Image.new('RGBA', (64, 64), (0, 0, 0, 0))",
+    "pk = pf.pack_glyphs(atlas, [{'char': 'a', 'image': gly, 'bearing_x': 0.0, 'top': 0.0,",
+    "  'width': 8.0, 'height': 10.0, 'advance': 8.0}], rotate=True)",
+    "p = pk['placements'][0]",
+    "cell = pk['image'].crop((p['x'], p['y'], p['x'] + p['w'], p['y'] + p['h'])).getchannel('A')",
+    "cw = list(cell.getdata()) == list(gly.rotate(-90, expand=True).getdata())",
+    "print(json.dumps({'rc': pf.selftest(), 'cw': cw, 'swap': (p['w'], p['h']) == (10, 8)}))",
   ].join("\n"));
   if (!o) ok("patch_font: folga/UV/idempotencia (SKIP: sem python)");
   else {
     assert(o.rc === 0, JSON.stringify(o));
-    ok("patch_font: sem folga recusa, UV verificada e fonte sempre do pristino");
+    assert(o.cw === true && o.swap === true,
+      `glifo injetado precisa girar no sentido da letra base (90 horario): ${JSON.stringify(o)}`);
+    ok("patch_font: sem folga recusa, UV verificada, orientacao da celula e fonte sempre do pristino");
   }
 }
 

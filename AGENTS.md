@@ -417,9 +417,12 @@ corrigido".
     `flipped` da letra base (`o`/`a`/`e`) daquela fonte: as fontes com
     `flipped = True` guardam a célula rotacionada 90°, e as fontes com
     `flipped = False` (`font_big`, `font_daojishibig`, `tck_small`,
-    `LUBIANJIANTI`) guardam a célula em pé. O injetor grava na mesma convenção da
-    fonte, com `uv` da célula, `vert` da tela, `vert.y` no fundo da letra base e
-    `flipped` igual ao da base. Hardcodar `flipped = True` (v0.31.1) deitava os
+    `LUBIANJIANTI`) guardam a célula em pé. O injetor grava na     mesma convenção da fonte, com `uv` da célula, `vert` da tela, `vert.y` no fundo da letra base e
+    `flipped` igual ao da base. **Sentido do giro (v0.31.5):** a célula
+    `flipped = True` é gravada girada 90° no sentido **horário** (`rotate(-90)`);
+    girar no outro sentido inverte 180° e o acentuado sai de cabeça para baixo
+    ("atr ás", "botões") mesmo com a letra base certa. Com `flipped = False` a
+    célula vai em pé, sem giro. Hardcodar `flipped = True` (v0.31.1) deitava os
     acentos só nas fontes de célula em pé — era o `õ` de "botões" de cabeça para
     baixo nas dicas do tutorial.
     Detalhe/causas: catálogo, §5.2.
