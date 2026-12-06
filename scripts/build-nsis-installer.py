@@ -168,6 +168,41 @@ Var Modo
 Function .onInit
   StrCpy $Modo "@@MODO@@"
   StrCpy $GameDir ""
+  ; O manifesto do .exe já pede admin (requireAdministrator). Esta sonda cobre
+  ; o caso em que ele foi ignorado (UAC desligado, executável extraído por
+  ; outro pacote): HKLM só aceita escrita com token elevado. Sem isso a falha
+  ; apareceria no meio da cópia, como se o jogo fosse outra versão.
+  ClearErrors
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\TraducaoPTBR_sonda" "sonda" "1"
+  ${If} ${Errors}
+    ClearErrors
+    ${IfNot} ${Silent}
+      MessageBox MB_ICONEXCLAMATION|MB_OK "Esta instalação precisa ser executada como administrador.$\r$\n$\r$\nVou pedir a confirmação do Windows agora."
+    ${EndIf}
+    ExecShell "runas" "$EXEPATH"
+    Quit
+  ${EndIf}
+  DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\TraducaoPTBR_sonda"
+FunctionEnd
+
+; A pasta do jogo pode existir e mesmo assim não aceitar escrita (biblioteca
+; de outro usuário, pasta somente leitura, arquivo travado pelo jogo aberto).
+; Sem esta sonda o vpatch falharia no meio do processo e o jogador leria
+; "versão não esperada", que não tem nada a ver com o problema real.
+Function ChecarEscrita
+  ClearErrors
+  FileOpen $9 "$INSTDIR\.traducao_escrita.tmp" w
+  ${If} $9 == ""
+    ClearErrors
+    DetailPrint "sem permissão de escrita em $INSTDIR"
+    ${IfNot} ${Silent}
+      MessageBox MB_ICONSTOP|MB_OK "O Windows não permitiu gravar na pasta do jogo:$\r$\n$INSTDIR$\r$\n$\r$\nFeche o jogo (se estiver aberto) e execute o instalador com $\"Executar como administrador$\".$\r$\nNada foi alterado."
+    ${EndIf}
+    SetErrorLevel 5
+    Abort
+  ${EndIf}
+  FileClose $9
+  Delete "$INSTDIR\.traducao_escrita.tmp"
 FunctionEnd
 
 Function ConfigPage
@@ -343,6 +378,7 @@ Function ConfigPageLeave
 FunctionEnd
 
 Section "Instalação" SecInstall
+  Call ChecarEscrita
   SetOutPath "$INSTDIR"
   DetailPrint "Instalando a tradução PT-BR v${PATCH_VERSION} em $INSTDIR"
 
@@ -466,7 +502,7 @@ def bloco_instalacao(modo: str, source_dir: str) -> str:
     RMDir /r "$INSTDIR\${PAYLOAD_DIR}"
     DetailPrint "tradução cancelada em $8"
     ${IfNot} ${Silent}
-      MessageBox MB_ICONSTOP|MB_OK "A instalação do jogo não é a versão esperada (arquivo: $8).$\r$\nNada foi alterado: os arquivos originais foram restaurados.$\r$\nNo Steam, use $\"Verificar integridade dos arquivos$\" e instale de novo."
+      MessageBox MB_ICONSTOP|MB_OK "A tradução não pôde ser aplicada (arquivo: $8).$\r$\nMotivo informado pelo aplicador: $4$\r$\n$\r$\nNada foi alterado: os arquivos originais foram restaurados.$\r$\nSe o jogo estava aberto, feche-o e tente de novo; se o motivo for permissão, execute como administrador.$\r$\nSe o jogo foi atualizado, use $\"Verificar integridade dos arquivos$\" no Steam e instale de novo."
     ${EndIf}
     SetErrorLevel 2
     Abort
@@ -488,10 +524,11 @@ def montar_nsi(ctx: dict) -> str:
     if linhas_cred:
         texto += ["", "Ferramentas utilizadas:"] + linhas_cred
     texto += ["", "Os arquivos originais ficam em _Backup_Traducao e o desinstalador os restaura."]
+    # Créditos só na tela de boas-vindas: a tela final e o rodapé (BrandingText)
+    # repetiam o autor em todas as páginas do instalador.
     texto_final = "\n".join([
         "A tradução foi instalada com sucesso.",
         "",
-        f"Tradução e Revisão: {ctx['credits']['translator']}",
         "Para voltar ao original, rode Desinstalar_Traducao.exe na pasta do jogo.",
     ])
 
@@ -502,7 +539,7 @@ def montar_nsi(ctx: dict) -> str:
         .replace("@@NOME_JOGO@@", ns(ctx["nome_jogo"]))
         .replace("@@OUTFILE@@", ctx["outfile"])
         .replace("@@INSTALLDIR@@", ns(ctx["game_folder"] or ctx["slug"]))
-        .replace("@@MARCA@@", ns(f"Tradução PT-BR v{ctx['versao']} — {ctx['credits']['translator']}"))
+        .replace("@@MARCA@@", ns(f"Tradução PT-BR v{ctx['versao']}"))
         .replace("@@ICON_DEFINE@@", (
             f'!define ICON_FILE "{ctx["icon"]}"\n'
             f'Icon "${{ICON_FILE}}"\n'
