@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** AutoLocalize-MCP v0.31.5 — 29 tools (pipeline estruturado + telemetria events.jsonl, patches declarativos, promote_fix, patch_font, project_journal e o gate de release build_nsis_installer). */
+/** AutoLocalize-MCP v0.31.6 — 29 tools (pipeline estruturado + telemetria events.jsonl, patches declarativos, promote_fix, patch_font, project_journal e o gate de release build_nsis_installer). */
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";

@@ -364,9 +364,44 @@ Function ScanVdf
   Exch $0
 FunctionEnd
 
+; O Steam grava SteamPath com barra normal e minúsculas
+; ("c:/program files (x86)/steam"). O Windows aceita esse caminho, mas as
+; funções de arquivo do NSIS (FileOpen, CopyFiles, Delete, RMDir) tratam "/"
+; como nome inválido e falham: a sonda de escrita acusava "sem permissão de
+; escrita" numa pasta gravável e o vdf das bibliotecas nem era lido. Converte
+; "/" em "\" antes de qualquer uso do caminho.
+Function NormalizarCaminho
+  Exch $0
+  Push $1
+  Push $2
+  Push $3
+  StrCpy $2 ""
+  StrCpy $1 0
+  nc_laco:
+    StrCpy $3 "$0" 1 $1
+    StrCmp $3 "" nc_fim
+    StrCmp $3 "/" nc_barra
+    StrCpy $2 "$2$3"
+    Goto nc_prox
+  nc_barra:
+    StrCpy $2 "$2\"
+  nc_prox:
+    IntOp $1 $1 + 1
+    Goto nc_laco
+  nc_fim:
+    StrCpy $0 "$2"
+  Pop $3
+  Pop $2
+  Pop $1
+  Exch $0
+FunctionEnd
+
 Function ScanSteam
   ReadRegStr $0 HKCU "Software\Valve\Steam" "SteamPath"
   ${If} $0 != ""
+    Push $0
+    Call NormalizarCaminho
+    Pop $0
     Push "$0\steamapps\common"
     Call CheckCandidate
     Push "$0\steamapps\libraryfolders.vdf"
@@ -376,6 +411,9 @@ Function ScanSteam
   ${EndIf}
   ReadRegStr $1 HKLM "SOFTWARE\WOW6432Node\Valve\Steam" "InstallPath"
   ${If} $1 != ""
+    Push $1
+    Call NormalizarCaminho
+    Pop $1
     Push "$1\steamapps\common"
     Call CheckCandidate
     Push "$1\steamapps\libraryfolders.vdf"
@@ -398,6 +436,10 @@ Function ConfigPageLeave
   ${Else}
     ${NSD_GetText} $HwndDir $GameDir
   ${EndIf}
+  ; Caminho digitado/colado à mão também pode vir com barra normal.
+  Push $GameDir
+  Call NormalizarCaminho
+  Pop $GameDir
   ${If} $GameDir == ""
     MessageBox MB_ICONEXCLAMATION|MB_OK "Não encontrei a instalação de @@NOME_JOGO@@.$\r$\nSelecione a pasta do jogo manualmente."
     Abort

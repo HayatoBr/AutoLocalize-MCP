@@ -593,8 +593,18 @@ e apagava os originais, v0.23.3). Jogo já traduzido: com backup anterior o
     `vpatch::vpatchfile` (`OK` = substitui, `OK, new version already installed`
     = segue, resto = restaura o backup e aborta com `SetErrorLevel 2`). O CRC do
     `.pat` é a validação de versão; não há applier Python/PyInstaller embarcado
-    nem `py -3`. Portar o patch para NSIS puro não dá: `FileOpen` só aceita
-    `r|w|a` e os trechos cobrem 9,48 GB. Recusa compilar com erro aberto
+    nem `py -3`.     Portar o patch para NSIS puro não dá: `FileOpen` só aceita
+    `r|w|a` e os trechos cobrem 9,48 GB.
+    **Caminho do Steam (v0.31.6):** `HKCU\Software\Valve\Steam\SteamPath` vem
+    como `c:/program files (x86)/steam` — minúsculo e com **barra normal**. O
+    Windows aceita, mas `FileOpen`/`CopyFiles`/`Delete`/`RMDir` do NSIS tratam
+    `/` como parte inválida do nome: a sonda `ChecarEscrita` reprovava uma pasta
+    gravável ("sem permissão de escrita") e o `libraryfolders.vdf` nem era lido.
+    O `.nsi` normaliza todo caminho (`NormalizarCaminho`, `/` → `\`) sobre o
+    `SteamPath`, o `InstallPath` do WOW6432Node e o caminho digitado/colado à
+    mão. Teste de regressão: `tests/run-all.js` (item 87) exige
+    `Function NormalizarCaminho` e ≥3 chamadas no `.nsi`.
+    Recusa compilar com erro aberto
     em `logs/errors.jsonl`; `force: true` empacota mesmo assim e devolve os
     pendentes. `build_translation_patch` e `build_offset_patch` **nunca** chamam
     esta tool: durante a tradução a saída é `06_build/patch` ou

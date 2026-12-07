@@ -2479,6 +2479,15 @@ makeNsisFixture();
   assert(nsi.includes("Unicode true"));
   assert(nsi.includes("libraryfolders.vdf") && nsi.includes("SteamPath"));
   assert(nsi.includes('"path"'));
+  // SteamPath vem como "c:/program files (x86)/steam": FileOpen/CopyFiles do
+  // NSIS recusam "/" e a sonda de escrita acusava falta de permissão numa
+  // pasta gravável. Todo caminho (SteamPath, InstallPath, digitado) é normalizado.
+  assert(nsi.includes("Function NormalizarCaminho"), "o .nsi precisa normalizar caminho");
+  assert((nsi.match(/Call NormalizarCaminho/g) || []).length >= 3,
+    "normalizar SteamPath, InstallPath e caminho digitado à mão");
+  const scanSteam = nsi.slice(nsi.indexOf("Function ScanSteam"), nsi.indexOf("Function AutoDetect"));
+  assert(scanSteam.indexOf("Call NormalizarCaminho") < scanSteam.indexOf('Push "$0\\steamapps\\common"'),
+    "normalizar o SteamPath antes de montar o caminho da biblioteca");
   assert(nsi.includes("Lucas Daniel (Hibiki Hayato)") && nsi.includes("NSIS (Nullsoft"));
   assert(nsi.includes("CreateDirectory \"$INSTDIR\\${BACKUP_DIR}\\Game_Data\""));
   assert(nsi.includes("IfFileExists \"$INSTDIR\\${BACKUP_DIR}\\Game_Data\\level0\""));
