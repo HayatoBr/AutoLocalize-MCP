@@ -186,6 +186,16 @@ Function .onInit
   DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\TraducaoPTBR_sonda"
 FunctionEnd
 
+; Cancelar ou fechar a janela no meio da instalação deixava o payload (74 MB de
+; .pat) dentro da pasta do jogo. Ele é só cache do próprio instalador e o
+; _Backup_Traducao não é tocado. Nos avisos em que a instalação para, o payload
+; já sai no próprio caminho; aqui a limpeza cobre o Cancelar/fechar.
+Function .onGUIEnd
+  ${If} $GameDir != ""
+    RMDir /r "$GameDir\\${PAYLOAD_DIR}"
+  ${EndIf}
+FunctionEnd
+
 ; A pasta do jogo pode existir e mesmo assim não aceitar escrita (biblioteca
 ; de outro usuário, pasta somente leitura, arquivo travado pelo jogo aberto).
 ; Sem esta sonda o vpatch falharia no meio do processo e o jogador leria
@@ -417,7 +427,9 @@ Section "Instalação" SecInstall
         MessageBox MB_ICONEXCLAMATION|MB_OK "Os arquivos deste jogo já estão traduzidos.$\r$\n$\r$\nSe eu continuar agora, o ${BACKUP_DIR} guardaria arquivos já traduzidos e o desinstalador não conseguiria voltar ao original.$\r$\n$\r$\nNo Steam, clique com o botão direito no jogo → Propriedades → Arquivos instalados → $\"Verificar integridade dos arquivos$\" e rode este instalador de novo. Nada foi alterado."
       ${EndIf}
       SetErrorLevel 6
-      Abort
+      ; Quit e não Abort: o Abort cai na página "Instalação Abortada", com
+      ; "Cancelar" para clicar de novo. Aqui não há nada para decidir.
+      Quit
     ${EndIf}
     ; Backup de uma instalação anterior já guarda os originais e não é
     ; sobrescrito: seguir só reaplica os patches (o vpatch responde
@@ -429,7 +441,7 @@ Section "Instalação" SecInstall
       RMDir /r "$INSTDIR\${PAYLOAD_DIR}"
       DetailPrint "instalação cancelada pelo jogador; nada foi alterado"
       SetErrorLevel 6
-      Abort
+      Quit
       seguir_com_backup:
     ${EndIf}
   ${EndIf}
