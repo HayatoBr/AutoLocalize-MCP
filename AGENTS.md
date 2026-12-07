@@ -578,7 +578,11 @@ corrigido".
     `Desinstalar_Traducao.exe` que restaura tudo (restauração com
     `${If} ${FileExists}` do backup e **aborto antes de apagar o backup** se
     alguma cópia falhar — `IfFileExists ... +2 0` aqui pulava a restauração
-e apagava os originais, v0.23.3). Ícone (v0.23.4): `icone_do_jogo` monta o
+e apagava os originais, v0.23.3). Jogo já traduzido: com backup anterior o
+    `.nsi` mostra `MB_YESNO` e o "Não" termina em `Quit` (fecha a janela,
+    `SetErrorLevel 6`); o `_Traducao_PTBR` (cache de `.pat`) sai no próprio
+    caminho e também em `.onGUIEnd`, que cobre Cancelar/fechar — o
+    `_Backup_Traducao` não é tocado. Ícone (v0.23.4): `icone_do_jogo` monta o
     `.ico` dos `RT_ICON` do `.exe` do jogo (blobs originais, 16→256 px) e o
     `.nsi` recebe `Icon`/`UninstallIcon`/`MUI_ICON`/`MUI_UNICON`; sem `pefile`
     no `tools/env`, cai no `.NET` via PowerShell. O blob de `RT_ICON` é DIB
