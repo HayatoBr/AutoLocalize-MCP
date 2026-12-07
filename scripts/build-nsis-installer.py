@@ -210,10 +210,10 @@ FunctionEnd
 ; originais. Antes de copiar o backup, o .pat é aplicado numa CÓPIA (em
 ; $TEMP; o jogo não é tocado) dos menores arquivos do pacote: o vpatch
 ; responde "OK, new version already installed" quando aquele arquivo já está
-; traduzido. Se todas as sondas disserem isso e não houver _Backup_Traducao de
-; uma instalação anterior, a instalação para aqui. $TEMP e não $PLUGINSDIR: o
-; gerenciador de plugins não existe quando o instalador roda em modo silencioso
-; (/S), e a sonda era ignorada — o backup saía contaminado.
+; traduzido. Basta UMA sonda responder isso para a pasta ter tradução (uma
+; instalação interrompida no meio também é pega aqui). $TEMP e não
+; $PLUGINSDIR: o gerenciador de plugins não existe quando o instalador roda em
+; modo silencioso (/S), e a sonda era ignorada — o backup saía contaminado.
 Function DetectarJaTraduzido
   StrCpy $R3 0
   StrCpy $R4 0
@@ -222,7 +222,7 @@ Function DetectarJaTraduzido
 @@SONDAS@@
   RMDir /r "$TEMP\TraducaoPTBR_sonda"
   ${If} $R5 > 0
-  ${AndIf} $R4 == $R5
+  ${AndIf} $R4 > 0
     StrCpy $R3 1
   ${EndIf}
 FunctionEnd
@@ -408,9 +408,9 @@ Section "Instalação" SecInstall
 
   Call DetectarJaTraduzido
   ${If} $R3 == 1
-    ; Já existe backup de uma instalação anterior: os originais estão
-    ; guardados, então seguir é seguro (o desinstalador devolve o original).
     ${IfNot} ${FileExists} "$INSTDIR\${BACKUP_DIR}\${BACKUP_MARCA}"
+      ; Sem backup anterior, copiar agora guardaria os arquivos JÁ traduzidos
+      ; e o desinstalador não teria como voltar ao original: para aqui.
       RMDir /r "$INSTDIR\${PAYLOAD_DIR}"
       DetailPrint "os arquivos do jogo já estão traduzidos; nada foi alterado"
       ${IfNot} ${Silent}
@@ -418,6 +418,19 @@ Section "Instalação" SecInstall
       ${EndIf}
       SetErrorLevel 6
       Abort
+    ${EndIf}
+    ; Backup de uma instalação anterior já guarda os originais e não é
+    ; sobrescrito: seguir só reaplica os patches (o vpatch responde
+    ; "already installed" nos arquivos traduzidos). Mesmo assim o jogador
+    ; precisa saber que o jogo já estava traduzido.
+    DetailPrint "os arquivos do jogo já estão traduzidos; o backup existente será preservado"
+    ${IfNot} ${Silent}
+      MessageBox MB_ICONEXCLAMATION|MB_YESNO "Os arquivos deste jogo já estão traduzidos.$\r$\n$\r$\nO ${BACKUP_DIR} desta pasta já guarda os originais e não será mexido: continuar só reaplica a tradução por cima e o desinstalador continua voltando ao original.$\r$\n$\r$\nContinuar mesmo assim?" IDYES seguir_com_backup
+      RMDir /r "$INSTDIR\${PAYLOAD_DIR}"
+      DetailPrint "instalação cancelada pelo jogador; nada foi alterado"
+      SetErrorLevel 6
+      Abort
+      seguir_com_backup:
     ${EndIf}
   ${EndIf}
 
