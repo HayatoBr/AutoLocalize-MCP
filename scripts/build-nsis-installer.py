@@ -142,6 +142,7 @@ BrandingText "@@MARCA@@"
 !define PATCH_VERSION "@@VERSAO@@"
 !define BACKUP_DIR "_Backup_Traducao"
 !define PAYLOAD_DIR "_Traducao_PTBR"
+!define BACKUP_MARCA "@@BACKUP_MARCA@@"
 
 !define MUI_WELCOMEPAGE_TITLE "@@TITULO_BOAS_VINDAS@@"
 !define MUI_WELCOMEPAGE_TEXT "@@TEXTO_BOAS_VINDAS@@"
@@ -203,6 +204,27 @@ Function ChecarEscrita
   ${EndIf}
   FileClose $9
   Delete "$INSTDIR\.traducao_escrita.tmp"
+FunctionEnd
+
+; Backup feito sobre arquivos já traduzidos deixa o desinstalador sem os
+; originais. Antes de copiar o backup, o .pat é aplicado numa CÓPIA (em
+; $TEMP; o jogo não é tocado) dos menores arquivos do pacote: o vpatch
+; responde "OK, new version already installed" quando aquele arquivo já está
+; traduzido. Se todas as sondas disserem isso e não houver _Backup_Traducao de
+; uma instalação anterior, a instalação para aqui. $TEMP e não $PLUGINSDIR: o
+; gerenciador de plugins não existe quando o instalador roda em modo silencioso
+; (/S), e a sonda era ignorada — o backup saía contaminado.
+Function DetectarJaTraduzido
+  StrCpy $R3 0
+  StrCpy $R4 0
+  StrCpy $R5 0
+  CreateDirectory "$TEMP\TraducaoPTBR_sonda"
+@@SONDAS@@
+  RMDir /r "$TEMP\TraducaoPTBR_sonda"
+  ${If} $R5 > 0
+  ${AndIf} $R4 == $R5
+    StrCpy $R3 1
+  ${EndIf}
 FunctionEnd
 
 Function ConfigPage
@@ -382,6 +404,23 @@ Section "Instalação" SecInstall
   SetOutPath "$INSTDIR"
   DetailPrint "Instalando a tradução PT-BR v${PATCH_VERSION} em $INSTDIR"
 
+@@EXTRACAO@@
+
+  Call DetectarJaTraduzido
+  ${If} $R3 == 1
+    ; Já existe backup de uma instalação anterior: os originais estão
+    ; guardados, então seguir é seguro (o desinstalador devolve o original).
+    ${IfNot} ${FileExists} "$INSTDIR\${BACKUP_DIR}\${BACKUP_MARCA}"
+      RMDir /r "$INSTDIR\${PAYLOAD_DIR}"
+      DetailPrint "os arquivos do jogo já estão traduzidos; nada foi alterado"
+      ${IfNot} ${Silent}
+        MessageBox MB_ICONEXCLAMATION|MB_OK "Os arquivos deste jogo já estão traduzidos.$\r$\n$\r$\nSe eu continuar agora, o ${BACKUP_DIR} guardaria arquivos já traduzidos e o desinstalador não conseguiria voltar ao original.$\r$\n$\r$\nNo Steam, clique com o botão direito no jogo → Propriedades → Arquivos instalados → $\"Verificar integridade dos arquivos$\" e rode este instalador de novo. Nada foi alterado."
+      ${EndIf}
+      SetErrorLevel 6
+      Abort
+    ${EndIf}
+  ${EndIf}
+
 @@BACKUP@@
 
 @@INSTALACAO@@
@@ -449,10 +488,7 @@ def bloco_instalacao(modo: str, source_dir: str) -> str:
             f'  File /r "{source_dir}\\*"\n'
             '  DetailPrint "arquivos da tradução copiados"'
         )
-    return r'''  SetOutPath "$INSTDIR\${PAYLOAD_DIR}"
-  File /r "@@PAYLOAD@@\*"
-  SetOutPath "$INSTDIR"
-  CreateDirectory "$INSTDIR\${PAYLOAD_DIR}\tmp"
+    return r'''  CreateDirectory "$INSTDIR\${PAYLOAD_DIR}\tmp"
   ; VPatch: um .pat por arquivo, aplicado por CRC. Instalação de outra versão
   ; não casa e o loop aborta ANTES de deixar a tradução pela metade.
   ReadINIStr $1 "$INSTDIR\${PAYLOAD_DIR}\patches.ini" patches count
@@ -513,6 +549,44 @@ def bloco_instalacao(modo: str, source_dir: str) -> str:
   DetailPrint "patch aplicado"'''
 
 
+def bloco_extracao(modo: str, source_dir: str) -> str:
+    """Payload extraído ANTES do backup: a sonda de 'já traduzido' usa os .pat."""
+    if modo == "patch":
+        return "  ; modo patch: a própria seção copia os arquivos da tradução"
+    return (
+        '  SetOutPath "$INSTDIR\\${PAYLOAD_DIR}"\n'
+        '  File /r "@@PAYLOAD@@\\*"\n'
+        '  SetOutPath "$INSTDIR"'
+    )
+
+
+def bloco_sondas(sondas: list[dict]) -> str:
+    """Aplica cada .pat numa cópia do arquivo do jogador e lê a resposta do vpatch.
+
+    `OK, new version already installed` = aquele arquivo já está traduzido.
+    Copia para $PLUGINSDIR: o arquivo do jogo nunca é aberto para escrita aqui.
+    """
+    if not sondas:
+        return "  ; sem sondas: só o modo offset tem .pat para testar"
+    linhas = []
+    for i, sonda in enumerate(sondas, 1):
+        rel = sonda["rel"]
+        linhas += [
+            f'  Delete "$TEMP\\TraducaoPTBR_sonda\\{i}.out"',
+            f'  Delete "$TEMP\\TraducaoPTBR_sonda\\{i}.bin"',
+            f'  CopyFiles /SILENT "$INSTDIR\\{rel}" "$TEMP\\TraducaoPTBR_sonda\\{i}.bin"',
+            f'  ${{If}} ${{FileExists}} "$TEMP\\TraducaoPTBR_sonda\\{i}.bin"',
+            f'    vpatch::vpatchfile "$INSTDIR\\${{PAYLOAD_DIR}}\\{sonda["idx"]}.pat" "$TEMP\\TraducaoPTBR_sonda\\{i}.bin" "$TEMP\\TraducaoPTBR_sonda\\{i}.out"',
+            '    Pop $0',
+            '    IntOp $R5 $R5 + 1',
+            '    ${If} $0 == "OK, new version already installed"',
+            '      IntOp $R4 $R4 + 1',
+            '    ${EndIf}',
+            '  ${EndIf}',
+        ]
+    return "\n".join(linhas)
+
+
 def montar_nsi(ctx: dict) -> str:
     padroes = "\n".join(f'  Push "{ns(p)}"\n  Call CheckCandidate' for p in ctx["padroes"]) or "  ; sem caminhos padrão"
 
@@ -555,6 +629,9 @@ def montar_nsi(ctx: dict) -> str:
         .replace("@@TEXTO_FINAL@@", texto_final.replace("\n", "$\\r$\\n").replace('"', '$\\"'))
         .replace("@@MODO@@", ctx["modo"])
         .replace("@@PADROES@@", padroes)
+        .replace("@@EXTRACAO@@", bloco_extracao(ctx["modo"], ctx["source_dir"]))
+        .replace("@@SONDAS@@", bloco_sondas(ctx.get("sondas") or []))
+        .replace("@@BACKUP_MARCA@@", ns(ctx.get("backup_marca") or ""))
         .replace("@@BACKUP@@", bloco_backup(ctx["files"]))
         .replace("@@INSTALACAO@@", instalacao)
         .replace("@@RESTAURACAO@@", bloco_restauracao(ctx["files"]))
@@ -836,12 +913,22 @@ def main(argv=None) -> int:
         r"C:\Program Files\Epic Games",
     ]
 
+    # Sondas de "já traduzido": os menores arquivos do pacote (aplicar .pat
+    # neles leva segundos, diferente dos .assets de centenas de MB).
+    sondas: list[dict] = []
+    if modo == "offset":
+        try:
+            menores = sorted(files, key=lambda r: os.path.getsize(os.path.join(patch_dir, r)))[:3]
+            sondas = [{"rel": r, "idx": files.index(r) + 1} for r in menores]
+        except OSError:
+            sondas = []
+
     ctx = {
         "slug": slug, "nome_jogo": nome_jogo, "modo": modo, "versao": args.version,
         "app_exe": app_exe or f"{slug}.exe", "game_folder": game_folder,
         "credits": credits, "files": files, "source_dir": source_dir,
         "payload_dir": payload_dir, "outfile": out_exe, "padroes": padroes,
-        "icon": "",
+        "icon": "", "sondas": sondas, "backup_marca": files[0] if files else "",
     }
     if not args.no_icon:
         ctx["icon"] = icone_do_jogo(os.path.join(game_dir, exe_rel) if exe_rel else "",
