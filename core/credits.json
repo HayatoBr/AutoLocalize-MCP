@@ -2,7 +2,7 @@
   "defaultAuthor": "Lucas Daniel (Hibiki Hayato)",
   "stageTools": {
     "01_extract": ["UnityPy"],
-    "04_textures": ["PaddleOCR", "ComfyUI", "LaMa"],
+    "04_textures": ["PaddleOCR", "ComfyUI", "LaMa", "ProPainter"],
     "06_build": ["UnityPy", "fontTools"],
     "installer": ["NSIS (Nullsoft Scriptable Install System)"]
   },
@@ -16,6 +16,7 @@
     "PaddleOCR": { "author": "PaddlePaddle", "role": "OCR de texturas", "stage": "04_textures" },
     "ComfyUI": { "author": "comfyanonymous", "role": "Inpainting de texturas", "stage": "04_textures" },
     "LaMa": { "author": "advimman / saic-mdal", "role": "Inpainting de texturas", "stage": "04_textures" },
+    "ProPainter": { "author": "sczhou", "role": "Inpainting temporal de vídeo (legenda queimada)", "stage": "04_textures" },
     "fontTools": { "author": "fontTools Contributors", "role": "Injeção e ajuste de glifos TTF/OTF", "stage": "06_build" },
     "NSIS (Nullsoft Scriptable Install System)": {
       "author": "Nullsoft & NSIS Contributors",

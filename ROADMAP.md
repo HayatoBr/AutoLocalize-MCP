@@ -5,7 +5,39 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.31.5 · 29 tools · 106/106 testes**.
+> Atual: **v0.32.0 · 30 tools · 108/108 testes**.
+
+## ✅ Vídeo com legenda queimada — `translate_video` (v0.32.0, 30 tools, 108 testes)
+
+Vídeo de jogo com legenda "assada" na imagem não passa por nenhuma superfície de
+texto, então ficava em chinês. A 30ª tool roda cinco etapas isoladas de VRAM:
+frames (ffmpeg/RAD), OCR temporal na faixa inferior agrupado em falas, tradução
+pelo pipeline híbrido, inpainting temporal com ProPainter em FP16 e fatias curtas
+(8 GB), e render do `.ass` PT-BR queimado com remux do áudio. O build leva o
+resultado como `replace_file`. Teste 108 cobre o agrupamento do OCR, o `.ass` com
+acentos e o registro das 30 tools.
+
+## ✅ Falas de cena do tutorial (level*) — feito (v0.31.8, 29 tools, 107 testes)
+
+As falas gravadas dentro dos `level*` (cerca de 900 ocorrências em 26 fases)
+ficaram em chinês porque não são TextAsset nem tabela: são strings
+`u32 + utf-8 + NUL` dentro de MonoBehaviour, com slot de bytes fixo. O passo novo
+extrai cada slot, traduz para PT-BR e injeta no build regravando o `u32` e
+preenchendo o resto com NUL — o objeto mantém o tamanho e a legenda não desloca
+para o lado. Fala que não cabe vira `E_INJECT_SIZE_MISMATCH` (com o texto e o
+tamanho do slot na mensagem) em vez de gravar pela metade; um passe de
+condensação com orçamento em bytes deixa a maioria caber.
+
+## ✅ Atualizar de uma versão anterior da tradução — feito (v0.31.7, 29 tools, 106 testes)
+
+Instalar o pacote novo sobre um jogo que já tinha a tradução anterior saía com
+código 2 (e o rollback apagava o único backup do jogador): o `.pat` do VPatch
+casa por CRC e o arquivo traduzido por outro pacote não é o original nem o texto
+novo, então o primeiro arquivo recusava. O laço de aplicação agora, ao receber
+recusa e achando o original em `_Backup_Traducao`, restaura esse arquivo do
+backup e reaplica o mesmo `.pat` uma única vez (`$R8` conta os restaurados); sem
+backup continua restaurando tudo e abortando com a mensagem de "Verificar
+integridade". Teste 87 confere o bloco no `.nsi` gerado.
 
 ## ✅ Acentuado de cabeça para baixo nas dicas — feito (v0.31.5, 29 tools, 106 testes)
 

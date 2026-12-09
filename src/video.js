@@ -1,0 +1,106 @@
+/** Tool `translate_video` (30ª): tira a legenda queimada e queima a PT-BR.
+ *
+ * Chama `scripts/video/video_pipeline.py`, que roda as 5 etapas isoladas de VRAM
+ * (frames → OCR temporal → tradução → inpainting ProPainter → render/remux) e
+ * mantém `logs/progress.json` + HUD nativos. Toda a validação de parâmetro vive
+ * aqui para o teste offline não precisar de GPU, rede ou vídeo real.
+ */
+import fs from "node:fs";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { PROJECT_ROOT } from "./config.js";
+import { projectContext, touchProject, registerProjectTool } from "./project-manager.js";
+import { logEvent } from "./logger.js";
+
+const VIDEO_EXTS = [".mp4", ".webm", ".mkv", ".bik", ".avi", ".mov"];
+
+export function pickPythonVideo() {
+  const candidatos = [
+    path.join(PROJECT_ROOT, "tools", "env", "Scripts", "python.exe"),
+    path.join(PROJECT_ROOT, "tools", "env", "bin", "python"),
+    path.join(PROJECT_ROOT, ".venv", "Scripts", "python.exe"),
+    "python",
+  ];
+  for (const c of candidatos) {
+    if (c === "python") return c;
+    if (fs.existsSync(c)) return c;
+  }
+  return "python";
+}
+
+/** Normaliza e valida os parâmetros da tool (puro: o teste chama direto). */
+export function validateVideoOptions(a = {}) {
+  const videoPath = String(a.videoPath || "").trim();
+  if (!videoPath) throw new Error("videoPath é obrigatório.");
+  const ext = path.extname(videoPath).toLowerCase();
+  if (!VIDEO_EXTS.includes(ext)) {
+    throw new Error(`extensão não suportada: ${ext || "(sem extensão)"} (use ${VIDEO_EXTS.join(" | ")}).`);
+  }
+  const roi = a.roiBottomRatio == null ? 0.35 : Number(a.roiBottomRatio);
+  if (!Number.isFinite(roi) || roi <= 0 || roi > 1) {
+    throw new Error(`roiBottomRatio inválido: ${a.roiBottomRatio} (entre 0 (exclusivo) e 1.0).`);
+  }
+  const subvideo = a.subvideoLength == null ? 45 : Math.round(Number(a.subvideoLength));
+  if (!Number.isFinite(subvideo) || subvideo < 10 || subvideo > 200) {
+    throw new Error(`subvideoLength inválido: ${a.subvideoLength} (10 a 200 quadros; 45 é o padrão seguro para 8 GB).`);
+  }
+  const fontSize = a.fontSize == null || a.fontSize === 0 ? 0 : Math.round(Number(a.fontSize));
+  if (fontSize && (fontSize < 12 || fontSize > 200)) {
+    throw new Error(`fontSize inválido: ${a.fontSize} (12 a 200; vazio calcula pela altura).`);
+  }
+  return {
+    videoPath: path.resolve(videoPath),
+    projectSlug: a.projectSlug ? String(a.projectSlug) : "",
+    sourceLang: a.sourceLang ? String(a.sourceLang) : "",
+    roiBottomRatio: roi,
+    subvideoLength: subvideo,
+    fontSize,
+    dryRun: a.dryRun === true,
+  };
+}
+
+export function toolTranslateVideo(opts = {}) {
+  const o = validateVideoOptions(opts);
+  if (!fs.existsSync(o.videoPath)) throw new Error(`vídeo não encontrado: ${o.videoPath}`);
+  const ctx = projectContext(o.projectSlug || undefined);
+  const slug = ctx.slug;
+  const idioma = o.sourceLang || ctx.meta?.sourceLang || "zh";
+  try {
+    registerProjectTool(slug, { name: "ProPainter", author: "sczhou", stage: "04_textures" });
+  } catch { /* crédito é acessório: nunca derruba o lote */ }
+
+  const script = path.join(PROJECT_ROOT, "scripts", "video", "video_pipeline.py");
+  const args = [script, "--video", o.videoPath, "--slug", slug,
+    "--roi-ratio", String(o.roiBottomRatio),
+    "--subvideo-length", String(o.subvideoLength),
+    "--lang", idioma === "zh" ? "ch" : idioma];
+  if (o.fontSize) args.push("--font-size", String(o.fontSize));
+  if (o.dryRun) args.push("--dry-run");
+
+  const r = spawnSync(pickPythonVideo(), args, {
+    encoding: "utf8", cwd: PROJECT_ROOT, timeout: 24 * 3600 * 1000,
+    env: { ...process.env },
+  });
+  const saida = ((r.stdout || "").trim().split("\n").pop() || "").trim();
+  let resultado = null;
+  try { resultado = JSON.parse(saida); } catch { resultado = null; }
+  if (r.status !== 0 || !resultado?.ok) {
+    const detalhe = ((r.stderr || "") + (r.stdout || "")).slice(-800);
+    logEvent(slug, {
+      stage: "04_textures", severity: "error", code: "E_VIDEO_FAILED",
+      target: { file: o.videoPath },
+      message: `translate_video falhou (exit ${r.status}): ${detalhe.slice(-300)}`,
+      suggested_action: "Rodar `python scripts/video/setup_propainter.py --selftest` e conferir ffmpeg/PaddleOCR.",
+    });
+    throw new Error(`translate_video falhou (exit ${r.status}): ${detalhe.slice(-400)}`);
+  }
+  logEvent(slug, {
+    stage: "04_textures", severity: "info", code: "I_VIDEO_TRANSLATED",
+    target: { file: o.videoPath },
+    message: `Legenda queimada trocada em ${resultado.blocks} bloco(s)`
+      + `${resultado.frames ? `, ${resultado.frames} frame(s)` : ""}`
+      + `${resultado.output ? ` → ${path.basename(resultado.output)}` : " (dryRun)"}.`,
+  });
+  touchProject(slug);
+  return { ok: true, project: slug, ...o, ...resultado };
+}

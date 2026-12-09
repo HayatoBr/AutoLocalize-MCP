@@ -54,7 +54,7 @@ telemetria. O arquivo é acessório: erro nele nunca derruba o lote.
 
 ## 4. Apoio (fora da linha principal)
 
-As 29 tools do servidor se dividem em 21 de pipeline (tabela do §1) e 8 de apoio:
+As 30 tools do servidor se dividem em 21 de pipeline (tabela do §1) e 8 de apoio:
 
 | Tool | Quando | Regra |
 | --- | --- | --- |

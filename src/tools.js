@@ -561,6 +561,7 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
   // injeção acontece aqui — e o slot é re-derivado do texto de origem a cada build
   // (`--all-matches`), nunca do offset salvo no jsonl (que envelhece).
   const sceneLabels = [];
+  const sceneDialogs = [];
   const assetsLabels = [];
   const conflitos = [];
   let idsSynced = [];
@@ -1109,6 +1110,10 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
           if (!/^level\d+$/.test(tabela)) continue;
           if (rec.source == null || rec.translation == null) continue;
           if (String(rec.translation) === String(rec.source)) continue;
+          // Falas de cena tem passo proprio (padding NUL, nao espaco): se
+          // entrarem aqui, o rotulo consome o slot e o injetor de falas da
+          // `missed` — a legenda ficaria com padding de espaco e descentralizada.
+          if (rec.kind === "scene-dialog" || rec.field === "dialogue") continue;
           const porTexto = grupos.get(tabela) || new Map();
           grupos.set(tabela, porTexto);
           const chave = String(rec.source);
@@ -1194,11 +1199,120 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
         suggested_action: "Deixar uma fonte única por (cena, texto de origem) no 03_translated.",
       });
     }
+    // Falas de cena (legendas do tutorial/eventos): cada fala e um
+    // `u32 + utf-8 + NUL` dentro do proprio `level*`, fora de TextAsset/tabela.
+    // `03_translated/scene_dialogs.jsonl` traz {table: levelNN, id, source,
+    // translation}; o injetor grava `u32` novo e preenche o resto com NUL, no
+    // MESMO numero de bytes (o objeto nao muda de tamanho). Overflow aqui = a
+    // traducao nao cabe no slot: encurtar, nunca gravar pela metade.
+    const dialogsFile = path.join(ctx.dirs.baseDir, "03_translated", "scene_dialogs.jsonl");
+    if (fs.existsSync(dialogsFile)) {
+      const porCena = new Map();
+      for (const linha of fs.readFileSync(dialogsFile, "utf8").split(/\r?\n/)) {
+        if (!linha.trim()) continue;
+        let rec = null;
+        try { rec = JSON.parse(linha); } catch { continue; }
+        const tabela = String(rec?.table || "");
+        if (!/^level\d+$/.test(tabela)) continue;
+        if (rec.source == null || rec.translation == null) continue;
+        if (String(rec.translation) === String(rec.source)) continue;
+        const mapa = porCena.get(tabela) || new Map();
+        porCena.set(tabela, mapa);
+        if (!mapa.has(String(rec.source))) mapa.set(String(rec.source), rec);
+      }
+      for (const [tabela, mapa] of [...porCena.entries()].sort()) {
+        const rel = path.join(dataDir, tabela);
+        const alvo = path.join(patchTree, rel);
+        if (!fs.existsSync(alvo)) {
+          sceneDialogs.push({ table: tabela, ok: false, error: "cena nao encontrada no build" });
+          continue;
+        }
+        // A arvore do build pode trazer o pacote ANTERIOR (falas ja em PT):
+        // injetar sobre ela da `missed` e a fala antiga fica. Parte sempre do
+        // pristino e reaplica os rotulos de cena daquela tabela antes das falas
+        // (o passo de rotulos roda antes e usa o mesmo pristino).
+        const baseOrig = path.join(origTree, rel);
+        if (fs.existsSync(baseOrig)) {
+          fs.copyFileSync(baseOrig, alvo);
+          const sideS = baseOrig + ".resS";
+          if (fs.existsSync(sideS)) fs.copyFileSync(sideS, alvo + ".resS");
+          const valoresRotulos = path.join(outDir, `scene_values_${tabela}.json`);
+          if (fs.existsSync(valoresRotulos)) {
+            spawnSync(pickPython(), [path.join(PROJECT_ROOT, "scripts", "unity-scene-labels.py"),
+              "--src", alvo, "--out", alvo, "--table", tabela, "--values", valoresRotulos,
+              "--all-matches", "--report", path.join(outDir, `scene_report_${tabela}.json`),
+            ], { encoding: "utf8", cwd: PROJECT_ROOT, timeout: 30 * 60 * 1000 });
+          }
+        }
+        const valores = [...mapa.values()].map((r) => ({
+          id: r.id, source: r.source, translation: r.translation,
+        }));
+        const valuesFile = path.join(outDir, `dialogs_values_${tabela}.json`);
+        fs.writeFileSync(valuesFile, JSON.stringify(valores, null, 1), "utf8");
+        const repPath = path.join(outDir, `dialogs_report_${tabela}.json`);
+        fs.rmSync(repPath, { force: true });
+        const tamanhoAntes = fs.statSync(alvo).size;
+        const exec = spawnSync(pickPython(), [path.join(PROJECT_ROOT, "scripts", "unity-scene-dialogs.py"),
+          "apply", "--src", alvo, "--out", alvo, "--values", valuesFile, "--report", repPath,
+        ], { encoding: "utf8", cwd: PROJECT_ROOT, timeout: 30 * 60 * 1000 });
+        let rep = null;
+        try { rep = JSON.parse(fs.readFileSync(repPath, "utf8")); } catch { rep = null; }
+        if (!rep) {
+          const detalhe = ((exec.stderr || "") + (exec.stdout || "")).slice(-400);
+          throw new Error(`falas de cena de ${tabela} falharam (exit ${exec.status}): ${detalhe}`);
+        }
+        sceneDialogs.push({
+          table: tabela, ok: rep.ok !== false, records: valores.length,
+          applied: rep.applied || 0, unchanged: rep.unchanged || 0,
+          overflow: (rep.overflow || []).length, missed: (rep.missed || []).length,
+          sizePreserved: tamanhoAntes === fs.statSync(alvo).size,
+          overflowSamples: (rep.overflow || []).slice(0, 3),
+        });
+      }
+      const estouros = sceneDialogs.filter((s) => s.overflow > 0 || s.ok === false);
+      if (estouros.length) {
+        logEvent(ctx.slug, {
+          stage: "06_build", severity: "error", code: CODES.INJECT_SIZE_MISMATCH,
+          target: { file: dialogsFile },
+          message: `${estouros.reduce((n, s) => n + (s.overflow || 0), 0)} fala(s) de cena nao cabem no slot`
+            + ` (${estouros.map((s) => s.table).slice(0, 6).join(", ")})`
+            + ` — ex.: \"${estouros[0].overflowSamples?.[0]?.translation || ""}\" precisa <= ${estouros[0].overflowSamples?.[0]?.slot || "?"} bytes.`,
+          suggested_action: "Encurtar a traducao em 03_translated/scene_dialogs.jsonl (o slot do level* nao cresce).",
+        });
+      }
+    }
+    // Vídeos traduzidos (`04_textures/videos/` espelha a árvore do jogo, ex.:
+    // `BloodySpell_Data/Movies/intro.mp4`): entram no pacote como `replace_file`
+    // porque o diff de bytes não representa um arquivo recodificado.
+    const videoRel = [];
+    const videosDir = path.join(ctx.dirs.baseDir, "04_textures", "videos");
+    if (fs.existsSync(videosDir) && fs.existsSync(origTree)) {
+      const andar = (dir) => {
+        for (const nome of fs.readdirSync(dir)) {
+          const full = path.join(dir, nome);
+          if (fs.statSync(full).isDirectory()) { andar(full); continue; }
+          const rel = path.relative(videosDir, full);
+          if (!fs.existsSync(path.join(origTree, rel))) continue;
+          fs.mkdirSync(path.dirname(path.join(patchTree, rel)), { recursive: true });
+          fs.copyFileSync(full, path.join(patchTree, rel));
+          videoRel.push(rel.split(path.sep).join("/"));
+        }
+      };
+      andar(videosDir);
+      for (const rel of videoRel) args.push("--full-file", rel);
+      if (videoRel.length) {
+        logEvent(ctx.slug, {
+          stage: "06_build", severity: "info", code: CODES.VIDEO_TRANSLATED,
+          target: { file: videosDir },
+          message: `${videoRel.length} vídeo(s) traduzido(s) no pacote (replace_file):`
+            + ` ${videoRel.slice(0, 3).join(", ")}${videoRel.length > 3 ? "…" : ""}.`,
+        });
+      }
+    }
     args.push("--build-dir", patchTree, "--orig-dir", origTree);
   }
-  const fullFiles = args.includes("--full-file")
-    ? [args[args.indexOf("--full-file") + 1]]
-    : [];
+  const fullFiles = args.reduce((acc, v, i) => (v === "--full-file" ? acc.concat(args[i + 1]) : acc), [])
+    .filter((v) => v && !/^--/.test(v));
   fs.rmSync(reportPath, { force: true });
   const r = spawnSync(pickPython(), args, { encoding: "utf8", cwd: PROJECT_ROOT, timeout: 30 * 60 * 1000 });
   let report = null;
@@ -1217,6 +1331,10 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
   if (!report) throw new Error(`offset patch falhou (exit ${r.status}): ${((r.stderr || "") + (r.stdout || "")).slice(-400)}`);
   if (sceneLabels.length) {
     report.scene_labels = sceneLabels;
+  }
+  if (typeof videoRel !== "undefined" && videoRel.length) report.videos = videoRel;
+  if (sceneDialogs.length) {
+    report.scene_dialogs = sceneDialogs;
     try { fs.writeFileSync(reportPath, JSON.stringify(report, null, 1), "utf8"); } catch { /* relatorio opcional */ }
   }
   // Arquivos que o diff nao representa viajam no pacote (files/<caminho>).

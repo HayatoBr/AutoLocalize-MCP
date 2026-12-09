@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** AutoLocalize-MCP v0.31.6 — 29 tools (pipeline estruturado + telemetria events.jsonl, patches declarativos, promote_fix, patch_font, project_journal e o gate de release build_nsis_installer). */
+/** AutoLocalize-MCP v0.32.0 — 30 tools (pipeline estruturado + telemetria events.jsonl, patches declarativos, promote_fix, patch_font, project_journal e o gate de release build_nsis_installer). */
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -27,6 +27,7 @@ import { toolPromoteFix } from "./promote.js";
 import { toolSmokeTestGame, parsePlayerLog } from "./smoke.js";
 import { ensureProjectsRoot, toolProjectJournal } from "./project-manager.js";
 import { toolBuildNsisInstaller } from "./installer.js";
+import { toolTranslateVideo } from "./video.js";
 
 // coverageCheck/parsePlayerLog sustentam as tools acima via imports re-exportados
 // para agentes que leem o codigo-fonte como referencia.
@@ -37,7 +38,7 @@ ensureProjectsRoot();
 fs.mkdirSync(CONFIG.workspaceDir, { recursive: true });
 fs.mkdirSync(CONFIG.translatedDir, { recursive: true });
 
-const server = new McpServer({ name: "AutoLocalize-MCP",   version: "0.31.5" });
+const server = new McpServer({ name: "AutoLocalize-MCP",   version: "0.32.0" });
 const asText = (r) => ({ content: [{ type: "text", text: JSON.stringify(r, null, 2) }] });
 
 // ---- Projetos isolados (3 tools) ----
@@ -105,6 +106,16 @@ server.tool("build_offset_patch", {
 }, async (a) => asText(toolBuildOffsetPatch(a.projectSlug, {
   assetsOrig: a.assetsOrig, assetsPatched: a.assetsPatched,
 })));
+// ---- 30ª tool: vídeo com legenda queimada (ProPainter) ----
+server.tool("translate_video", {
+  videoPath: z.string(),
+  projectSlug: z.string().optional(),
+  sourceLang: z.string().optional(),
+  roiBottomRatio: z.number().optional(),
+  subvideoLength: z.number().optional(),
+  fontSize: z.number().optional(),
+  dryRun: z.boolean().optional(),
+}, async (a) => asText(toolTranslateVideo(a)));
 // ---- Gate final de release: instalador NSIS (29ª tool) ----
 server.tool("build_nsis_installer", {
   projectSlug: z.string().optional(),

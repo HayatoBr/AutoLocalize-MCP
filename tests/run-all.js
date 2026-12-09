@@ -2488,6 +2488,15 @@ makeNsisFixture();
   const scanSteam = nsi.slice(nsi.indexOf("Function ScanSteam"), nsi.indexOf("Function AutoDetect"));
   assert(scanSteam.indexOf("Call NormalizarCaminho") < scanSteam.indexOf('Push "$0\\steamapps\\common"'),
     "normalizar o SteamPath antes de montar o caminho da biblioteca");
+  // Atualizar de uma versão anterior da tradução: o CRC do .pat recusa o arquivo
+  // traduzido por outro pacote, então o instalador restaura o original do
+  // _Backup_Traducao e reaplica o mesmo .pat uma vez (antes abortava com 2).
+  assert(nsi.includes("restaurando o original do backup"),
+    "o .nsi precisa restaurar do backup e reaplicar quando o arquivo é de outra versão");
+  const retry = nsi.slice(nsi.indexOf("restaurando o original do backup"),
+    nsi.indexOf("restaurando o original do backup") + 1400);
+  assert(retry.includes("CopyFiles /SILENT") && retry.includes("vpatch::vpatchfile"),
+    "restaurar o arquivo do backup e reaplicar o mesmo .pat");
   assert(nsi.includes("Lucas Daniel (Hibiki Hayato)") && nsi.includes("NSIS (Nullsoft"));
   assert(nsi.includes("CreateDirectory \"$INSTDIR\\${BACKUP_DIR}\\Game_Data\""));
   assert(nsi.includes("IfFileExists \"$INSTDIR\\${BACKUP_DIR}\\Game_Data\\level0\""));
@@ -3386,6 +3395,49 @@ makeNsisFixture();
   ok("HUD sem lote vivo: pid morto/progresso parado fecham e erro no fim do lote grava status error");
 }
 
-const TOTAL = 106;
+// 107. Falas de cena dos level*: slot u32+utf-8+NUL (cabe, overflow recusado,
+// idempotente no build repetido, extracao acha o slot).
+{
+  const py = pythonBin();
+  assert(py, "python necessario para o selftest de falas de cena");
+  const r = spawnSyncCore(py, [...(py === "py" ? ["-3"] : []),
+    path.join(root, "scripts", "unity-scene-dialogs.py"), "--selftest"], { encoding: "utf8", cwd: root });
+  assert.strictEqual(r.status, 0, (r.stderr || r.stdout || "").slice(0, 600));
+  const out = JSON.parse((r.stdout || "").trim().split("\n").pop());
+  assert(out.ok === true && out.checks >= 5, JSON.stringify(out));
+  ok("falas de cena (level*): slot u32+utf8+NUL cabe, overflow recusado e build idempotente");
+}
+
+// 108. translate_video: agrupamento temporal do OCR, `.ass` com acentos e
+// quebra de linha, validação de parâmetro e registro da 30ª tool.
+{
+  const py = pythonBin();
+  assert(py, "python necessario para o selftest de video");
+  const r = spawnSyncCore(py, [...(py === "py" ? ["-3"] : []),
+    path.join(root, "scripts", "video", "video_pipeline.py"), "--self-test"],
+  { encoding: "utf8", cwd: root });
+  assert.strictEqual(r.status, 0, (r.stderr || r.stdout || "").slice(0, 600));
+  const st = JSON.parse((r.stdout || "").trim().split("\n").pop());
+  assert(st.ok === true && st.checks >= 3 && st.blocks === 2, JSON.stringify(st));
+
+  const vid = await import("../src/video.js");
+  const opcoes = vid.validateVideoOptions({ videoPath: "intro.mp4" });
+  assert.strictEqual(opcoes.roiBottomRatio, 0.35, JSON.stringify(opcoes));
+  assert.strictEqual(opcoes.subvideoLength, 45, JSON.stringify(opcoes));
+  assert.throws(() => vid.validateVideoOptions({ videoPath: "" }), /videoPath/);
+  assert.throws(() => vid.validateVideoOptions({ videoPath: "a.exe" }), /extensão não suportada/);
+  assert.throws(() => vid.validateVideoOptions({ videoPath: "a.mp4", roiBottomRatio: 1.5 }), /roiBottomRatio/);
+  assert.throws(() => vid.validateVideoOptions({ videoPath: "a.mp4", subvideoLength: 4 }), /subvideoLength/);
+
+  const fonte = fs.readFileSync(path.join(root, "src", "index.js"), "utf8");
+  const registradas = (fonte.match(/server\.tool\(/g) || []).length;
+  assert.strictEqual(registradas, 30, `esperava 30 tools, achei ${registradas}`);
+  assert(/server\.tool\("translate_video"/.test(fonte), "translate_video nao registrada");
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+  assert.strictEqual(pkg.version, "0.32.0", pkg.version);
+  ok("translate_video: OCR temporal agrupado, .ass com acentos/quebra e 30 tools registradas");
+}
+
+const TOTAL = 108;
 assert.strictEqual(pass, TOTAL, `esperava ${TOTAL} testes, rodei ${pass}`);
 console.log(`\n${pass}/${TOTAL} testes passaram.`);

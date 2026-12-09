@@ -604,6 +604,18 @@ e apagava os originais, v0.23.3). Jogo já traduzido: com backup anterior o
     `SteamPath`, o `InstallPath` do WOW6432Node e o caminho digitado/colado à
     mão. Teste de regressão: `tests/run-all.js` (item 87) exige
     `Function NormalizarCaminho` e ≥3 chamadas no `.nsi`.
+    **Atualização de versão (v0.31.7):** o `.pat` casa por CRC, então arquivo
+    traduzido por um pacote ANTERIOR não é o original nem o texto novo: o
+    `vpatch` recusava o primeiro arquivo e a instalação abortava com
+    `SetErrorLevel 2` — o rollback restaurava tudo e ainda apagava o
+    `_Backup_Traducao`, que era o único caminho de volta do jogador. No laço de
+    aplicação, quando o `.pat` recusa e existe o original em
+    `_Backup_Traducao` para aquele arquivo, o `.nsi` copia o backup por cima,
+    reaplica o mesmo `.pat` **uma vez** e conta em `$R8` ("restaurados do backup
+    e reaplicados"). Sem backup o comportamento é o anterior: restaura tudo e
+    aborta com a mensagem de "Verificar integridade". Teste de regressão:
+    `tests/run-all.js` (item 87) exige o marcador "restaurando o original do
+    backup" e ≥5 `vpatch::vpatchfile` no `.nsi`.
     Recusa compilar com erro aberto
     em `logs/errors.jsonl`; `force: true` empacota mesmo assim e devolve os
     pendentes. `build_translation_patch` e `build_offset_patch` **nunca** chamam
@@ -628,6 +640,74 @@ e apagava os originais, v0.23.3). Jogo já traduzido: com backup anterior o
     lados (preenche autor/papel/etapa pelo catálogo e deduplica por `name`); o
     teste 90 falha se o literal do autor ou `Nullsoft & NSIS` aparecer em
     `src/`/`scripts/`.
+19e-2. **Falas de cena dos `level*` (v0.31.8).** O tutorial e os eventos guardam
+    falas em chinês dentro do próprio `levelNN`, fora de TextAsset/tabela, como
+    `u32 LE tamanho + utf-8 + NUL` (slot de bytes fixo; o objeto não pode
+    crescer). `scripts/unity-scene-dialogs.py` extrai por varredura de bytes
+    (`extract`) e injeta (`apply`) regravando o `u32` com o tamanho novo e
+    enchendo o resto do slot com NUL — nunca espaços, para a legenda
+    centralizada não deslocar. `03_translated/scene_dialogs.jsonl`
+    (`{table: levelNN, id, source, translation}`) é a fonte; `build_offset_patch`
+    roda o injetor **depois** do passo de rótulos de cena (que recopia do
+    `_backup_jogo_original`) e registra     `report.scene_dialogs`; fala que não
+    cabe no slot vira erro `E_INJECT_SIZE_MISMATCH` e o build não fecha.
+    Como PT ocupa mais bytes que ZH, a tradução já nasce com **orçamento em
+    bytes por fala** (`temp/refit-scene-dialogs.py`): rascunho com `hy-mt1.5` e
+    reescrita por orçamento com o modelo de polimento (`gemma3-12b`), com o
+    limite de caracteres de cada linha no prompt, duas rodadas e a dica de
+    quantos bytes faltam. Só quando nem a reescrita cabe o texto perde
+    cláusulas finais inteiras (nunca corte no meio da palavra). O passo de
+    falas **parte sempre do pristino** antes de injetar: a árvore do build pode
+    trazer o pacote anterior (falas já em PT), e injetar de novo sobre ela dava
+    `missed` e deixava o texto antigo — por isso recopia o `level*` do
+    `_backup_jogo_original` e reaplica os rótulos de cena daquela tabela antes
+    das falas. O passo de **rótulos** ignora `kind=scene-dialog`/`field=dialogue`:
+    senão o rótulo consume o slot com padding de espaço (legenda sai
+    descentralizada) e o injetor de falas entra em `missed` — cada falar tem um
+    dono só. Teste 107 roda o `--selftest` do injetor (cabe, overflow recusado,
+    build repetido idempotente, extração acha o slot).
+
+19f. **Vídeo com legenda queimada — `translate_video` (v0.32.0, 30ª tool).**
+    `.mp4/.webm/.mkv/.bik` que trazem a legenda "assada" na imagem não passam por
+    nenhuma superfície de texto; a tool chama `scripts/video/video_pipeline.py`, que
+    roda **cinco etapas isoladas de VRAM** com `logs/progress.json` + HUD em cada uma
+    ("Extraindo frames" → "OCR Temporal" → "Traduzindo falas" →
+    "Inpainting ProPainter (GPU)" → "Renderizando legenda & Remux"):
+    - **frames**: ffmpeg separa PNG + áudio; `.bik` passa antes por `radvideo64.exe`
+      (ou ffmpeg, se suportar) num `.mp4` lossless temporário em
+      `04_textures/video_work/<stem>/`;
+    - **OCR temporal**: PaddleOCR só na faixa inferior (`roiBottomRatio`, 0.35 padrão,
+      1.0 para créditos), passo configurável; `group_detections` junta detecções
+      consecutivas com texto igual/similar (≥0.85) e gap ≤2 frames em
+      `[start_frame, end_frame, bbox, source_text]`, gravando
+      `subtitles_extracted.json`;
+    - **tradução**: o pipeline híbrido do projeto (`unity-translate.py`), depois
+      `keep_alive: 0` nos modelos do Ollama — a GPU fica **livre antes** do ProPainter;
+    - **inpainting**: máscara só nos intervalos com legenda (bbox + 12–16 px), ROI
+      recortada, `--fp16 --subvideo_length 45 --neighbor_length 10 --ref_stride 10`
+      (padrão seguro para 8 GB) e `torch.cuda.empty_cache()` no fim; frame sem
+      legenda é cópia direta;
+    - **render**: `.ass` gerado por `build_ass` (fonte proporcional à altura, contorno
+      e sombra, quebra em espaço, acentos PT-BR), queimado por ffmpeg (`libx264`
+      CRF 16, `yuv420p`) e remuxado com o áudio original em
+      `04_textures/videos/`; `.bik` é reconvertido se o RAD existir.
+    **Interpretadores:** o pipeline roda no `tools/env` (PaddleOCR) e o ProPainter
+    em processo próprio com o interpretador que tem `torch` (`find_torch_python`
+    testa `tools/env`, `sys.executable` e `py -3`) — neste PC o `tools/env` não
+    tem torch, então a inferência usa o Python global (torch 2.5.1+cu121, CUDA na
+    RTX 2060 Super). `setup_propainter.py --check-only` devolve `torchPython`,
+    versão do torch, GPU e VRAM.
+    Parâmetros: `videoPath` (obrigatório), `projectSlug`, `sourceLang`,
+    `roiBottomRatio` (0–1, padrão 0.35), `subvideoLength` (10–200, padrão 45),
+    `fontSize` (auto pela altura) e `dryRun` (para no OCR/tradução). A validação de
+    parâmetro vive em `validateVideoOptions` (`src/video.js`) e é testada offline.
+    **Build**: `04_textures/videos/` espelha a árvore do jogo (ex.:
+    `BloodySpell_Data/Movies/intro.mp4`); `build_offset_patch` copia cada arquivo para
+    `06_build/patch` e o declara `replace_file` (`--full-file`), porque um vídeo
+    recodificado não é diff de bytes. ProPainter é crédito fixo (`core/credits.json`,
+    autor `sczhou`, etapa `04_textures`). Setup dos pesos e do repo:
+    `scripts/video/setup_propainter.py` (`tools/propainter/`, fora do git).
+    Telemetria: `I_VIDEO_TRANSLATED` (build) e `E_VIDEO_FAILED`.
 
 ## 8. Telemetria e códigos
 

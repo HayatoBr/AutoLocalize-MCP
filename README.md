@@ -4,10 +4,10 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-**Versão:** v0.31.5 · **29 tools MCP** · **106 testes** — os mesmos valores de
+**Versão:** v0.32.0 · **30 tools MCP** · **108 testes** — os mesmos valores de
 `package.json` e `STATUS.md`.
 
-- **29 tools MCP** (stdio) e **106 testes** locais que rodam **sem GPU**.
+- **30 tools MCP** (stdio) e **108 testes** locais que rodam **sem GPU**.
 - **Slot medido por chave na tabela de UI** (v0.31.4): `05_review/ui_width_allow.json`
   dá o `columns` medido na tela para o rótulo cujo original en é mais curto que a
   caixa real (`Hard` → `Difícil` no menu de dificuldade); o scanner
@@ -237,14 +237,18 @@ reaproveita essas traduções e só manda ao Ollama o que ainda não existe.
 npm install
 # dependências Python do pipeline (PIL, OCR, download de modelos)
 tools\env\Scripts\python.exe -m pip install -r requirements.txt
-npm test      # 106 testes, sem GPU e sem ComfyUI ativo
+npm test      # 108 testes, sem GPU e sem ComfyUI ativo
 npm start     # sobe o servidor MCP (stdio: Claude Desktop / app MCP)
 ```
+
+Vídeo: `ffmpeg` no PATH (ou `C:\ffmpeg\bin`) e, para legenda queimada,
+`python scripts/video/setup_propainter.py` (clona o ProPainter e baixa os pesos
+em `tools/propainter/`, fora do git). `.bik` usa `radvideo64.exe` quando existir.
 
 Pré-requisitos: Node ≥ 18, Ollama com `qwen3.5:9b` (e `qwen3-vl:8b` opcional
 para o fallback de OCR) e ComfyUI em `C:\ComfyUI` com `main.py`.
 
-## As 29 tools
+## As 30 tools
 
 ### Texto e engine
 - `detect_engine(gameDir, projectSlug?)` — Unreal / Unity / Godot / RPG Maker /
@@ -663,6 +667,19 @@ fundo limpo do render (`degenerate_accepted: true`). Em qualquer outro caso
 (fundo claro/colorido, `ui_clean` ou texto residual de verdade) o bloqueio
 continua e a textura vai para `05_review/`.
 
+### Vídeo com legenda queimada — `translate_video` (v0.32.0)
+
+`translate_video(videoPath, projectSlug?, sourceLang?, roiBottomRatio?, subvideoLength?, fontSize?, dryRun?)`
+remove a legenda queimada de `.mp4/.webm/.mkv/.bik` e queima a nova em PT-BR.
+Cinco etapas, cada uma isolada de VRAM: frames + áudio (`ffmpeg`; `.bik` via
+`radvideo64.exe`), OCR temporal só na faixa inferior (`roiBottomRatio` 0.35,
+1.0 em créditos) agrupado em falas por similaridade, tradução pelo pipeline
+híbrido do projeto, inpainting temporal com **ProPainter** em FP16 e fatias
+curtas (`--subvideo_length 45`, cabe nos 8 GB da RTX 2060 Super), e render do
+`.ass` com contornos/sombra queimado por ffmpeg + remux do áudio em
+`04_textures/videos/`. O build leva o vídeo como `replace_file`. `dryRun` para
+no OCR/tradução. Pesos: `python scripts/video/setup_propainter.py`.
+
 ### Comparativo de inpaint — decisão: Crop+Stitch + LaMa
 
 Mesma textura (`en_NewGame.png`, pincel preto com “New Game” clara), mesma placa
@@ -853,7 +870,7 @@ sair. Sem `tools/env`, cai para `pythonw` do PATH.
 
 ## Testes
 
-`npm test` roda **106 testes** sem GPU, sem ComfyUI ativo e sem rede. Cobrem:
+`npm test` roda **108 testes** sem GPU, sem ComfyUI ativo e sem rede. Cobrem:
 estrutura/metadados de projeto, `init_project`/`select_project`/`list_projects`,
 isolamento total entre dois projetos, `detect_engine` registrando `project.json`,
 `validate_patch` alimentando `05_review/`, memória de tradução (sha1 e chave

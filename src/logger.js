@@ -56,6 +56,8 @@ export const CODES = {
   DLL_METADATA: "I_DLL_METADATA",
   INSTALLER_BUILT: "I_INSTALLER_BUILT",
   INSTALLER_BUILD_FAILED: "E_INSTALLER_BUILD_FAILED",
+  VIDEO_TRANSLATED: "I_VIDEO_TRANSLATED",
+  VIDEO_FAILED: "E_VIDEO_FAILED",
 };
 
 /** kind do QA -> código de telemetria (mantém os nomes estáveis entre versões). */

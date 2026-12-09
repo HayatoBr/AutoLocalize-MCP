@@ -569,6 +569,7 @@ def bloco_instalacao(modo: str, source_dir: str) -> str:
   StrCpy $6 0   ; já traduzidos
   StrCpy $7 0   ; falhou
   StrCpy $8 ""  ; arquivo da falha
+  StrCpy $R8 0  ; restaurados do backup (versao anterior)
   ${For} $0 1 $1
     ReadINIStr $2 "$INSTDIR\${PAYLOAD_DIR}\patches.ini" patches $0
     ${If} $2 == ""
@@ -591,10 +592,36 @@ def bloco_instalacao(modo: str, source_dir: str) -> str:
     ${ElseIf} $4 == "OK, new version already installed"
       IntOp $6 $6 + 1
     ${Else}
-      DetailPrint "patch recusado em $2: $4"
-      StrCpy $7 1
-      StrCpy $8 "$2"
-      ${Break}
+      ; Atualizacao de uma versao ANTERIOR da traducao: o arquivo nao e o
+      ; original (o CRC do .pat recusa) nem o texto deste pacote. Com o
+      ; _Backup_Traducao de uma instalacao anterior, que guarda os ORIGINAIS,
+      ; restaura o arquivo do backup e reaplica o mesmo .pat uma unica vez.
+      ; Sem backup o comportamento continua o de antes: restaura tudo e aborta.
+      ${If} ${FileExists} "$INSTDIR\${BACKUP_DIR}\$2"
+        DetailPrint "versao anterior em $2: restaurando o original do backup"
+        CopyFiles /SILENT "$INSTDIR\${BACKUP_DIR}\$2" "$INSTDIR\$2"
+        Delete "$3"
+        ClearErrors
+        vpatch::vpatchfile "$INSTDIR\${PAYLOAD_DIR}\$0.pat" "$INSTDIR\$2" "$3"
+        Pop $4
+        ${If} $4 == "OK"
+          Delete "$INSTDIR\$2"
+          Rename "$3" "$INSTDIR\$2"
+          ${If} ${Errors}
+            StrCpy $7 1
+            StrCpy $8 "$2"
+            ${Break}
+          ${EndIf}
+          IntOp $5 $5 + 1
+          IntOp $R8 $R8 + 1
+        ${EndIf}
+      ${EndIf}
+      ${If} $4 != "OK"
+        DetailPrint "patch recusado em $2: $4"
+        StrCpy $7 1
+        StrCpy $8 "$2"
+        ${Break}
+      ${EndIf}
     ${EndIf}
   ${Next}
   ${If} $7 == 1
@@ -610,7 +637,7 @@ def bloco_instalacao(modo: str, source_dir: str) -> str:
     SetErrorLevel 2
     Abort
   ${EndIf}
-  DetailPrint "tradução aplicada: $5 arquivo(s); $6 já estavam traduzidos"
+  DetailPrint "tradução aplicada: $5 arquivo(s); $6 já estavam traduzidos; $R8 restaurados do backup e reaplicados"
   SetOutPath "$INSTDIR"
   RMDir /r "$INSTDIR\${PAYLOAD_DIR}"
   DetailPrint "patch aplicado"'''
