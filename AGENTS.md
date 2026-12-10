@@ -492,6 +492,10 @@ corrigido".
 20. **`validate_patch(projectSlug)` depois do build** — reextrai o `.assets`
     empacotado e confirma contagem/estrutura, ausência de CJK e cobertura de
     glifos (`ç ã õ á é …`) nos arquivos de fonte do jogo
+    (**coluna de referência em inglês não conta como CJK:** tabela terminada em
+    `_en` ou campo `ui_en` guarda o inglês do jogo, que já traz pontuação de
+    largura total (`Are there escaper？`); a checagem `cjk` os omite e devolve
+    `ignoredReference` — Bloody Spell: 153 omitidos, 113 reais no PhotoMode)
     (`W_FONT_MISSING_GLYPH` quando faltar, com `suggestedAction` recomendando a
     tool de correção).
     **Glifo sem contorno:** letra que está no `cmap` mas com a célula vazia não

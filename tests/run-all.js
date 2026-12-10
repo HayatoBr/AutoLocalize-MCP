@@ -3454,7 +3454,7 @@ makeNsisFixture();
   assert.strictEqual(registradas, 30, `esperava 30 tools, achei ${registradas}`);
   assert(/server\.tool\("translate_video"/.test(fonte), "translate_video nao registrada");
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  assert.strictEqual(pkg.version, "0.32.1", pkg.version);
+  assert.strictEqual(pkg.version, "0.32.2", pkg.version);
   ok("translate_video: OCR temporal agrupado, .ass com acentos/quebra e 30 tools registradas");
 }
 

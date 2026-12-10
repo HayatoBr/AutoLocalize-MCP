@@ -1,12 +1,18 @@
 # AutoLocalize-MCP — STATUS
 
-**Versão:** 0.32.1 · **Tools MCP:** 30 · **Testes:** 108/108 (`npm test`, sem GPU)
+**Versão:** 0.32.2 · **Tools MCP:** 30 · **Testes:** 108/108 (`npm test`, sem GPU)
 
 > Histórico detalhado por versão/validação: `CHANGELOG.md`.
 > Capacidades vigentes: `core/CAPABILITIES.md` + `engines/<engine>/CAPABILITIES.md`.
 > Protocolo de trabalho: `AGENTS.md`.
 
 ## Estado atual
+
+**Bloody Spell:** pacote de offsets v0.32.2 aplicado em
+`C:\Program Files (x86)\Steam\steamapps\common\BloodySpell` (`applied 2279`,
+`failed 0`, `verify-only` sem pendências; `resources.assets` MD5
+`37d59b6a7fd004f59cc58410eae37cbd`). Open: 113 opções do PhotoMode
+(`resources.assets`, campo `option`) ainda em chinês.
 
 | Etapa | Pasta | O que entrega |
 | --- | --- | --- |

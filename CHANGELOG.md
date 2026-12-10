@@ -6,6 +6,14 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.32.2:** **Coluna EN não conta como CJK na auditoria do pacote.** O
+`validate_patch` reprovou o pacote do Bloody Spell com 266 “CJK” no
+`artifact_audit.json`, mas todos eram texto **inglês do próprio jogo** com
+pontuação de largura total (`Photo mode（p）`, `Are there escaper？`) nas colunas
+de referência `Dialog_en` e `ui_en`. `scripts/unity-validate-build.py` agora
+ignora essas colunas na checagem `cjk` e devolve `ignoredReference` com a
+contagem. Nenhuma tabela PT-BR deixou de ser verificada.
+
 **v0.32.1:** **`translate_video` no vídeo real do jogo (`.unt` ASF).** O vídeo do
 jogo (`TrgA_01.unt`) mostrou cinco furos que os testes sintéticos não pegavam:
 `.unt/.asf/.wmv` fora da lista branca (e ASF não aceita `libx264` → saída em

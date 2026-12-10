@@ -5,7 +5,7 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.32.1 · 30 tools · 108/108 testes**.
+> Atual: **v0.32.2 · 30 tools · 108/108 testes**.
 
 ## ✅ Vídeo com legenda queimada — `translate_video` (v0.32.1, 30 tools, 108 testes)
 

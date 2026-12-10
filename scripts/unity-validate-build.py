@@ -799,9 +799,20 @@ def main():
     }
 
     # 3) CJK residual apenas no texto que deveria estar traduzido
+    def coluna_referencia(table, field):
+        """Coluna/tabela em inglês é referência do jogo, não superfície PT-BR.
+
+        `Dialog_en` e o campo `ui_en` guardam o inglês original do jogo, que já
+        vem com pontuação de largura total ("Are there escaper？"). Contar isso
+        como CJK reprovava um pacote saudável (266 falsos positivos).
+        """
+        return (str(field or "").strip().lower().endswith("_en")
+                or str(table or "").strip().lower().endswith("_en"))
+
     cjk_samples = []
     translated = with_accents = 0
     cjk_count = 0
+    cjk_ignored = 0
     for key in expected:
         texts = texts_by_key.get(key)
         if not texts:
@@ -813,10 +824,14 @@ def main():
                 break
         for text in texts:
             if CJK_RE.search(text) or CN_PUNCT_RE.search(text):
+                if coluna_referencia(key[0], key[2]):
+                    cjk_ignored += 1
+                    continue
                 cjk_count += 1
                 if len(cjk_samples) < a.max_cjk_report:
                     cjk_samples.append({"table": key[0], "id": key[1], "field": key[2], "text": text[:120]})
-    result["checks"]["cjk"] = {"ok": cjk_count == 0, "count": cjk_count, "samples": cjk_samples}
+    result["checks"]["cjk"] = {"ok": cjk_count == 0, "count": cjk_count,
+                             "ignoredReference": cjk_ignored, "samples": cjk_samples}
     result["checks"]["accents"] = {"translated": translated, "withAccents": with_accents}
 
     # 4) fonte cobre os acentos?
