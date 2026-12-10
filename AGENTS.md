@@ -667,9 +667,10 @@ e apagava os originais, v0.23.3). Jogo já traduzido: com backup anterior o
     dono só. Teste 107 roda o `--selftest` do injetor (cabe, overflow recusado,
     build repetido idempotente, extração acha o slot).
 
-19f. **Vídeo com legenda queimada — `translate_video` (v0.32.0, 30ª tool).**
-    `.mp4/.webm/.mkv/.bik` que trazem a legenda "assada" na imagem não passam por
-    nenhuma superfície de texto; a tool chama `scripts/video/video_pipeline.py`, que
+19f. **Vídeo com legenda queimada — `translate_video` (v0.32.1, 30ª tool).**
+    `.mp4/.webm/.mkv/.bik/.unt` que trazem a legenda "assada" na imagem não passam
+    por nenhuma superfície de texto (`.unt` é o vídeo do jogo: contêiner ASF com
+    WMV3/WMA, igual a `.asf`/`.wmv`); a tool chama `scripts/video/video_pipeline.py`, que
     roda **cinco etapas isoladas de VRAM** com `logs/progress.json` + HUD em cada uma
     ("Extraindo frames" → "OCR Temporal" → "Traduzindo falas" →
     "Inpainting ProPainter (GPU)" → "Renderizando legenda & Remux"):
@@ -677,20 +678,57 @@ e apagava os originais, v0.23.3). Jogo já traduzido: com backup anterior o
       (ou ffmpeg, se suportar) num `.mp4` lossless temporário em
       `04_textures/video_work/<stem>/`;
     - **OCR temporal**: PaddleOCR só na faixa inferior (`roiBottomRatio`, 0.35 padrão,
-      1.0 para créditos), passo configurável; `group_detections` junta detecções
-      consecutivas com texto igual/similar (≥0.85) e gap ≤2 frames em
-      `[start_frame, end_frame, bbox, source_text]`, gravando
-      `subtitles_extracted.json`;
-    - **tradução**: o pipeline híbrido do projeto (`unity-translate.py`), depois
-      `keep_alive: 0` nos modelos do Ollama — a GPU fica **livre antes** do ProPainter;
-    - **inpainting**: máscara só nos intervalos com legenda (bbox + 12–16 px), ROI
-      recortada, `--fp16 --subvideo_length 45 --neighbor_length 10 --ref_stride 10`
-      (padrão seguro para 8 GB) e `torch.cuda.empty_cache()` no fim; frame sem
-      legenda é cópia direta;
+      1.0 para créditos), passo configurável; a faixa é reduzida para 1280 px de
+      largura antes do OCR (1920 px custa ~13 s/frame no CPU, 1280 px ~7 s com o
+      mesmo texto; `AUTOLOCALIZE_OCR_WIDTH` ajusta). `merge_frame_detections` junta
+      as **linhas da mesma legenda** no frame (duas detecções do mesmo frame viram
+      uma fala; sem isso cada linha piscava 1 frame) e `group_detections` junta
+      detecções consecutivas com texto igual/similar (≥0.85) e gap ≤4 frames em
+      `[start_frame, end_frame, bbox, source_text]`; fala que aparece em **um**
+      frame amostrado é ruído de OCR (`Y`, `2`) e sai fora. `merge_split_blocks`
+      junta o **mesmo texto** partido em dois blocos por uma pausa de até 8 frames
+      (no vídeo real o OCR perdeu 3–8 frames no meio da fala e a legenda piscava).
+      Grava `subtitles_extracted.json`;
+    - **tradução**: `scripts/unity-translate.py <jsonl> --map <mapa> --source-lang en
+      --tone souls --batch 8 --types ""` (o script escreve um mapa
+      `{origem: tradução}` e filtra por `--types`; `--types ""` aceita os registros
+      de vídeo, que não têm `type`), depois `keep_alive: 0` nos modelos do Ollama —
+      a GPU fica **livre antes** do ProPainter;
+    - **inpainting por segmento**: `expand_segments` pega só os intervalos com fala
+      (+3 frames de contexto, unidos quando se tocam) e `prepare_segments` recorta
+      cada um na **ROI mínima** (`roi_box`: união das bboxes + 14 px + 16 px de
+      margem, altura mínima 220 px de contexto, alinhada a 8 px). Frame sem legenda
+      é **cópia direta** e nunca entra na rede: o vídeo inteiro em 1920×378 levava
+      mais de uma hora numa RTX 2060 Super. **Motor padrão: LaMa TorchScript**
+      (`inpaintEngine: "lama"`): `scripts/video/lama_inpaint.py` carrega
+      `C:\ComfyUI\models\inpaint\big-lama.pt` com
+      `torch.jit.load(..., map_location="cuda").eval()` — sem subir o ComfyUI — e
+      roda todos os segmentos numa execução só (`--jobs`, modelo carregado uma
+      vez), em lote de 4 e com padding reflexivo para múltiplo de 8. Medido no
+      vídeo real: ~0,3 s por recorte de 632×224 (103 frames em 65 s, incluindo
+      carga). `inpaintEngine: "propainter"` continua disponível como alternativa
+      temporal: `prefill_segment` apaga o texto do recorte com `cv2.inpaint`
+      (Telea, +9 px, em escala reduzida para ~520 px) **antes** dele, porque o
+      ProPainter mistura pixels das janelas temporais no resultado e deixava um
+      fantasma da legenda dentro do buraco; roda `--fp16 --subvideo_length 30
+      --neighbor_length 6 --ref_stride 15 --resize_ratio 1.0 --save_frames`.
+      `stitch_segment` devolve o recorte ao frame original **só na área mascarada**
+      (borda com 4 px de desfoque; no ProPainter, mais 6 px de desfoque dentro da
+      máscara contra eco de legenda); `inpaint_report.json` grava motor,
+      dispositivo, GPU, frames enviados/totais e tempo por segmento. **Trava de
+      CUDA**: `cuda_info` aborta com erro explícito se
+      `torch.cuda.is_available()` for falso — CPU não é opção (o `tools/env` não
+      tem torch; a inferência usa o Python global com torch cu121);
     - **render**: `.ass` gerado por `build_ass` (fonte proporcional à altura, contorno
       e sombra, quebra em espaço, acentos PT-BR), queimado por ffmpeg (`libx264`
       CRF 16, `yuv420p`) e remuxado com o áudio original em
       `04_textures/videos/`; `.bik` é reconvertido se o RAD existir.
+    **Contêiner**: ASF (`.unt/.asf/.wmv`) não aceita `libx264`, então a saída PT-BR
+    desses três sai em `.mp4` (`SAIDA_MP4` no pipeline).
+    **Ferramentas**: ffmpeg 9 removeu `-vsync`, então a extração usa `-fps_mode
+    passthrough` (o `-vsync 0` fica como fallback); PaddleOCR 3.7 instancia com
+    `enable_mkldnn=False` e a saída é lida de `rec_texts/rec_polys/rec_scores`
+    (o 2.x continua aceito).
     **Interpretadores:** o pipeline roda no `tools/env` (PaddleOCR) e o ProPainter
     em processo próprio com o interpretador que tem `torch` (`find_torch_python`
     testa `tools/env`, `sys.executable` e `py -3`) — neste PC o `tools/env` não
@@ -698,13 +736,14 @@ e apagava os originais, v0.23.3). Jogo já traduzido: com backup anterior o
     RTX 2060 Super). `setup_propainter.py --check-only` devolve `torchPython`,
     versão do torch, GPU e VRAM.
     Parâmetros: `videoPath` (obrigatório), `projectSlug`, `sourceLang`,
-    `roiBottomRatio` (0–1, padrão 0.35), `subvideoLength` (10–200, padrão 45),
-    `fontSize` (auto pela altura) e `dryRun` (para no OCR/tradução). A validação de
+    `roiBottomRatio` (0–1, padrão 0.35), `subvideoLength` (10–200, padrão 30),
+    `inpaintEngine` (`lama` padrão | `propainter`), `fontSize` (auto pela altura) e
+    `dryRun` (para no OCR/tradução). A validação de
     parâmetro vive em `validateVideoOptions` (`src/video.js`) e é testada offline.
     **Build**: `04_textures/videos/` espelha a árvore do jogo (ex.:
     `BloodySpell_Data/Movies/intro.mp4`); `build_offset_patch` copia cada arquivo para
     `06_build/patch` e o declara `replace_file` (`--full-file`), porque um vídeo
-    recodificado não é diff de bytes. ProPainter é crédito fixo (`core/credits.json`,
+    recodificado não é diff de bytes. LaMa e ProPainter são créditos fixos (`core/credits.json`,
     autor `sczhou`, etapa `04_textures`). Setup dos pesos e do repo:
     `scripts/video/setup_propainter.py` (`tools/propainter/`, fora do git).
     Telemetria: `I_VIDEO_TRANSLATED` (build) e `E_VIDEO_FAILED`.

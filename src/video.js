@@ -1,7 +1,7 @@
 /** Tool `translate_video` (30ª): tira a legenda queimada e queima a PT-BR.
  *
  * Chama `scripts/video/video_pipeline.py`, que roda as 5 etapas isoladas de VRAM
- * (frames → OCR temporal → tradução → inpainting ProPainter → render/remux) e
+ * (frames → OCR temporal → tradução → inpainting LaMa/ProPainter → render/remux) e
  * mantém `logs/progress.json` + HUD nativos. Toda a validação de parâmetro vive
  * aqui para o teste offline não precisar de GPU, rede ou vídeo real.
  */
@@ -12,7 +12,9 @@ import { PROJECT_ROOT } from "./config.js";
 import { projectContext, touchProject, registerProjectTool } from "./project-manager.js";
 import { logEvent } from "./logger.js";
 
-const VIDEO_EXTS = [".mp4", ".webm", ".mkv", ".bik", ".avi", ".mov"];
+// `.unt` é o vídeo do jogo (contêiner ASF com WMV3/WMA, igual a `.asf`/`.wmv`).
+const VIDEO_EXTS = [".mp4", ".webm", ".mkv", ".bik", ".avi", ".mov",
+  ".unt", ".asf", ".wmv"];
 
 export function pickPythonVideo() {
   const candidatos = [
@@ -40,9 +42,13 @@ export function validateVideoOptions(a = {}) {
   if (!Number.isFinite(roi) || roi <= 0 || roi > 1) {
     throw new Error(`roiBottomRatio inválido: ${a.roiBottomRatio} (entre 0 (exclusivo) e 1.0).`);
   }
-  const subvideo = a.subvideoLength == null ? 45 : Math.round(Number(a.subvideoLength));
+  const subvideo = a.subvideoLength == null ? 30 : Math.round(Number(a.subvideoLength));
   if (!Number.isFinite(subvideo) || subvideo < 10 || subvideo > 200) {
-    throw new Error(`subvideoLength inválido: ${a.subvideoLength} (10 a 200 quadros; 45 é o padrão seguro para 8 GB).`);
+    throw new Error(`subvideoLength inválido: ${a.subvideoLength} (10 a 200 quadros; 30 é o padrão seguro para 8 GB).`);
+  }
+  const engine = String(a.inpaintEngine || "lama").toLowerCase();
+  if (!["lama", "propainter"].includes(engine)) {
+    throw new Error(`inpaintEngine inválido: ${a.inpaintEngine} (use lama | propainter).`);
   }
   const fontSize = a.fontSize == null || a.fontSize === 0 ? 0 : Math.round(Number(a.fontSize));
   if (fontSize && (fontSize < 12 || fontSize > 200)) {
@@ -54,6 +60,7 @@ export function validateVideoOptions(a = {}) {
     sourceLang: a.sourceLang ? String(a.sourceLang) : "",
     roiBottomRatio: roi,
     subvideoLength: subvideo,
+    inpaintEngine: engine,
     fontSize,
     dryRun: a.dryRun === true,
   };
@@ -63,7 +70,9 @@ export function toolTranslateVideo(opts = {}) {
   const o = validateVideoOptions(opts);
   if (!fs.existsSync(o.videoPath)) throw new Error(`vídeo não encontrado: ${o.videoPath}`);
   const ctx = projectContext(o.projectSlug || undefined);
-  const slug = ctx.slug;
+  // Sem projeto ativo o contexto devolve slug null: o pipeline precisa de um nome
+  // para a pasta de trabalho (`projects/<slug>/04_textures/video_work/...`).
+  const slug = ctx.slug || "video";
   const idioma = o.sourceLang || ctx.meta?.sourceLang || "zh";
   try {
     registerProjectTool(slug, { name: "ProPainter", author: "sczhou", stage: "04_textures" });
@@ -73,6 +82,7 @@ export function toolTranslateVideo(opts = {}) {
   const args = [script, "--video", o.videoPath, "--slug", slug,
     "--roi-ratio", String(o.roiBottomRatio),
     "--subvideo-length", String(o.subvideoLength),
+    "--inpaint-engine", o.inpaintEngine,
     "--lang", idioma === "zh" ? "ch" : idioma];
   if (o.fontSize) args.push("--font-size", String(o.fontSize));
   if (o.dryRun) args.push("--dry-run");

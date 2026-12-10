@@ -5,17 +5,21 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.32.0 · 30 tools · 108/108 testes**.
+> Atual: **v0.32.1 · 30 tools · 108/108 testes**.
 
-## ✅ Vídeo com legenda queimada — `translate_video` (v0.32.0, 30 tools, 108 testes)
+## ✅ Vídeo com legenda queimada — `translate_video` (v0.32.1, 30 tools, 108 testes)
 
 Vídeo de jogo com legenda "assada" na imagem não passa por nenhuma superfície de
 texto, então ficava em chinês. A 30ª tool roda cinco etapas isoladas de VRAM:
 frames (ffmpeg/RAD), OCR temporal na faixa inferior agrupado em falas, tradução
-pelo pipeline híbrido, inpainting temporal com ProPainter em FP16 e fatias curtas
-(8 GB), e render do `.ass` PT-BR queimado com remux do áudio. O build leva o
+pelo pipeline híbrido, inpainting **só nos segmentos com fala** (ROI recortada;
+frame sem legenda é cópia direta) com **LaMa TorchScript** (`big-lama.pt` via
+`torch.jit.load`, ~0,3 s por recorte) e ProPainter como alternativa temporal, e
+render do `.ass` PT-BR queimado com remux do áudio. Sem CUDA o pipeline aborta
+em vez de rodar na CPU. O build leva o
 resultado como `replace_file`. Teste 108 cobre o agrupamento do OCR, o `.ass` com
-acentos e o registro das 30 tools.
+acentos e o registro das 30 tools. Também aceita `.unt` (o vídeo real do jogo:
+ASF com WMV3/WMA) — esses contêineres saem em `.mp4`.
 
 ## ✅ Falas de cena do tutorial (level*) — feito (v0.31.8, 29 tools, 107 testes)
 

@@ -6,6 +6,35 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.32.1:** **`translate_video` no vídeo real do jogo (`.unt` ASF).** O vídeo do
+jogo (`TrgA_01.unt`) mostrou cinco furos que os testes sintéticos não pegavam:
+`.unt/.asf/.wmv` fora da lista branca (e ASF não aceita `libx264` → saída em
+`.mp4`, `SAIDA_MP4`); ffmpeg 9 sem `-vsync` (`-fps_mode passthrough`, fallback
+`-vsync 0`); legenda de duas linhas virava duas falas de 1 frame (agora
+`merge_frame_detections` junta as linhas e o descarte de bloco com 1 frame corta
+ruído de OCR); OCR em 1920 px gastava ~13 s/frame (downscale para 1280 px via
+`AUTOLOCALIZE_OCR_WIDTH`, mesmo texto); e a tradução usava `--types` default
+`MonoBehaviour`, que filtrava tudo (agora `--types ""` + leitura do `--map`).
+**Inpainting por segmento com LaMa (v0.32.1):** o ProPainter no vídeo inteiro
+levava mais de uma hora numa RTX 2060 Super (1920×378 em 816 frames) e deixava
+um fantasma da legenda. Agora só os intervalos com fala (+3 frames, unidos
+quando se tocam) vão à rede, recortados na ROI mínima (`roi_box`: bboxes +
+margem, altura mínima 220 px, alinhada a 8 px); frame sem legenda é cópia
+direta e `stitch_segment` devolve o recorte ao frame só na área mascarada.
+**Motor padrão: LaMa TorchScript** — `scripts/video/lama_inpaint.py` carrega
+`C:\ComfyUI\models\inpaint\big-lama.pt` com `torch.jit.load(...,
+map_location="cuda").eval()`, sem subir o ComfyUI, e roda todos os segmentos numa
+execução só (`--jobs`, modelo carregado uma vez, lote de 4, padding reflexivo
+para múltiplo de 8). Medido no vídeo real: ~0,3 s por recorte de 632×224 (103
+frames em 65 s com a carga do modelo). `inpaintEngine: "propainter"` continua
+como alternativa temporal, com pré-preenchimento `cv2.inpaint` (Telea, +9 px em
+escala reduzida) porque o ProPainter copiava o texto do frame de origem para
+dentro do buraco. `inpaint_report.json` grava motor, dispositivo, frames
+enviados/totais e tempo por segmento. Trava de CUDA: `cuda_info` aborta se
+`torch.cuda.is_available()` for falso (CPU não é opção); neste PC o `tools/env`
+não tem torch e a inferência usa o Python global com torch 2.5.1+cu121. Teste
+108 com as novas asserções; 108/108.
+
 **v0.31.2:** **Nomes de enum do metadado como etapa do build.** O rótulo
 `Ataque leve: LeftButton (tecla Action3)` não é literal `#US`: sai de
 `InputControlType.ToString()`, ou seja, da heap `#Strings` do metadado. O rename

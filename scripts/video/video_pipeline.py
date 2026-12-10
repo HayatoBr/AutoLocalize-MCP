@@ -23,11 +23,18 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 
-VIDEO_EXTS = {".mp4", ".webm", ".mkv", ".bik", ".avi", ".mov"}
+VIDEO_EXTS = {".mp4", ".webm", ".mkv", ".bik", ".avi", ".mov",
+              ".unt", ".asf", ".wmv"}
+# `.unt` do jogo e `.asf`/`.wmv` são o mesmo contêiner ASF: guarda WMV3/WMA, não
+# aceita libx264. Nessas extensões a saída PT-BR sai em `.mp4`.
+ASF_EXTS = {".unt", ".asf", ".wmv"}
+# Extensões cujo contêiner não aceita o codec de saída (`.bik` idem).
+SAIDA_MP4 = ASF_EXTS | {".bik"}
 STEPS = [
     "Extraindo frames",
     "OCR Temporal",
@@ -67,7 +74,44 @@ def uniao_bbox(caixas):
     return [min(xs1), min(ys1), max(xs2), max(ys2)]
 
 
-def group_detections(deteccoes, similarity=0.85, max_gap=2):
+def merge_frame_detections(deteccoes, gap=1.2, centro=0.6):
+    """Junta as linhas da mesma legenda dentro do frame.
+
+    Legenda de duas linhas vira DUAS detecções no mesmo frame; sem juntar, cada
+    linha virava uma fala de 1 frame e a legenda piscava. Duas detecções são a
+    mesma fala quando a distância vertical entre elas cabe em `gap` alturas de
+    linha e os centros horizontais ficam perto (legenda é centralizada).
+    """
+    por_frame = {}
+    for det in deteccoes:
+        por_frame.setdefault(int(det.get("frame") or 0), []).append(det)
+    saida = []
+    for frame in sorted(por_frame):
+        atual = None
+        for det in sorted(por_frame[frame], key=lambda d: (d["bbox"] or [0, 0, 0, 0])[1]):
+            x1, y1, x2, y2 = [float(v) for v in (det.get("bbox") or [0, 0, 0, 0])][:4]
+            texto = str(det.get("text") or "").strip()
+            if not texto:
+                continue
+            altura = max(1.0, y2 - y1)
+            if atual is not None:
+                gx = (atual["bbox"][0] + atual["bbox"][2]) / 2.0
+                cx = (x1 + x2) / 2.0
+                largura = max(atual["bbox"][2] - atual["bbox"][0], x2 - x1)
+                distancia = y1 - atual["bbox"][3]
+                if -0.5 * altura <= distancia <= gap * altura and abs(gx - cx) <= largura * centro:
+                    atual["text"] = (atual["text"] + " " + texto).strip()
+                    atual["bbox"] = [min(atual["bbox"][0], x1), atual["bbox"][1],
+                                     max(atual["bbox"][2], x2), max(atual["bbox"][3], y2)]
+                    atual["conf"] = min(atual["conf"], float(det.get("conf") or 1.0))
+                    continue
+            atual = {"frame": frame, "text": texto, "conf": float(det.get("conf") or 1.0),
+                     "bbox": [x1, y1, x2, y2]}
+            saida.append(atual)
+    return saida
+
+
+def group_detections(deteccoes, similarity=0.85, max_gap=4):
     """Agrupa detecções de OCR consecutivas em blocos de fala.
 
     `deteccoes` = [{"frame": int, "text": str, "bbox": [x1,y1,x2,y2]}]. Duas
@@ -102,6 +146,30 @@ def group_detections(deteccoes, similarity=0.85, max_gap=2):
         b.pop("boxes", None)
         b["bbox"] = [round(v, 1) for v in b["bbox"]]
     return blocos
+
+
+def merge_split_blocks(blocos, gap=8):
+    """Junta o MESMO texto partido em dois blocos por uma pausa curta de OCR.
+
+    No vídeo real o OCR perdeu a legenda por 3–8 frames no meio da fala
+    ("When Xuan-Yuan Sword became one again," saiu duas vezes, 0,3 s de pisca).
+    Blocos vizinhos com texto idêntico e pausa até `gap` frames viram um só.
+    Texto diferente nunca se junta.
+    """
+    saida = []
+    for b in blocos:
+        if saida and norm_text(saida[-1]["text"]) == norm_text(b["text"]) and \
+                int(b["start_frame"]) - int(saida[-1]["end_frame"]) <= gap:
+            anterior = saida[-1]
+            anterior["end_frame"] = max(int(anterior["end_frame"]), int(b["end_frame"]))
+            anterior["frames"] = int(anterior.get("frames") or 0) + int(b.get("frames") or 0)
+            anterior["bbox"] = [min(anterior["bbox"][0], b["bbox"][0]),
+                                min(anterior["bbox"][1], b["bbox"][1]),
+                                max(anterior["bbox"][2], b["bbox"][2]),
+                                max(anterior["bbox"][3], b["bbox"][3])]
+            continue
+        saida.append(b)
+    return saida
 
 
 ASS_ACCENTS = "áàâãéêíóôõúüçÁÀÂÃÉÊÍÓÔÕÚÜÇ"
@@ -262,21 +330,89 @@ def to_mp4(origem, destino, radvideo=None, ffmpeg=None):
 
 def extract_frames(ffmpeg, origem, pasta, audio):
     os.makedirs(pasta, exist_ok=True)
-    run([ffmpeg, "-y", "-i", origem, "-vsync", "0",
-         os.path.join(pasta, "%06d.png")], timeout=7200)
+    saida = os.path.join(pasta, "%06d.png")
+    try:  # ffmpeg >= 5.1: -fps_mode; o 9.x já removeu -vsync
+        run([ffmpeg, "-y", "-i", origem, "-fps_mode", "passthrough", saida], timeout=7200)
+    except RuntimeError:
+        run([ffmpeg, "-y", "-i", origem, "-vsync", "0", saida], timeout=7200)
     run([ffmpeg, "-y", "-i", origem, "-vn", "-acodec", "copy" if origem.lower().endswith(".mp4") else "aac",
          audio], timeout=3600)
     return sorted(os.listdir(pasta))
 
 
-def ocr_frames(pasta, frames, roi_ratio, step, lang="ch", progress=None):
-    """PaddleOCR na faixa inferior; devolve detecções cruas por frame."""
+def build_ocr(lang="en"):
+    """PaddleOCR com fallback de assinatura (2.x e 3.x).
+
+    No Windows/CPU o oneDNN do PaddlePaddle 3.x quebra
+    (`ConvertPirAttribute2RuntimeAttribute`), então `enable_mkldnn=False` vem
+    primeiro; o 2.x não aceita o kwarg e cai na tentativa seguinte.
+    """
     try:
         from paddleocr import PaddleOCR
     except Exception as exc:  # noqa: BLE001
         raise RuntimeError("PaddleOCR não disponível no tools/env (rode setup_propainter.py)") from exc
+    tentativas = [
+        {"lang": lang, "use_textline_orientation": False, "enable_mkldnn": False},
+        {"lang": lang, "enable_mkldnn": False},
+        {"lang": lang},
+    ]
+    ultimo = None
+    for kw in tentativas:
+        try:
+            return PaddleOCR(**kw)
+        except Exception as exc:  # noqa: BLE001  (assinatura/versão diferente)
+            ultimo = exc
+    raise RuntimeError(f"PaddleOCR indisponível: {ultimo}")
+
+
+def run_ocr(ocr, imagem):
+    """`predict()` no 3.x; `ocr()` no 2.x (deprecado no 3.x)."""
+    if hasattr(ocr, "predict"):
+        return ocr.predict(imagem)
+    return ocr.ocr(imagem, cls=False)
+
+
+def ocr_lines(resultado):
+    """Normaliza a saída do OCR: 3.x = `rec_texts/rec_polys/rec_scores`;
+    2.x = páginas com `[[poly, (texto, conf)], ...]`."""
+    linhas = []
+    for pagina in resultado or []:
+        if hasattr(pagina, "get"):
+            textos = pagina.get("rec_texts") or []
+            polis = pagina.get("rec_polys")
+            if polis is None:
+                polis = pagina.get("dt_polys") or []
+            confs = pagina.get("rec_scores") or []
+            for i, texto in enumerate(textos):
+                if i >= len(polis):
+                    continue
+                linhas.append({"text": str(texto or "").strip(),
+                               "conf": float(confs[i]) if i < len(confs) else 1.0,
+                               "poly": polis[i]})
+            continue
+        for linha in pagina or []:
+            if not linha or len(linha) < 2:
+                continue
+            caixa, par = linha[0], linha[1]
+            if isinstance(par, (list, tuple)):
+                texto, conf = str(par[0] or ""), float(par[1])
+            else:
+                texto, conf = str(par or ""), 1.0
+            linhas.append({"text": texto.strip(), "conf": conf, "poly": caixa})
+    return linhas
+
+
+def ocr_frames(pasta, frames, roi_ratio, step, lang="ch", progress=None):
+    """PaddleOCR na faixa inferior; devolve detecções cruas por frame.
+
+    A faixa é reduzida para `largura_ocr` antes do OCR (CPU sem GPU: 1920 px
+    custa ~13 s/frame, 960 px custa ~4,7 s com o mesmo texto). As coordenadas
+    voltam à escala do frame original.
+    """
     from PIL import Image
-    ocr = PaddleOCR(use_angle_cls=False, lang=lang, show_log=False)
+    import numpy as np
+    ocr = build_ocr(lang)
+    largura_ocr = int(os.environ.get("AUTOLOCALIZE_OCR_WIDTH", "1280") or 1280)
     deteccoes = []
     total = max(1, len(frames))
     for i, nome in enumerate(frames):
@@ -287,17 +423,20 @@ def ocr_frames(pasta, frames, roi_ratio, step, lang="ch", progress=None):
             largura, altura = img.size
             topo = int(altura * (1.0 - float(roi_ratio)))
             recorte = img.crop((0, topo, largura, altura)).convert("RGB")
-            import numpy as np
-            res = ocr.ocr(np.array(recorte), cls=False) or []
-        for pagina in res:
-            for linha in pagina or []:
-                caixa, (texto, conf) = linha[0], linha[1]
-                if not texto or float(conf) < 0.5:
-                    continue
-                xs = [p[0] for p in caixa]
-                ys = [p[1] + topo for p in caixa]
-                deteccoes.append({"frame": i, "text": texto, "conf": round(float(conf), 3),
-                                  "bbox": [min(xs), min(ys), max(xs), max(ys)]})
+            escala = 1.0
+            if largura_ocr and recorte.width > largura_ocr:
+                escala = largura_ocr / float(recorte.width)
+                recorte = recorte.resize((largura_ocr, max(1, round(recorte.height * escala))),
+                                        Image.LANCZOS)
+            res = run_ocr(ocr, np.array(recorte))
+        for linha in ocr_lines(res):
+            texto, conf = linha["text"], linha["conf"]
+            if not texto or conf < 0.5:
+                continue
+            xs = [p[0] / escala for p in linha["poly"]]
+            ys = [p[1] / escala + topo for p in linha["poly"]]
+            deteccoes.append({"frame": i, "text": texto, "conf": round(float(conf), 3),
+                              "bbox": [min(xs), min(ys), max(xs), max(ys)]})
         if progress:
             progress.tick(current=i + 1, total=total)
     return deteccoes
@@ -314,28 +453,25 @@ def translate_blocks(blocos, slug, lang, ollama_host="http://127.0.0.1:11434",
         entrada.write(json.dumps({"id": str(i), "source": t, "text": t, "lang": lang,
                                   "table": "video", "field": "subtitle"}, ensure_ascii=False) + "\n")
     entrada.close()
-    saida = entrada.name + ".pt.json"
+    saida = entrada.name + ".map.json"
     script = os.path.join(ROOT, "scripts", "unity-translate.py")
-    if os.path.exists(script):
-        run([sys.executable, script, entrada.name, "--out", saida, "--source-lang", lang,
-             "--tone", "souls", "--batch", "8"], timeout=7200,
-            check=False)
     traducoes = {}
-    if os.path.exists(saida):
-        for linha in open(saida, encoding="utf-8"):
-            if not linha.strip():
-                continue
-            try:
-                r = json.loads(linha)
-            except Exception:  # noqa: BLE001
-                continue
-            chave = str(r.get("id"))
-            valor = r.get("translation") or r.get("target") or ""
-            if chave and valor:
-                traducoes[chave] = valor
+    if os.path.exists(script):
+        # `unity-translate.py` escreve um mapa {origem: tradução} (`--map`) e filtra
+        # por `--types`; `--types ""` aceita os registros de vídeo (sem `type`).
+        run([sys.executable, script, entrada.name, "--map", saida, "--source-lang", lang,
+             "--tone", "souls", "--batch", "8", "--types", ""], timeout=7200,
+            check=False)
+        try:
+            with open(saida, encoding="utf-8") as fh:
+                mapa = json.load(fh)
+            if isinstance(mapa, dict):
+                traducoes = {str(k): str(v) for k, v in mapa.items() if v}
+        except Exception:  # noqa: BLE001
+            traducoes = {}
     resultado = []
     for i, b in enumerate(blocos):
-        alvo = traducoes.get(str(i), "")
+        alvo = traducoes.get(b["text"], "")
         if not alvo:
             alvo = b["text"]  # sem tradução: mantém o original em vez de perder a fala
         resultado.append({**b, "translation": alvo})
@@ -356,73 +492,299 @@ def translate_blocks(blocos, slug, lang, ollama_host="http://127.0.0.1:11434",
     return resultado
 
 
-def write_masks(masks_dir, frames_dir, frames, blocos, dilate=14):
-    """Máscara branca só nos frames com legenda; preta no resto."""
-    try:
-        from PIL import Image, ImageDraw
-    except Exception as exc:  # noqa: BLE001
-        raise RuntimeError("Pillow ausente no tools/env") from exc
-    os.makedirs(masks_dir, exist_ok=True)
-    por_frame = {}
-    for b in blocos:
-        for f in range(int(b["start_frame"]), int(b["end_frame"]) + 1):
-            por_frame.setdefault(f, []).append(b["bbox"])
+def expand_segments(blocos, total_frames, pad=3):
+    """Intervalos `[start - pad, end + pad]` das falas, unidos quando se tocam.
+
+    Só esses frames vão à rede neural; frame sem legenda é cópia direta do
+    original (o ProPainter no vídeo inteiro levava horas numa RTX 2060S).
+    """
+    faixas = []
+    for b in sorted(blocos, key=lambda x: int(x["start_frame"])):
+        s = max(0, int(b["start_frame"]) - int(pad))
+        e = min(int(total_frames) - 1, int(b["end_frame"]) + int(pad))
+        if s > e:
+            continue
+        if faixas and s <= faixas[-1][1] + 1:
+            faixas[-1] = (faixas[-1][0], max(faixas[-1][1], e))
+        else:
+            faixas.append((s, e))
+    return faixas
+
+
+def roi_box(blocos, width, height, margin=16, dilate=14, min_height=220):
+    """Faixa mínima (múltipla de 8) que cobre as bboxes dilatadas + margem.
+
+    A altura ganha contexto até `min_height` (uma linha de legenda tem ~80 px e
+    o modelo precisa de vizinhança); largura e altura ficam alinhadas a 8 px,
+    que é o que o ProPainter aceita no recorte.
+    """
+    x1 = min(float(b["bbox"][0]) for b in blocos) - dilate - margin
+    x2 = max(float(b["bbox"][2]) for b in blocos) + dilate + margin
+    y1 = min(float(b["bbox"][1]) for b in blocos) - dilate - margin
+    y2 = max(float(b["bbox"][3]) for b in blocos) + dilate + margin
+    if y2 - y1 < min_height:
+        sobra = (min_height - (y2 - y1)) / 2.0
+        y1 -= sobra
+        y2 += sobra
+    x0 = int(max(0.0, x1)) // 8 * 8
+    y0 = int(max(0.0, y1)) // 8 * 8
+    x3 = min(int(width), int(math.ceil(max(x2, 8.0) / 8.0)) * 8)
+    y3 = min(int(height), int(math.ceil(max(y2, 8.0) / 8.0)) * 8)
+    if x3 - x0 < 8 or y3 - y0 < 8:
+        raise RuntimeError(f"ROI de inpainting inválida: {x3 - x0}x{y3 - y0}")
+    return (x0, y0, x3 - x0, y3 - y0)
+
+
+def prepare_segments(work_dir, frames_dir, frames, blocos, pad=3, margin=16,
+                     dilate=14, min_height=220):
+    """Recorta frames e máscaras por segmento de fala (ROI mínima).
+
+    Cada segmento grava `<work_dir>/seg_NNN/frames` e `/masks` só com os frames
+    com legenda (mais `pad` de contexto); o ProPainter nunca vê o vídeo inteiro
+    nem o frame 1080p completo.
+    """
+    from PIL import Image, ImageDraw
     if not frames:
-        raise RuntimeError("nenhum frame para gerar máscara")
+        raise RuntimeError("nenhum frame para recortar os segmentos")
     with Image.open(os.path.join(frames_dir, frames[0])) as img:
-        tamanho = img.size
-    for i, nome in enumerate(frames):
-        mascara = Image.new("L", tamanho, 0)
-        desenho = ImageDraw.Draw(mascara)
-        for caixa in por_frame.get(i, []):
-            desenho.rectangle([max(0, caixa[0] - dilate), max(0, caixa[1] - dilate),
-                               min(tamanho[0], caixa[2] + dilate),
-                               min(tamanho[1], caixa[3] + dilate)], fill=255)
-        mascara.save(os.path.join(masks_dir, os.path.splitext(nome)[0] + ".png"))
-    return {int(k): v for k, v in por_frame.items()}
+        largura, altura = img.size
+    segmentos = []
+    for idx, (s, e) in enumerate(expand_segments(blocos, len(frames), pad=pad)):
+        alvo = [b for b in blocos
+                if int(b["end_frame"]) >= s and int(b["start_frame"]) <= e]
+        x, y, w, h = roi_box(alvo, largura, altura, margin=margin, dilate=dilate,
+                             min_height=min_height)
+        pasta = os.path.join(work_dir, f"seg_{idx + 1:03d}")
+        frames_seg = os.path.join(pasta, "frames")
+        masks_seg = os.path.join(pasta, "masks")
+        os.makedirs(frames_seg, exist_ok=True)
+        os.makedirs(masks_seg, exist_ok=True)
+        nomes = frames[s:e + 1]
+        por_frame = {}
+        for b in alvo:
+            for f in range(max(s, int(b["start_frame"])), min(e, int(b["end_frame"])) + 1):
+                por_frame.setdefault(f, []).append(b["bbox"])
+        for i, nome in enumerate(nomes):
+            with Image.open(os.path.join(frames_dir, nome)) as img:
+                img.crop((x, y, x + w, y + h)).save(os.path.join(frames_seg, f"{i:04d}.png"))
+            mascara = Image.new("L", (w, h), 0)
+            desenho = ImageDraw.Draw(mascara)
+            for caixa in por_frame.get(s + i, []):
+                desenho.rectangle([max(0.0, caixa[0] - dilate - x),
+                                   max(0.0, caixa[1] - dilate - y),
+                                   min(float(w), caixa[2] + dilate - x),
+                                   min(float(h), caixa[3] + dilate - y)], fill=255)
+            mascara.save(os.path.join(masks_seg, f"{i:04d}.png"))
+        segmentos.append({"index": idx + 1, "start": s, "end": e, "frames": nomes,
+                          "box": [x, y, w, h], "dir": pasta,
+                          "frames_dir": frames_seg, "masks_dir": masks_seg})
+    return segmentos
 
 
 def find_torch_python(propainter_dir=None):
-    """Interpretador que tem torch (o `tools/env` tem Paddle, nem sempre torch).
+    """Interpretador com PyTorch (o `tools/env` tem Paddle, não tem torch).
 
-    O ProPainter roda em processo próprio, então pode usar outro venv: aqui
-    procuramos em ordem e confirmamos com `import torch`.
+    O ProPainter roda em processo próprio e pode usar outro Python: procura em
+    ordem e confirma com `import torch`. Sem nenhum, falha — não cai para CPU.
     """
     candidatos = [os.path.join(ROOT, "tools", "env", "Scripts", "python.exe"),
                   os.path.join(ROOT, "tools", "env", "bin", "python"),
                   sys.executable, "py", "python"]
     for cand in candidatos:
-        if cand not in ("py", "python") and not os.path.exists(cand):
-            continue
-        cmd = [cand, "-3", "-c", "import torch"] if cand == "py" else [cand, "-c", "import torch"]
+        if cand in ("py", "python"):
+            cmd = [cand, "-3", "-c", "import torch"] if cand == "py" else [cand, "-c", "import torch"]
+        else:
+            if not os.path.exists(cand):
+                continue
+            cmd = [cand, "-c", "import torch"]
         try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
         except Exception:  # noqa: BLE001
             continue
         if proc.returncode == 0:
             return cand
-    return sys.executable
+    raise RuntimeError(
+        "nenhum interpretador com PyTorch: instale torch CUDA (cu121) no `tools/env` "
+        "ou no Python global; inpainting em CPU não é opção (levaria horas)")
 
 
-def inpaint(propainter_dir, frames_dir, masks_dir, out_dir, subvideo=45, fp16=True,
-            neighbor=10, ref_stride=10):
+def cuda_info(python):
+    """Confirma CUDA e devolve `(dispositivo, nome da GPU)`.
+
+    Trava de segurança: com `torch.cuda.is_available() == False` o pipeline
+    aborta com erro explícito em vez de rodar silenciosamente na CPU.
+    """
+    codigo = ("import torch;"
+              "print(torch.cuda.get_device_name(0) if torch.cuda.is_available() else '');"
+              "raise SystemExit(0 if torch.cuda.is_available() else 3)")
+    cmd = [python, "-3", "-c", codigo] if python == "py" else [python, "-c", codigo]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+    nome = (proc.stdout or "").strip().splitlines()[-1] if (proc.stdout or "").strip() else ""
+    if proc.returncode != 0 or not nome:
+        raise RuntimeError(
+            f"ProPainter sem CUDA em {python}: `torch.cuda.is_available()` = False. "
+            "Reinstale torch cu121 (`pip install torch --index-url "
+            "https://download.pytorch.org/whl/cu121`); rodar em CPU levaria horas.")
+    return "cuda:0", nome
+
+
+_TORCH_PY = None
+_CUDA = None
+
+
+def torch_runtime(propainter_dir=None):
+    """Interpretador com torch e a GPU dele, resolvidos uma vez por execução."""
+    global _TORCH_PY, _CUDA
+    if _TORCH_PY is None:
+        _TORCH_PY = find_torch_python(propainter_dir)
+    if _CUDA is None:
+        _CUDA = cuda_info(_TORCH_PY)
+    return _TORCH_PY, _CUDA
+
+
+def prefill_segment(seg, radius=15, dilate=9):
+    """Apaga o texto do recorte ANTES do ProPainter (`cv2.inpaint` Telea).
+
+    O ProPainter mistura os pixels das janelas temporais no resultado; sem isso
+    deixava um fantasma da legenda inglesa dentro do buraco, porque o frame de
+    origem ainda tinha o texto. Com o buraco já preenchido não há o que copiar.
+    """
+    try:
+        import cv2
+        import numpy as np
+    except Exception as exc:  # noqa: BLE001
+        raise RuntimeError("opencv ausente no tools/env (pre-fill do segmento)") from exc
+    destino = os.path.join(seg["dir"], "prefill")
+    os.makedirs(destino, exist_ok=True)
+    for i, _nome in enumerate(seg["frames"]):
+        img = cv2.imread(os.path.join(seg["frames_dir"], f"{i:04d}.png"))
+        mascara = cv2.imread(os.path.join(seg["masks_dir"], f"{i:04d}.png"), cv2.IMREAD_GRAYSCALE)
+        if img is None or mascara is None:
+            raise RuntimeError(f"frame ou máscara ausente no segmento {seg['index']}")
+        if np.count_nonzero(mascara):
+            mascara = cv2.dilate(mascara, np.ones((dilate, dilate), np.uint8))
+            # Telea em escala nativa numa máscara larga leva segundos por frame;
+            # em 1/4 o preenchimento é instantâneo e o ProPainter refina depois.
+            altura, largura = img.shape[:2]
+            escala = min(1.0, 520.0 / max(largura, altura))
+            if escala < 1.0:
+                pequeno = (max(1, int(round(largura * escala))), max(1, int(round(altura * escala))))
+                base = cv2.resize(img, pequeno, interpolation=cv2.INTER_AREA)
+                mpeq = cv2.resize(mascara, pequeno, interpolation=cv2.INTER_NEAREST)
+                base = cv2.inpaint(base, mpeq, max(3, int(round(radius * escala))),
+                                   cv2.INPAINT_TELEA)
+                img = cv2.resize(base, (largura, altura), interpolation=cv2.INTER_LINEAR)
+            else:
+                img = cv2.inpaint(img, mascara, radius, cv2.INPAINT_TELEA)
+        cv2.imwrite(os.path.join(destino, f"{i:04d}.png"), img)
+    seg["prefill_dir"] = destino
+    return destino
+
+
+def inpaint(propainter_dir, frames_dir, masks_dir, out_dir, subvideo=30, fp16=True,
+            neighbor=6, ref_stride=15, fps=24, resize=1.0):
+    """Roda o ProPainter num recorte e devolve a pasta dos frames limpos.
+
+    `--save_frames` é obrigatório: sem ele o ProPainter grava só `.mp4`, e a
+    recomposição com o frame original precisa dos PNGs. `--resize_ratio`
+    processa em escala menor (0,75; 0,5 num recorte de 1920 px) e o ProPainter
+    devolve o PNG no tamanho do recorte. `cuda_info` aborta se não houver GPU.
+    """
     script = os.path.join(propainter_dir, "inference_propainter.py")
     if not os.path.exists(script):
         raise RuntimeError("ProPainter não instalado (rode scripts/video/setup_propainter.py)")
-    python = find_torch_python(propainter_dir)
+    python, _ = torch_runtime(propainter_dir)
     cmd = [python, script, "--video", frames_dir, "--mask", masks_dir,
            "--output", out_dir, "--subvideo_length", str(int(subvideo)),
-           "--neighbor_length", str(int(neighbor)), "--ref_stride", str(int(ref_stride))]
+           "--neighbor_length", str(int(neighbor)), "--ref_stride", str(int(ref_stride)),
+           "--resize_ratio", str(float(resize)),
+           "--save_fps", str(max(1, int(round(fps)))), "--save_frames"]
     if fp16:
         cmd.append("--fp16")
     run(cmd, timeout=24 * 3600)
-    if torch_available():
-        try:
-            import torch
-            torch.cuda.empty_cache()
-        except Exception:  # noqa: BLE001
-            pass
-    return out_dir
+    # ProPainter grava em `<output>/<nome do vídeo>/frames/`, não direto em
+    # `<output>/frames`: procura o primeiro `frames` com PNG.
+    limpos = None
+    for raiz, _dirs, arquivos in os.walk(out_dir):
+        if os.path.basename(raiz) == "frames" and any(a.lower().endswith(".png") for a in arquivos):
+            limpos = raiz
+            break
+    if not limpos:
+        raise RuntimeError(f"ProPainter não gerou frames em {out_dir}")
+    return limpos
+
+
+LAMA_PADRAO = r"C:\ComfyUI\models\inpaint\big-lama.pt"
+
+
+def find_lama(explicito=None):
+    """Modelo LaMa TorchScript: explícito, env, ComfyUI ou `weights/`."""
+    for cand in (explicito, os.environ.get("AUTOLOCALIZE_LAMA"), LAMA_PADRAO,
+                 os.path.join(ROOT, "weights", "big-lama.pt")):
+        if cand and os.path.exists(cand):
+            return cand
+    raise RuntimeError("modelo LaMa não encontrado (big-lama.pt); passe --lama-model")
+
+
+def lama_all(segmentos, modelo=None, device="cuda", batch=4, work_dir=None):
+    """Roda o LaMa TorchScript em TODOS os segmentos numa execução só.
+
+    LaMa é por frame: ~0,3 s por recorte de 632×224 na RTX 2060 Super, contra
+    segundos por frame do ProPainter. Uma execução só carrega o modelo uma vez
+    (carregar por segmento custava ~20 s cada). Devolve as pastas limpas.
+    """
+    if not segmentos:
+        return []
+    script = os.path.join(ROOT, "scripts", "video", "lama_inpaint.py")
+    if not os.path.exists(script):
+        raise RuntimeError("scripts/video/lama_inpaint.py ausente")
+    python, _ = torch_runtime()
+    jobs = [{"index": s["index"], "frames": s["frames_dir"], "masks": s["masks_dir"],
+             "output": os.path.join(s["dir"], "clean")} for s in segmentos]
+    caminho = os.path.join(work_dir or segmentos[0]["dir"], "lama_jobs.json")
+    with open(caminho, "w", encoding="utf-8") as fh:
+        json.dump(jobs, fh, ensure_ascii=False)
+    run([python, script, "--jobs", caminho, "--model", find_lama(modelo),
+         "--device", device, "--batch", str(int(batch))], timeout=6 * 3600)
+    return [j["output"] for j in jobs]
+
+
+def inpaint_segment(propainter_dir, seg, subvideo=30, neighbor=6, ref_stride=15, fps=24):
+    """Prefill + ProPainter só no recorte do segmento (FP16, escala nativa)."""
+    entrada = prefill_segment(seg)
+    limpos = inpaint(propainter_dir, entrada, seg["masks_dir"],
+                     os.path.join(seg["dir"], "clean"), subvideo=subvideo, fp16=True,
+                     neighbor=neighbor, ref_stride=ref_stride, fps=fps, resize=1.0)
+    return limpos, 1.0
+
+
+def stitch_segment(frames_dir, seg, limpos_dir, final_dir, feather=4, ghost_blur=6):
+    """Devolve o recorte limpo ao frame original, só na área mascarada.
+
+    A máscara (já dilatada) recebe um desfoque de `feather` px para a emenda não
+    aparecer; todo o resto do frame continua pixel a pixel o original. Dentro
+    da máscara o resultado do ProPainter leva ainda um desfoque `ghost_blur`:
+    sobre brilho forte o modelo às vezes devolve um eco fraco da legenda, e o
+    borrão (coberto pela legenda nova) apaga esse eco.
+    """
+    from PIL import Image, ImageFilter
+    x, y, w, h = [int(v) for v in seg["box"]]
+    for i, nome in enumerate(seg["frames"]):
+        original = Image.open(os.path.join(frames_dir, nome)).convert("RGB")
+        mascara = Image.open(os.path.join(seg["masks_dir"], f"{i:04d}.png")).convert("L")
+        if mascara.getbbox() is None:
+            original.save(os.path.join(final_dir, nome))
+            continue
+        limpo = Image.open(os.path.join(limpos_dir, f"{i:04d}.png")).convert("RGB")
+        if limpo.size != (w, h):
+            limpo = limpo.resize((w, h), Image.LANCZOS)
+        if ghost_blur:
+            borrado = limpo.filter(ImageFilter.GaussianBlur(ghost_blur))
+            limpo = Image.composite(borrado, limpo, mascara)
+        suave = mascara.filter(ImageFilter.GaussianBlur(feather)) if feather else mascara
+        original.paste(Image.composite(limpo, original.crop((x, y, x + w, y + h)), suave), (x, y))
+        original.save(os.path.join(final_dir, nome))
+    return final_dir
 
 
 def torch_available():
@@ -433,13 +795,23 @@ def torch_available():
         return False
 
 
+def ass_filter_path(caminho):
+    r"""Caminho do `.ass` para o filtro `ass=`: escapa `:` e a barra invertida.
+
+    O parser de filtros do ffmpeg trata `:` como separador de opção; sem o
+    escape `F:\...` vira "Unable to parse original_size" e o render falha.
+    """
+    p = os.path.abspath(caminho).replace("\\", "/")
+    return p.replace(":", "\\:")
+
+
 def render(ffmpeg, frames_dir, audio, ass_path, destino, fps):
     """Queima o `.ass` nos frames limpos e remuxa o áudio original."""
     cmd = [ffmpeg, "-y", "-framerate", str(fps),
            "-i", os.path.join(frames_dir, "%06d.png")]
     if audio and os.path.exists(audio):
         cmd += ["-i", audio]
-    cmd += ["-vf", f"ass={ass_path}", "-c:v", "libx264", "-crf", "16", "-preset", "medium",
+    cmd += ["-vf", f"ass='{ass_filter_path(ass_path)}'", "-c:v", "libx264", "-crf", "16", "-preset", "medium",
             "-pix_fmt", "yuv420p"]
     if audio and os.path.exists(audio):
         cmd += ["-c:a", "aac", "-b:a", "192k", "-shortest"]
@@ -451,8 +823,9 @@ def render(ffmpeg, frames_dir, audio, ass_path, destino, fps):
 # --------------------------------------------------------------------------- #
 # Orquestração
 # --------------------------------------------------------------------------- #
-def pipeline(video, slug, roi_ratio=0.35, subvideo=45, font_size=None,
-             dry_run=False, ocr_step=2, lang="ch", work_root=None):
+def pipeline(video, slug, roi_ratio=0.35, subvideo=30, font_size=None,
+             dry_run=False, ocr_step=2, lang="ch", work_root=None,
+             inpaint_engine="lama", lama_model=None):
     from progress_tracker import Progress, progress_path
 
     if not os.path.exists(video):
@@ -484,7 +857,11 @@ def pipeline(video, slug, roi_ratio=0.35, subvideo=45, font_size=None,
 
         progress.stage(STEPS[1], model="PaddleOCR", total=len(frames))
         deteccoes = ocr_frames(frames_dir, frames, roi_ratio, ocr_step, lang, progress)
-        blocos = group_detections(deteccoes)
+        blocos = group_detections(merge_frame_detections(deteccoes))
+        # Um único frame amostrado é 1/(fps/step) de segundo: legenda real aparece
+        # em pelo menos dois; o resto é ruído de OCR ("Y", "2") que só sujaria a máscara.
+        blocos = [b for b in blocos if int(b.get("frames") or 0) > 1]
+        blocos = merge_split_blocks(blocos)
         relatorio = os.path.join(trabalho, "subtitles_extracted.json")
         with open(relatorio, "w", encoding="utf-8") as fh:
             json.dump({"video": video, "fps": info["fps"], "width": info["width"],
@@ -503,12 +880,48 @@ def pipeline(video, slug, roi_ratio=0.35, subvideo=45, font_size=None,
             progress.complete("Seco: OCR e tradução prontos, sem render")
             return {"ok": True, "dryRun": True, "report": relatorio, "blocks": len(blocos)}
 
-        progress.stage(STEPS[3], model="ProPainter (FP16)", total=len(frames))
-        masks_dir = os.path.join(trabalho, "masks")
-        write_masks(masks_dir, frames_dir, frames, blocos)
-        limpos = os.path.join(trabalho, "clean")
+        progress.stage(STEPS[3], model="ProPainter (FP16, CUDA)", total=len(frames))
+        segmentos = prepare_segments(trabalho, frames_dir, frames, blocos)
+        enviados = sum(len(s["frames"]) for s in segmentos)
+        final_dir = os.path.join(trabalho, "final")
+        os.makedirs(final_dir, exist_ok=True)
+        # Frame sem legenda não passa pela rede neural: cópia direta.
+        dentro = set()
+        for s in segmentos:
+            dentro.update(s["frames"])
+        for nome in frames:
+            if nome not in dentro:
+                shutil.copy2(os.path.join(frames_dir, nome), os.path.join(final_dir, nome))
         prog = os.path.join(ROOT, "tools", "propainter")
-        inpaint(prog, frames_dir, masks_dir, limpos, subvideo=subvideo, fp16=True)
+        dispositivo, gpu_nome = torch_runtime(prog)[1]
+        relatorio_inpaint = {"engine": inpaint_engine,
+                             "device": f"{dispositivo} {gpu_nome}", "fp16": True,
+                             "frames_total": len(frames), "frames_inpaint": enviados,
+                             "segments": []}
+        if inpaint_engine == "lama":
+            lama_all(segmentos, lama_model, work_dir=trabalho)
+        feitos = 0
+        for seg in segmentos:
+            inicio = time.time()
+            if inpaint_engine == "lama":
+                limpos, resize = os.path.join(seg["dir"], "clean"), "lama"
+            else:
+                limpos, resize = inpaint_segment(prog, seg, subvideo=subvideo, fps=info["fps"])
+            stitch_segment(frames_dir, seg, limpos, final_dir,
+                           ghost_blur=6 if inpaint_engine == "propainter" else 0)
+            segundos = round(time.time() - inicio, 1)
+            relatorio_inpaint["segments"].append({
+                "index": seg["index"], "start_frame": seg["start"], "end_frame": seg["end"],
+                "frames": len(seg["frames"]), "roi": seg["box"], "resize": resize,
+                "seconds": segundos})
+            feitos += len(seg["frames"])
+            progress.tick(current=feitos, total=max(1, enviados))
+            print(f"Inpainting {seg['index']}/{len(segmentos)}: {len(seg['frames'])} frames "
+                  f"{seg['box'][2]}x{seg['box'][3]} resize {resize} · {segundos}s", flush=True)
+        with open(os.path.join(trabalho, "inpaint_report.json"), "w", encoding="utf-8") as fh:
+            json.dump(relatorio_inpaint, fh, ensure_ascii=False, indent=1)
+        progress.stage(STEPS[3], model=f"{dispositivo} FP16 · {enviados}/{len(frames)} frames",
+                       total=max(1, enviados))
 
         progress.stage(STEPS[4], model="ffmpeg/libx264", total=len(blocos))
         cues = []
@@ -521,9 +934,10 @@ def pipeline(video, slug, roi_ratio=0.35, subvideo=45, font_size=None,
             fh.write(build_ass(cues, info["width"], info["height"], font_size))
         saida_dir = os.path.join(base, "04_textures", "videos")
         os.makedirs(saida_dir, exist_ok=True)
-        destino = os.path.join(saida_dir, f"{stem}_PTBR{extensao if extensao != '.bik' else '.mp4'}")
-        frames_usar = limpos if os.path.isdir(limpos) else frames_dir
-        render(ffmpeg, frames_usar, audio, ass_path, destino, info["fps"])
+        destino = os.path.join(saida_dir,
+                               f"{stem}_PTBR{'.mp4' if extensao in SAIDA_MP4 else extensao}")
+        render(ffmpeg, final_dir if os.path.isdir(final_dir) else frames_dir,
+               audio, ass_path, destino, info["fps"])
         if extensao == ".bik":
             rad = find_radvideo()
             if rad:
@@ -568,7 +982,37 @@ def self_test():
     corpo = eventos.split(",,", 1)[1]
     for linha in corpo.split("\\N"):
         assert "  " not in linha.strip(), linha
-    return {"ok": True, "checks": 3, "blocks": len(blocos)}
+
+    # legenda de duas linhas: as duas detecções do mesmo frame viram uma fala só
+    dets2 = [
+        {"frame": 0, "text": "linha um", "bbox": [100, 900, 500, 940]},
+        {"frame": 0, "text": "linha dois", "bbox": [150, 950, 520, 990]},
+        {"frame": 1, "text": "linha um linha dois", "bbox": [100, 900, 520, 990]},
+    ]
+    juntas = group_detections(merge_frame_detections(dets2))
+    assert len(juntas) == 1 and juntas[0]["text"] == "linha um linha dois", juntas
+    assert juntas[0]["frames"] == 2, juntas[0]
+
+    # mesmo texto separado por pausa curta de OCR vira uma fala só (sem pisca)
+    repetidas = [
+        {"start_frame": 10, "end_frame": 20, "text": "Igual.", "bbox": [1, 2, 3, 4], "frames": 6},
+        {"start_frame": 28, "end_frame": 30, "text": "igual", "bbox": [1, 2, 3, 4], "frames": 2},
+        {"start_frame": 40, "end_frame": 44, "text": "Outra.", "bbox": [1, 2, 3, 4], "frames": 3},
+    ]
+    fundidas = merge_split_blocks(repetidas)
+    assert len(fundidas) == 2 and fundidas[0]["end_frame"] == 30, fundidas
+
+    # só os segmentos com legenda (+pad) vão à rede neural; os que se tocam unem
+    segs = expand_segments([{"start_frame": 10, "end_frame": 20},
+                            {"start_frame": 22, "end_frame": 30},
+                            {"start_frame": 100, "end_frame": 110}], 200)
+    assert segs == [(7, 33), (97, 113)], segs
+    assert expand_segments([], 100) == []
+    # ROI: múltipla de 8, cobre a bbox com margem e altura mínima de contexto
+    caixa = roi_box([{"bbox": [800, 900, 1200, 950]}], 1920, 1080)
+    assert all(v % 8 == 0 for v in caixa), caixa
+    assert caixa[3] >= 220 and caixa[0] <= 800 and caixa[0] + caixa[2] >= 1200, caixa
+    return {"ok": True, "checks": 7, "blocks": len(blocos)}
 
 
 def main(argv=None):
@@ -576,10 +1020,12 @@ def main(argv=None):
     ap.add_argument("--video")
     ap.add_argument("--slug", default="")
     ap.add_argument("--roi-ratio", type=float, default=0.35)
-    ap.add_argument("--subvideo-length", type=int, default=45)
+    ap.add_argument("--subvideo-length", type=int, default=30)
     ap.add_argument("--font-size", type=int, default=0)
     ap.add_argument("--ocr-step", type=int, default=2)
     ap.add_argument("--lang", default="ch")
+    ap.add_argument("--inpaint-engine", choices=("lama", "propainter"), default="lama")
+    ap.add_argument("--lama-model", default="")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--self-test", action="store_true")
     a = ap.parse_args(argv)
@@ -592,7 +1038,8 @@ def main(argv=None):
         ap.error("--roi-ratio deve ficar entre 0 (exclusivo) e 1.0")
     r = pipeline(a.video, a.slug, roi_ratio=a.roi_ratio, subvideo=a.subvideo_length,
                  font_size=a.font_size or None, dry_run=a.dry_run, ocr_step=a.ocr_step,
-                 lang=a.lang)
+                 lang=a.lang, inpaint_engine=a.inpaint_engine,
+                 lama_model=a.lama_model or None)
     print(json.dumps(r, ensure_ascii=False, indent=1))
     return 0 if r.get("ok") else 1
 

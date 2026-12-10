@@ -3423,9 +3423,29 @@ makeNsisFixture();
   const vid = await import("../src/video.js");
   const opcoes = vid.validateVideoOptions({ videoPath: "intro.mp4" });
   assert.strictEqual(opcoes.roiBottomRatio, 0.35, JSON.stringify(opcoes));
-  assert.strictEqual(opcoes.subvideoLength, 45, JSON.stringify(opcoes));
+  assert.strictEqual(opcoes.subvideoLength, 30, JSON.stringify(opcoes));
+  assert.strictEqual(opcoes.inpaintEngine, "lama", JSON.stringify(opcoes));
+  assert.strictEqual(vid.validateVideoOptions({ videoPath: "a.mp4", inpaintEngine: "propainter" }).inpaintEngine, "propainter");
+  assert.throws(() => vid.validateVideoOptions({ videoPath: "a.mp4", inpaintEngine: "x" }), /inpaintEngine/);
   assert.throws(() => vid.validateVideoOptions({ videoPath: "" }), /videoPath/);
   assert.throws(() => vid.validateVideoOptions({ videoPath: "a.exe" }), /extensão não suportada/);
+  // `.unt` é o vídeo do jogo (ASF/WMV); a saída PT-BR sai em `.mp4`.
+  const unt = vid.validateVideoOptions({ videoPath: "TrgA_01.unt" });
+  assert(unt.videoPath.endsWith("TrgA_01.unt"), JSON.stringify(unt));
+  assert(vid.validateVideoOptions({ videoPath: "a.wmv" }) && vid.validateVideoOptions({ videoPath: "a.asf" }));
+  const pyVideo = fs.readFileSync(path.join(root, "scripts", "video", "video_pipeline.py"), "utf8");
+  assert(/\.unt/.test(pyVideo) && /SAIDA_MP4/.test(pyVideo), "pipeline sem suporte a .unt/SAIDA_MP4");
+  assert(/fps_mode/.test(pyVideo), "pipeline sem -fps_mode (ffmpeg 9 removeu -vsync)");
+  assert(/enable_mkldnn/.test(pyVideo), "pipeline sem enable_mkldnn=False");
+  assert(/merge_split_blocks/.test(pyVideo), "pipeline sem merge_split_blocks (pisca do mesmo texto)");
+  // inpainting só nos segmentos com legenda, em ROI recortada, e nunca em CPU
+  assert(/expand_segments/.test(pyVideo) && /prepare_segments/.test(pyVideo), "pipeline sem segmentos por fala");
+  assert(/roi_box/.test(pyVideo) && /resize_ratio/.test(pyVideo), "pipeline sem ROI crop/resize_ratio");
+  assert(/prefill_segment/.test(pyVideo), "pipeline sem pre-fill (fantasma da legenda no ProPainter)");
+  assert(/lama_all/.test(pyVideo) && /big-lama\.pt/.test(pyVideo), "pipeline sem LaMa TorchScript");
+  assert(fs.existsSync(path.join(root, "scripts", "video", "lama_inpaint.py")), "lama_inpaint.py ausente");
+  assert(/torch\.cuda\.is_available/.test(pyVideo) && /cuda_info/.test(pyVideo), "pipeline sem trava de CUDA");
+  assert(/--neighbor_length", str\(int\(neighbor\)\)/.test(pyVideo), "pipeline sem neighbor_length");
   assert.throws(() => vid.validateVideoOptions({ videoPath: "a.mp4", roiBottomRatio: 1.5 }), /roiBottomRatio/);
   assert.throws(() => vid.validateVideoOptions({ videoPath: "a.mp4", subvideoLength: 4 }), /subvideoLength/);
 
@@ -3434,7 +3454,7 @@ makeNsisFixture();
   assert.strictEqual(registradas, 30, `esperava 30 tools, achei ${registradas}`);
   assert(/server\.tool\("translate_video"/.test(fonte), "translate_video nao registrada");
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  assert.strictEqual(pkg.version, "0.32.0", pkg.version);
+  assert.strictEqual(pkg.version, "0.32.1", pkg.version);
   ok("translate_video: OCR temporal agrupado, .ass com acentos/quebra e 30 tools registradas");
 }
 

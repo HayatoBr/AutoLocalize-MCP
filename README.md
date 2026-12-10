@@ -4,7 +4,7 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-**Versão:** v0.32.0 · **30 tools MCP** · **108 testes** — os mesmos valores de
+**Versão:** v0.32.1 · **30 tools MCP** · **108 testes** — os mesmos valores de
 `package.json` e `STATUS.md`.
 
 - **30 tools MCP** (stdio) e **108 testes** locais que rodam **sem GPU**.
@@ -243,7 +243,8 @@ npm start     # sobe o servidor MCP (stdio: Claude Desktop / app MCP)
 
 Vídeo: `ffmpeg` no PATH (ou `C:\ffmpeg\bin`) e, para legenda queimada,
 `python scripts/video/setup_propainter.py` (clona o ProPainter e baixa os pesos
-em `tools/propainter/`, fora do git). `.bik` usa `radvideo64.exe` quando existir.
+em `tools/propainter/`, fora do git). `.bik` usa `radvideo64.exe` quando existir;
+`.unt` (ASF do jogo), `.asf` e `.wmv` são lidos pelo ffmpeg e saem em `.mp4`.
 
 Pré-requisitos: Node ≥ 18, Ollama com `qwen3.5:9b` (e `qwen3-vl:8b` opcional
 para o fallback de OCR) e ComfyUI em `C:\ComfyUI` com `main.py`.
@@ -667,15 +668,28 @@ fundo limpo do render (`degenerate_accepted: true`). Em qualquer outro caso
 (fundo claro/colorido, `ui_clean` ou texto residual de verdade) o bloqueio
 continua e a textura vai para `05_review/`.
 
-### Vídeo com legenda queimada — `translate_video` (v0.32.0)
+### Vídeo com legenda queimada — `translate_video` (v0.32.1)
 
-`translate_video(videoPath, projectSlug?, sourceLang?, roiBottomRatio?, subvideoLength?, fontSize?, dryRun?)`
-remove a legenda queimada de `.mp4/.webm/.mkv/.bik` e queima a nova em PT-BR.
+`translate_video(videoPath, projectSlug?, sourceLang?, roiBottomRatio?, subvideoLength?, inpaintEngine?, fontSize?, dryRun?)`
+remove a legenda queimada de `.mp4/.webm/.mkv/.bik/.unt` e queima a nova em PT-BR
+(`.unt` = ASF/WMV do jogo; `.unt/.asf/.wmv` saem em `.mp4`, porque ASF não aceita
+`libx264`).
 Cinco etapas, cada uma isolada de VRAM: frames + áudio (`ffmpeg`; `.bik` via
 `radvideo64.exe`), OCR temporal só na faixa inferior (`roiBottomRatio` 0.35,
-1.0 em créditos) agrupado em falas por similaridade, tradução pelo pipeline
-híbrido do projeto, inpainting temporal com **ProPainter** em FP16 e fatias
-curtas (`--subvideo_length 45`, cabe nos 8 GB da RTX 2060 Super), e render do
+1.0 em créditos; a faixa vai ao OCR com 1280 px de largura e volta à escala do
+frame), agrupado em falas por similaridade — as duas linhas da mesma legenda
+viram uma fala só e o mesmo texto partido por uma pausa curta de OCR
+(`merge_split_blocks`) também —, tradução pelo pipeline híbrido do projeto
+(`unity-translate.py --map`, `--types ""`), inpainting **só nos segmentos com
+fala**: cada fala vira um recorte na ROI mínima (bbox + margem, altura 220 px,
+alinhada a 8 px), frame sem legenda é cópia direta e o recorte limpo volta ao
+frame só na área mascarada. O motor padrão é o **LaMa TorchScript**
+(`C:\ComfyUI\models\inpaint\big-lama.pt`, `torch.jit.load` direto, sem subir o
+ComfyUI; ~0,3 s por recorte); `inpaintEngine: "propainter"` fica como
+alternativa temporal, com pré-preenchimento `cv2.inpaint` para não deixar
+fantasma da legenda. Sem GPU CUDA o pipeline **aborta** (CPU não é opção), e
+`inpaint_report.json` grava o motor, o dispositivo, os frames enviados e o
+tempo por segmento. Render do
 `.ass` com contornos/sombra queimado por ffmpeg + remux do áudio em
 `04_textures/videos/`. O build leva o vídeo como `replace_file`. `dryRun` para
 no OCR/tradução. Pesos: `python scripts/video/setup_propainter.py`.

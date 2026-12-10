@@ -113,6 +113,7 @@ server.tool("translate_video", {
   sourceLang: z.string().optional(),
   roiBottomRatio: z.number().optional(),
   subvideoLength: z.number().optional(),
+  inpaintEngine: z.enum(["lama", "propainter"]).optional(),
   fontSize: z.number().optional(),
   dryRun: z.boolean().optional(),
 }, async (a) => asText(toolTranslateVideo(a)));
