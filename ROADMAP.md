@@ -5,15 +5,17 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.32.2 · 30 tools · 108/108 testes**.
+> Atual: **v0.32.3 · 30 tools · 108/108 testes**.
 
 ## ✅ Vídeo com legenda queimada — `translate_video` (v0.32.1, 30 tools, 108 testes)
 
 Vídeo de jogo com legenda "assada" na imagem não passa por nenhuma superfície de
 texto, então ficava em chinês. A 30ª tool roda cinco etapas isoladas de VRAM:
-frames (ffmpeg/RAD), OCR temporal na faixa inferior agrupado em falas, tradução
-pelo pipeline híbrido, inpainting **só nos segmentos com fala** (ROI recortada;
-frame sem legenda é cópia direta) com **LaMa TorchScript** (`big-lama.pt` via
+frames (ffmpeg/RAD), OCR temporal na faixa inferior a cada frame e limiar 0,35
+(cobre o fade-in/fade-out), agrupado em falas, tradução pelo pipeline híbrido,
+inpainting **só nos segmentos com fala** (ROI recortada, 9 frames de contexto e
+máscara propagada para a janela inteira; frame sem legenda é cópia direta) com
+**LaMa TorchScript** (`big-lama.pt` via
 `torch.jit.load`, ~0,3 s por recorte) e ProPainter como alternativa temporal, e
 render do `.ass` PT-BR queimado com remux do áudio. Sem CUDA o pipeline aborta
 em vez de rodar na CPU. O build leva o

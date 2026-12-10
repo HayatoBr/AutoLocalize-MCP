@@ -4,7 +4,7 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-**Versão:** v0.32.2 · **30 tools MCP** · **108 testes** — os mesmos valores de
+**Versão:** v0.32.3 · **30 tools MCP** · **108 testes** — os mesmos valores de
 `package.json` e `STATUS.md`.
 
 - **30 tools MCP** (stdio) e **108 testes** locais que rodam **sem GPU**.
@@ -677,13 +677,18 @@ remove a legenda queimada de `.mp4/.webm/.mkv/.bik/.unt` e queima a nova em PT-B
 Cinco etapas, cada uma isolada de VRAM: frames + áudio (`ffmpeg`; `.bik` via
 `radvideo64.exe`), OCR temporal só na faixa inferior (`roiBottomRatio` 0.35,
 1.0 em créditos; a faixa vai ao OCR com 1280 px de largura e volta à escala do
-frame), agrupado em falas por similaridade — as duas linhas da mesma legenda
+frame) **a cada frame** e com limiar de 0,35 (`OCR_MIN_CONF`) — no fade-in e no
+fade-out a legenda está translúcida e o OCR devolve 0,35–0,5 —, agrupado em falas por similaridade — as duas linhas da mesma legenda
 viram uma fala só e o mesmo texto partido por uma pausa curta de OCR
 (`merge_split_blocks`) também —, tradução pelo pipeline híbrido do projeto
 (`unity-translate.py --map`, `--types ""`), inpainting **só nos segmentos com
 fala**: cada fala vira um recorte na ROI mínima (bbox + margem, altura 220 px,
-alinhada a 8 px), frame sem legenda é cópia direta e o recorte limpo volta ao
-frame só na área mascarada. O motor padrão é o **LaMa TorchScript**
+alinhada a 8 px) com **9 frames de contexto** (`SEGMENT_PAD`) e a **máscara
+propagada** — a união dilatada das bboxes vale para todos os frames da janela,
+então o começo e o fim da fala (fade) também são limpos; frame sem legenda é
+cópia direta e o recorte limpo volta ao frame só na área mascarada. Os tempos
+do `.ass` saem de `sync_cues`: `Start`/`End` na janela mascarada, sem
+eventos sobrepostos. O motor padrão é o **LaMa TorchScript**
 (`C:\ComfyUI\models\inpaint\big-lama.pt`, `torch.jit.load` direto, sem subir o
 ComfyUI; ~0,3 s por recorte); `inpaintEngine: "propainter"` fica como
 alternativa temporal, com pré-preenchimento `cv2.inpaint` para não deixar

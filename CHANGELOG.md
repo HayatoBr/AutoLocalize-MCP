@@ -6,6 +6,21 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.32.3:** **Fade-in/fade-out da legenda deixa de vazar no vídeo.** A legenda
+original aparecia por ~0,5 s antes de ser apagada (fade-in) e voltava por baixo
+da PT-BR no fim da fala (fade-out), porque o OCR só acertava o texto com
+opacidade alta. Em `scripts/video/video_pipeline.py`: OCR a cada frame
+(`ocr_step` 1, era 2) com limiar de 0,35 (`OCR_MIN_CONF`, também enviado como
+`text_rec_score_thresh` ao PaddleOCR); contexto do segmento de 3 para 9 frames
+(`SEGMENT_PAD`); **máscara propagada** (`objeto_union`) — a união dilatada das
+bboxes do segmento é desenhada em todos os frames da janela expandida, então o
+LaMa limpa o começo e o fim da fala mesmo sem detecção de OCR; e `sync_cues`
+coloca `Start`/`End` do `.ass` na janela mascarada, cortando a sobreposição
+entre eventos consecutivos. `subtitles_extracted.json` passa a gravar `cues`,
+`segmentPad` e `ocrMinConf`, e `inpaint_report.json` registra `mask_union` e
+`mask_propagated` por segmento. Self-test cobre união propagada (todas as
+máscaras do segmento iguais) e a sincronia sem sobreposição.
+
 **v0.32.2:** **Coluna EN não conta como CJK na auditoria do pacote.** O
 `validate_patch` reprovou o pacote do Bloody Spell com 266 “CJK” no
 `artifact_audit.json`, mas todos eram texto **inglês do próprio jogo** com

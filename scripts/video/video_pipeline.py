@@ -340,7 +340,12 @@ def extract_frames(ffmpeg, origem, pasta, audio):
     return sorted(os.listdir(pasta))
 
 
-def build_ocr(lang="en"):
+OCR_MIN_CONF = 0.35     # fade-in/out de legenda fica abaixo de 0,5
+SEGMENT_PAD = 9         # frames de contexto antes/depois de cada fala
+MASK_DILATE = 14        # px de folga da máscara em volta da bbox do texto
+
+
+def build_ocr(lang="en", score_threshold=OCR_MIN_CONF):
     """PaddleOCR com fallback de assinatura (2.x e 3.x).
 
     No Windows/CPU o oneDNN do PaddlePaddle 3.x quebra
@@ -352,6 +357,8 @@ def build_ocr(lang="en"):
     except Exception as exc:  # noqa: BLE001
         raise RuntimeError("PaddleOCR não disponível no tools/env (rode setup_propainter.py)") from exc
     tentativas = [
+        {"lang": lang, "use_textline_orientation": False, "enable_mkldnn": False,
+         "text_rec_score_thresh": float(score_threshold)},
         {"lang": lang, "use_textline_orientation": False, "enable_mkldnn": False},
         {"lang": lang, "enable_mkldnn": False},
         {"lang": lang},
@@ -402,16 +409,19 @@ def ocr_lines(resultado):
     return linhas
 
 
-def ocr_frames(pasta, frames, roi_ratio, step, lang="ch", progress=None):
+def ocr_frames(pasta, frames, roi_ratio, step, lang="ch", progress=None,
+               min_conf=OCR_MIN_CONF):
     """PaddleOCR na faixa inferior; devolve detecções cruas por frame.
 
     A faixa é reduzida para `largura_ocr` antes do OCR (CPU sem GPU: 1920 px
     custa ~13 s/frame, 960 px custa ~4,7 s com o mesmo texto). As coordenadas
-    voltam à escala do frame original.
+    voltam à escala do frame original. `min_conf` é baixo de propósito: no
+    fade-in/fade-out a legenda fica translúcida e o OCR devolve 0,35–0,5, não
+    0,9 — cortar em 0,5 perdia os primeiros/últimos frames da fala.
     """
     from PIL import Image
     import numpy as np
-    ocr = build_ocr(lang)
+    ocr = build_ocr(lang, min_conf)
     largura_ocr = int(os.environ.get("AUTOLOCALIZE_OCR_WIDTH", "1280") or 1280)
     deteccoes = []
     total = max(1, len(frames))
@@ -431,7 +441,7 @@ def ocr_frames(pasta, frames, roi_ratio, step, lang="ch", progress=None):
             res = run_ocr(ocr, np.array(recorte))
         for linha in ocr_lines(res):
             texto, conf = linha["text"], linha["conf"]
-            if not texto or conf < 0.5:
+            if not texto or conf < float(min_conf):
                 continue
             xs = [p[0] / escala for p in linha["poly"]]
             ys = [p[1] / escala + topo for p in linha["poly"]]
@@ -492,11 +502,13 @@ def translate_blocks(blocos, slug, lang, ollama_host="http://127.0.0.1:11434",
     return resultado
 
 
-def expand_segments(blocos, total_frames, pad=3):
+def expand_segments(blocos, total_frames, pad=SEGMENT_PAD):
     """Intervalos `[start - pad, end + pad]` das falas, unidos quando se tocam.
 
     Só esses frames vão à rede neural; frame sem legenda é cópia direta do
-    original (o ProPainter no vídeo inteiro levava horas numa RTX 2060S).
+    original (o ProPainter no vídeo inteiro levava horas numa RTX 2060S). O
+    `pad` de 9 frames (~0,4 s a 24 fps) cobre o fade-in e o fade-out da legenda,
+    quando o OCR já não lê o texto mas ele ainda está na tela.
     """
     faixas = []
     for b in sorted(blocos, key=lambda x: int(x["start_frame"])):
@@ -535,13 +547,26 @@ def roi_box(blocos, width, height, margin=16, dilate=14, min_height=220):
     return (x0, y0, x3 - x0, y3 - y0)
 
 
-def prepare_segments(work_dir, frames_dir, frames, blocos, pad=3, margin=16,
-                     dilate=14, min_height=220):
+def objeto_union(blocos, dilate=MASK_DILATE):
+    """União das bboxes do segmento, já dilatada (coordenadas do frame).
+
+    A união vale para **todos** os frames da janela: no fade-in/fade-out o OCR
+    não dispara, mas o texto continua na tela — mascarar só os frames lidos
+    deixava a legenda inglesa escapando no começo e no fim de cada fala.
+    """
+    uniao = uniao_bbox([b["bbox"] for b in blocos])
+    return [uniao[0] - dilate, uniao[1] - dilate, uniao[2] + dilate, uniao[3] + dilate]
+
+
+def prepare_segments(work_dir, frames_dir, frames, blocos, pad=SEGMENT_PAD, margin=16,
+                     dilate=MASK_DILATE, min_height=220):
     """Recorta frames e máscaras por segmento de fala (ROI mínima).
 
     Cada segmento grava `<work_dir>/seg_NNN/frames` e `/masks` só com os frames
     com legenda (mais `pad` de contexto); o ProPainter nunca vê o vídeo inteiro
-    nem o frame 1080p completo.
+    nem o frame 1080p completo. **Máscara propagada:** a união dilatada das
+    bboxes do segmento é desenhada em todos os frames da janela expandida, de
+    modo que o LaMa limpe o fade-in inicial e o fade-out final por inteiro.
     """
     from PIL import Image, ImageDraw
     if not frames:
@@ -560,25 +585,51 @@ def prepare_segments(work_dir, frames_dir, frames, blocos, pad=3, margin=16,
         os.makedirs(frames_seg, exist_ok=True)
         os.makedirs(masks_seg, exist_ok=True)
         nomes = frames[s:e + 1]
-        por_frame = {}
-        for b in alvo:
-            for f in range(max(s, int(b["start_frame"])), min(e, int(b["end_frame"])) + 1):
-                por_frame.setdefault(f, []).append(b["bbox"])
+        caixa_uniao = objeto_union(alvo, dilate=dilate)
+        area = [max(0.0, caixa_uniao[0] - x), max(0.0, caixa_uniao[1] - y),
+                min(float(w), caixa_uniao[2] - x), min(float(h), caixa_uniao[3] - y)]
         for i, nome in enumerate(nomes):
             with Image.open(os.path.join(frames_dir, nome)) as img:
                 img.crop((x, y, x + w, y + h)).save(os.path.join(frames_seg, f"{i:04d}.png"))
             mascara = Image.new("L", (w, h), 0)
-            desenho = ImageDraw.Draw(mascara)
-            for caixa in por_frame.get(s + i, []):
-                desenho.rectangle([max(0.0, caixa[0] - dilate - x),
-                                   max(0.0, caixa[1] - dilate - y),
-                                   min(float(w), caixa[2] + dilate - x),
-                                   min(float(h), caixa[3] + dilate - y)], fill=255)
+            ImageDraw.Draw(mascara).rectangle(area, fill=255)
             mascara.save(os.path.join(masks_seg, f"{i:04d}.png"))
         segmentos.append({"index": idx + 1, "start": s, "end": e, "frames": nomes,
                           "box": [x, y, w, h], "dir": pasta,
+                          "mask_union": [round(v, 1) for v in caixa_uniao],
+                          "mask_propagated": True,
                           "frames_dir": frames_seg, "masks_dir": masks_seg})
     return segmentos
+
+
+def sync_cues(blocos, segmentos, fps, pad=SEGMENT_PAD):
+    """Timestamps do `.ass` colados na janela mascarada de cada fala.
+
+    A legenda PT-BR começa no frame em que a máscara começa e termina no frame
+    em que ela termina, e não no frame em que o OCR viu o texto: assim o inglês
+    do fade não aparece sem PT por cima. Eventos consecutivos nunca se
+    sobrepõem — o que termina é cortado no começo do seguinte.
+    """
+    fps = max(float(fps or 0), 1e-6)
+    ordem = list(segmentos or [])
+    cues = []
+    for b in sorted(blocos, key=lambda x: (int(x["start_frame"]), int(x["end_frame"]))):
+        s = max(0, int(b["start_frame"]) - int(pad))
+        e = int(b["end_frame"]) + int(pad)
+        dono = next((s_ for s_ in ordem
+                     if int(s_["start"]) <= int(b["start_frame"]) <= int(s_["end"])), None)
+        if dono:
+            s = max(s, int(dono["start"]))
+            e = min(e, int(dono["end"]))
+        if e < s:
+            e = s
+        cues.append({"start_frame": s, "end_frame": e,
+                     "start": s / fps, "end": (e + 1) / fps,
+                     "text": b.get("translation") or b["text"]})
+    for atual, seguinte in zip(cues, cues[1:]):
+        if seguinte["start"] < atual["end"]:
+            atual["end"] = max(atual["start"], seguinte["start"])
+    return cues
 
 
 def find_torch_python(propainter_dir=None):
@@ -824,7 +875,7 @@ def render(ffmpeg, frames_dir, audio, ass_path, destino, fps):
 # Orquestração
 # --------------------------------------------------------------------------- #
 def pipeline(video, slug, roi_ratio=0.35, subvideo=30, font_size=None,
-             dry_run=False, ocr_step=2, lang="ch", work_root=None,
+             dry_run=False, ocr_step=1, lang="ch", work_root=None,
              inpaint_engine="lama", lama_model=None):
     from progress_tracker import Progress, progress_path
 
@@ -913,6 +964,8 @@ def pipeline(video, slug, roi_ratio=0.35, subvideo=30, font_size=None,
             relatorio_inpaint["segments"].append({
                 "index": seg["index"], "start_frame": seg["start"], "end_frame": seg["end"],
                 "frames": len(seg["frames"]), "roi": seg["box"], "resize": resize,
+                "mask_union": seg.get("mask_union"),
+                "mask_propagated": bool(seg.get("mask_propagated")),
                 "seconds": segundos})
             feitos += len(seg["frames"])
             progress.tick(current=feitos, total=max(1, enviados))
@@ -924,11 +977,14 @@ def pipeline(video, slug, roi_ratio=0.35, subvideo=30, font_size=None,
                        total=max(1, enviados))
 
         progress.stage(STEPS[4], model="ffmpeg/libx264", total=len(blocos))
-        cues = []
-        for b in blocos:
-            cues.append({"start": b["start_frame"] / max(info["fps"], 1e-6),
-                         "end": (b["end_frame"] + 1) / max(info["fps"], 1e-6),
-                         "text": b.get("translation") or b["text"]})
+        # Legenda PT-BR colada na janela mascarada (nunca sobre frame sem máscara)
+        cues = sync_cues(blocos, segmentos, info["fps"])
+        with open(relatorio, "w", encoding="utf-8") as fh:
+            json.dump({"video": video, "fps": info["fps"], "width": info["width"],
+                       "height": info["height"], "duration": info["duration"],
+                       "roiBottomRatio": roi_ratio, "blocks": blocos, "cues": cues,
+                       "segmentPad": SEGMENT_PAD, "ocrMinConf": OCR_MIN_CONF,
+                       "detections": len(deteccoes)}, fh, ensure_ascii=False, indent=1)
         ass_path = os.path.join(trabalho, "legenda_ptbr.ass")
         with open(ass_path, "w", encoding="utf-8") as fh:
             fh.write(build_ass(cues, info["width"], info["height"], font_size))
@@ -947,7 +1003,8 @@ def pipeline(video, slug, roi_ratio=0.35, subvideo=30, font_size=None,
                     destino = bik
         progress.complete("Vídeo traduzido", preview_image_path=relatorio)
         return {"ok": True, "output": destino, "report": relatorio,
-                "blocks": len(blocos), "frames": len(frames),
+                "blocks": len(blocos), "cues": len(cues), "frames": len(frames),
+                "framesInpaint": enviados, "segmentPad": SEGMENT_PAD,
                 "fps": info["fps"], "resolution": f'{info["width"]}x{info["height"]}'}
     except Exception as exc:  # noqa: BLE001
         progress.fail(str(exc))
@@ -1002,27 +1059,59 @@ def self_test():
     fundidas = merge_split_blocks(repetidas)
     assert len(fundidas) == 2 and fundidas[0]["end_frame"] == 30, fundidas
 
-    # só os segmentos com legenda (+pad) vão à rede neural; os que se tocam unem
+    # só os segmentos com legenda (+pad) vão à rede neural; os que se tocam unem.
+    # pad padrão = SEGMENT_PAD (9): 10-20 → 1-29, 22-30 → 13-39 (une), 100-110
+    assert SEGMENT_PAD == 9
     segs = expand_segments([{"start_frame": 10, "end_frame": 20},
                             {"start_frame": 22, "end_frame": 30},
                             {"start_frame": 100, "end_frame": 110}], 200)
-    assert segs == [(7, 33), (97, 113)], segs
+    assert segs == [(1, 39), (91, 119)], segs
     assert expand_segments([], 100) == []
     # ROI: múltipla de 8, cobre a bbox com margem e altura mínima de contexto
     caixa = roi_box([{"bbox": [800, 900, 1200, 950]}], 1920, 1080)
     assert all(v % 8 == 0 for v in caixa), caixa
     assert caixa[3] >= 220 and caixa[0] <= 800 and caixa[0] + caixa[2] >= 1200, caixa
-    return {"ok": True, "checks": 7, "blocks": len(blocos)}
+
+    # máscara do segmento = união dilatada, repetida em TODOS os frames da
+    # janela: sem isso o fade-in/fade-out (OCR não dispara) vaza a legenda
+    import tempfile
+    from PIL import Image as _Image
+    temporario = tempfile.mkdtemp(prefix="vpipe_selftest_")
+    origem = os.path.join(temporario, "frames")
+    os.makedirs(origem)
+    nomes_fake = [f"{i:04d}.png" for i in range(12)]
+    for nome in nomes_fake:
+        _Image.new("RGB", (320, 240), (10, 10, 10)).save(os.path.join(origem, nome))
+    fakes = [{"start_frame": 4, "end_frame": 6, "text": "Fala", "bbox": [80, 180, 200, 210]}]
+    segs2 = prepare_segments(temporario, origem, nomes_fake, fakes, pad=2, min_height=8)
+    assert len(segs2) == 1 and (segs2[0]["start"], segs2[0]["end"]) == (2, 8), segs2[0]
+    assert segs2[0]["mask_propagated"] is True, segs2[0]
+    mascaras = [_Image.open(os.path.join(segs2[0]["masks_dir"], f"{i:04d}.png")).convert("L")
+                for i in range(len(segs2[0]["frames"]))]
+    areas = [m.getbbox() for m in mascaras]
+    assert areas[0] and len(set(areas)) == 1, areas
+    shutil.rmtree(temporario, ignore_errors=True)
+
+    # .ass colado na janela mascarada, sem dois eventos ao mesmo tempo
+    cues = sync_cues([{"start_frame": 10, "end_frame": 20, "text": "A"},
+                      {"start_frame": 22, "end_frame": 30, "text": "B"}],
+                     [{"index": 1, "start": 1, "end": 39}], 24)
+    assert cues[0]["start"] == 1 / 24, cues
+    assert cues[0]["end"] <= cues[1]["start"], cues
+    assert cues[1]["end"] == 40 / 24, cues
+    assert len(sync_cues([], [], 24)) == 0
+    return {"ok": True, "checks": 9, "blocks": len(blocos)}
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="remove legenda queimada e queima PT-BR")
     ap.add_argument("--video")
     ap.add_argument("--slug", default="")
-    ap.add_argument("--roi-ratio", type=float, default=0.35)
+    ap.add_argument("--roi-ratio", type=float, default=0.35,
+                    help="faixa inferior do OCR (0.30–0.35 cobre a legenda)")
     ap.add_argument("--subvideo-length", type=int, default=30)
     ap.add_argument("--font-size", type=int, default=0)
-    ap.add_argument("--ocr-step", type=int, default=2)
+    ap.add_argument("--ocr-step", type=int, default=1)
     ap.add_argument("--lang", default="ch")
     ap.add_argument("--inpaint-engine", choices=("lama", "propainter"), default="lama")
     ap.add_argument("--lama-model", default="")

@@ -3418,7 +3418,7 @@ makeNsisFixture();
   { encoding: "utf8", cwd: root });
   assert.strictEqual(r.status, 0, (r.stderr || r.stdout || "").slice(0, 600));
   const st = JSON.parse((r.stdout || "").trim().split("\n").pop());
-  assert(st.ok === true && st.checks >= 3 && st.blocks === 2, JSON.stringify(st));
+  assert(st.ok === true && st.checks >= 9 && st.blocks === 2, JSON.stringify(st));
 
   const vid = await import("../src/video.js");
   const opcoes = vid.validateVideoOptions({ videoPath: "intro.mp4" });
@@ -3438,6 +3438,15 @@ makeNsisFixture();
   assert(/fps_mode/.test(pyVideo), "pipeline sem -fps_mode (ffmpeg 9 removeu -vsync)");
   assert(/enable_mkldnn/.test(pyVideo), "pipeline sem enable_mkldnn=False");
   assert(/merge_split_blocks/.test(pyVideo), "pipeline sem merge_split_blocks (pisca do mesmo texto)");
+  // fade-in/fade-out: OCR a cada frame, limiar baixo, pad maior e máscara propagada
+  assert(/SEGMENT_PAD = 9/.test(pyVideo), "pipeline sem SEGMENT_PAD de 9 frames");
+  assert(/OCR_MIN_CONF = 0\.35/.test(pyVideo) && /text_rec_score_thresh/.test(pyVideo),
+    "pipeline sem limiar de OCR 0.35 (fade-in nao detectado)");
+  assert(/objeto_union/.test(pyVideo) && /mask_propagated/.test(pyVideo),
+    "pipeline sem uniao/propagacao da mascara no segmento");
+  assert(/sync_cues/.test(pyVideo), "pipeline sem sync_cues (.ass fora da janela mascarada)");
+  assert(/ocr_step=1/.test(pyVideo) && /default=1\)/.test(pyVideo),
+    "pipeline sem OCR a cada frame (step 1)");
   // inpainting só nos segmentos com legenda, em ROI recortada, e nunca em CPU
   assert(/expand_segments/.test(pyVideo) && /prepare_segments/.test(pyVideo), "pipeline sem segmentos por fala");
   assert(/roi_box/.test(pyVideo) && /resize_ratio/.test(pyVideo), "pipeline sem ROI crop/resize_ratio");
@@ -3454,7 +3463,7 @@ makeNsisFixture();
   assert.strictEqual(registradas, 30, `esperava 30 tools, achei ${registradas}`);
   assert(/server\.tool\("translate_video"/.test(fonte), "translate_video nao registrada");
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  assert.strictEqual(pkg.version, "0.32.2", pkg.version);
+  assert.strictEqual(pkg.version, "0.32.3", pkg.version);
   ok("translate_video: OCR temporal agrupado, .ass com acentos/quebra e 30 tools registradas");
 }
 

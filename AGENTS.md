@@ -682,7 +682,11 @@ e apagava os originais, v0.23.3). Jogo já traduzido: com backup anterior o
       (ou ffmpeg, se suportar) num `.mp4` lossless temporário em
       `04_textures/video_work/<stem>/`;
     - **OCR temporal**: PaddleOCR só na faixa inferior (`roiBottomRatio`, 0.35 padrão,
-      1.0 para créditos), passo configurável; a faixa é reduzida para 1280 px de
+      1.0 para créditos), **passo 1** (`ocr_step` 1; `--ocr-step 2` só para teste
+      rápido) e limiar de confiança **0,35** (`OCR_MIN_CONF`, também enviado como
+      `text_rec_score_thresh` ao PaddleOCR): no fade-in/fade-out a legenda está
+      translúcida e o OCR devolve 0,35–0,5 — cortar em 0,5 perdia os primeiros e
+      últimos frames da fala e o inglês vazava. A faixa é reduzida para 1280 px de
       largura antes do OCR (1920 px custa ~13 s/frame no CPU, 1280 px ~7 s com o
       mesmo texto; `AUTOLOCALIZE_OCR_WIDTH` ajusta). `merge_frame_detections` junta
       as **linhas da mesma legenda** no frame (duas detecções do mesmo frame viram
@@ -699,9 +703,14 @@ e apagava os originais, v0.23.3). Jogo já traduzido: com backup anterior o
       de vídeo, que não têm `type`), depois `keep_alive: 0` nos modelos do Ollama —
       a GPU fica **livre antes** do ProPainter;
     - **inpainting por segmento**: `expand_segments` pega só os intervalos com fala
-      (+3 frames de contexto, unidos quando se tocam) e `prepare_segments` recorta
-      cada um na **ROI mínima** (`roi_box`: união das bboxes + 14 px + 16 px de
-      margem, altura mínima 220 px de contexto, alinhada a 8 px). Frame sem legenda
+      (**+9 frames** de contexto, `SEGMENT_PAD`, unidos quando se tocam — 9 frames
+      ≈ 0,4 s a 24 fps cobrem o fade) e `prepare_segments` recorta cada um na **ROI
+      mínima** (`roi_box`: união das bboxes + 14 px + 16 px de margem, altura mínima
+      220 px de contexto, alinhada a 8 px). **Máscara propagada** (`objeto_union`):
+      a união dilatada das bboxes do segmento é desenhada em **todos** os frames da
+      janela expandida, não só nos frames em que o OCR disparou — é isso que apaga
+      o texto do fade-in inicial e do fade-out final (`mask_union`/
+      `mask_propagated` no `inpaint_report.json`). Frame sem legenda
       é **cópia direta** e nunca entra na rede: o vídeo inteiro em 1920×378 levava
       mais de uma hora numa RTX 2060 Super. **Motor padrão: LaMa TorchScript**
       (`inpaintEngine: "lama"`): `scripts/video/lama_inpaint.py` carrega
@@ -726,7 +735,11 @@ e apagava os originais, v0.23.3). Jogo já traduzido: com backup anterior o
     - **render**: `.ass` gerado por `build_ass` (fonte proporcional à altura, contorno
       e sombra, quebra em espaço, acentos PT-BR), queimado por ffmpeg (`libx264`
       CRF 16, `yuv420p`) e remuxado com o áudio original em
-      `04_textures/videos/`; `.bik` é reconvertido se o RAD existir.
+      `04_textures/videos/`; `.bik` é reconvertido se o RAD existir. Os tempos vêm
+      de `sync_cues`: `Start`/`End` de cada evento ficam **na janela mascarada** do
+      segmento (não no frame em que o OCR viu o texto) e o evento que termina é
+      cortado no começo do seguinte, sem sobreposição — evitando PT-BR sobre frame
+      sem máscara.
     **Contêiner**: ASF (`.unt/.asf/.wmv`) não aceita `libx264`, então a saída PT-BR
     desses três sai em `.mp4` (`SAIDA_MP4` no pipeline).
     **Ferramentas**: ffmpeg 9 removeu `-vsync`, então a extração usa `-fps_mode
