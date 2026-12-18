@@ -5,7 +5,11 @@
  * ficam como inpainting por IA legado (exigem CUDA). Etapas: frames → OCR
  * temporal → tradução → tarja/inpainting → render/remux, com
  * `logs/progress.json` + HUD nativos. Toda a validação de parâmetro vive aqui
- * para o teste offline não precisar de GPU, rede ou vídeo real.
+ * para o teste offline não precisar de GPU, rede ou vídeo real. Regra
+ * fundamental do modo `band` (validada no vídeo real): nenhum resquício da
+ * legenda original pode aparecer — o pipeline confere `validate_band_coverage`
+ * (bbox original dentro da tarja em todo cue) antes de renderizar e aborta se
+ * alguma tarja deixaria o texto antigo de fora.
  */
 import fs from "node:fs";
 import path from "node:path";

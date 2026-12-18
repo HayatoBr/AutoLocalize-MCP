@@ -4,7 +4,7 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-**Versão:** v0.33.1 · **30 tools MCP** · **108 testes** — os mesmos valores de
+**Versão:** v0.33.2 · **30 tools MCP** · **108 testes** — os mesmos valores de
 `package.json` e `STATUS.md`.
 
 - **30 tools MCP** (stdio) e **108 testes** locais que rodam **sem GPU**.
@@ -668,7 +668,7 @@ fundo limpo do render (`degenerate_accepted: true`). Em qualquer outro caso
 (fundo claro/colorido, `ui_clean` ou texto residual de verdade) o bloqueio
 continua e a textura vai para `05_review/`.
 
-### Vídeo com legenda queimada — `translate_video` (v0.33.1)
+### Vídeo com legenda queimada — `translate_video` (v0.33.2, validada)
 
 `translate_video(videoPath, projectSlug?, sourceLang?, roiBottomRatio?, subvideoLength?, inpaintEngine?, videoMode?, fontSize?, dryRun?)`
 tira a legenda queimada de `.mp4/.webm/.mkv/.bik/.unt` e coloca a nova em PT-BR
@@ -683,7 +683,7 @@ duas linhas da mesma legenda viram uma fala só e o mesmo texto partido por uma
 pausa curta de OCR (`merge_split_blocks`) também —, tradução pelo pipeline
 híbrido do projeto (`unity-translate.py --map`, `--types ""`) e a troca da
 legenda.
-**Motor padrão: tarja opaca (`inpaintEngine: "band"`, v0.33.0; ajustada na v0.33.1)** — retângulo
+**Motor padrão: tarja opaca (`inpaintEngine: "band"`, v0.33.0; ajustada na v0.33.1 e validada na v0.33.2)** — retângulo
 opaco `#0A0A0C` com canto arredondado (12 px), filete branco a 10% e texto
 PT-BR branco centralizado (Segoe UI 46 px proporcionais à altura; `～`, `─`,
 `\N` e controles são higienizados por `band_clean_text`). A tarja cobre a bbox
@@ -694,7 +694,12 @@ se sobrepõem (`band_cues`): em falas coladas o cue anterior vai até o fim do
 bloco e o próximo só entra no começo do bloco seguinte, então a tarja nova não
 nasce antes sobre o texto antigo. Com `--reuse-ass` a bbox do texto original vem
 de `detect_source_bbox` (detector do PaddleOCR em amostras dos frames em que a
-tarja aparece, para cobrir o inglês inteiro mesmo no fade). Roda em **CPU** com Pillow + ffmpeg (sem CUDA, sem rede); a trava
+tarja aparece, para cobrir o inglês inteiro mesmo no fade). **Regra fundamental:**
+zero resquício da legenda original — `validate_band_coverage` confere que a bbox
+original fica inteira dentro da tarja em todo cue antes de renderizar e aborta o
+lote se alguma tarja deixaria o texto antigo de fora (`originalCovered: true` no
+`inpaint_report.json`). Tool validada no vídeo real de 35 s (10 tarjas, 732
+frames, transições e amostras sem nenhum inglês visível). Roda em **CPU** com Pillow + ffmpeg (sem CUDA, sem rede); a trava
 `cuda_info` só vale para `lama`/`propainter`. `inpaint_report.json` grava
 `engine: "band"`, nº de blocos/cues, tempos e a geometria de cada tarja.
 **Motor legado `inpaintEngine: "lama"`**: inpainting **só nos segmentos com

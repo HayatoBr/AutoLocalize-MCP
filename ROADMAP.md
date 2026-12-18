@@ -5,7 +5,21 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.33.1 · 30 tools · 108/108 testes**.
+> Atual: **v0.33.2 · 30 tools · 108/108 testes**.
+
+## ✅ `translate_video` validada: zero resquício da legenda original é regra fundamental (v0.33.2, 30 tools, 108 testes)
+
+O usuário aprovou o resultado no vídeo de 35 s (10 tarjas, 732 frames, sem
+nenhum resquício da legenda original). A regra virou invariante do modo `band`:
+`validate_band_coverage(cues)` confere que a bbox de cada fala original fica
+inteira dentro do retângulo da tarja antes do render e aborta com erro explícito
+se escapar (por 1 px que seja); o `inpaint_report.json` grava
+`originalCovered: true`. `band_layout` passou a aceitar bbox de até 94% da
+largura / 34% da altura (os mesmos limites da tarja), então a cobertura não é
+cortada pelo clamp antigo de 86% / 30%. Self-test e teste 108 cobrem a regra
+(tarja que deixaria o original visível é recusada); 108/108. Validação final no
+vídeo de 35 s: `source_35s_PTBR.mp4` MD5
+`735f7da4868be4a17ab72dbadd428ad9`.
 
 ## ✅ Tarja do vídeo: corte no fim real do bloco e tarja mais enxuta (v0.33.1, 30 tools, 108 testes)
 

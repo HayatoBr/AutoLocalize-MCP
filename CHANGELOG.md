@@ -6,6 +6,18 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.33.2:** **`translate_video` validada; zero resquício da legenda original vira
+regra fundamental.** Aprovada no vídeo de 35 s (10 tarjas, 732 frames, nenhum
+resquício da legenda original nas transições nem nas amostras). Em
+`scripts/video/video_pipeline.py`, `validate_band_coverage(cues)` confere a bbox
+original de cada fala contra o retângulo da tarja antes do render e aborta com
+erro explícito se algum pixel escapar; `band_layout` passou a aceitar bbox até
+94% da largura e 34% da altura (limites da própria tarja) e o relatório grava
+`originalCovered: true`. Self-test e teste 108 cobrem a regra (tarja que deixaria
+o texto original fora é recusada); 108/108. Vídeo validado:
+`projects/video/04_textures/videos/source_35s_PTBR.mp4` (MD5
+`735f7da4868be4a17ab72dbadd428ad9`).
+
 **v0.33.1:** **Tarja do vídeo sem inglês vazando nas transições e um pouco mais
 enxuta.** No vídeo de 35 s, uma frase inglesa larga aparecia dos dois lados da
 tarja nova por 4 frames: em falas coladas (`block_end + 1 >= block_start`), o

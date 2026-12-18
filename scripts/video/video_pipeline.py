@@ -402,8 +402,8 @@ def band_layout(texto, bbox, width, height, font_size=None):
     text_h = (len(linhas) * line_h + max(0, len(linhas) - 1) * gap) if linhas else 0
     if bbox and len(bbox) >= 4:
         bx1, by1, bx2, by2 = [float(v) for v in bbox[:4]]
-        bw = min(max(0.0, bx2 - bx1), width * 0.86)
-        bh = min(max(0.0, by2 - by1), height * 0.30)
+        bw = min(max(0.0, bx2 - bx1), width * 0.94)
+        bh = min(max(0.0, by2 - by1), height * 0.34)
         cx = (bx1 + bx2) / 2.0
         cy = (by1 + by2) / 2.0
     else:
@@ -421,6 +421,30 @@ def band_layout(texto, bbox, width, height, font_size=None):
     return {"x": x, "y": y, "w": largura, "h": altura, "radius": radius, "border": border,
             "font_size": fs, "lines": linhas, "text": "\n".join(linhas),
             "pad_x": pad_x, "pad_y": pad_y, "line_gap": gap}
+
+
+def validate_band_coverage(cues):
+    """Regra fundamental da tarja: nenhum pixel da legenda original fica fora.
+
+    Confere cada cue com `source_bbox` contra o retângulo da tarja; se a bbox
+    original escapar (mesmo por 1 px), o pipeline aborta antes de renderizar em
+    vez de entregar vídeo com resquício da legenda antiga.
+    """
+    for c in cues or []:
+        bbox = c.get("source_bbox")
+        b = c.get("band") or {}
+        if not bbox or len(bbox) < 4 or not b:
+            continue
+        x1, y1, x2, y2 = [float(v) for v in bbox[:4]]
+        if (x1 < b["x"] or y1 < b["y"] or x2 > b["x"] + b["w"]
+                or y2 > b["y"] + b["h"]):
+            raise RuntimeError(
+                "regra fundamental da tarja violada: a bbox original "
+                f"[{x1:.0f},{y1:.0f},{x2:.0f},{y2:.0f}] não fica dentro da tarja "
+                f"[{b['x']},{b['y']},{b['w']},{b['h']}] no cue "
+                f"{c.get('start_frame')}-{c.get('end_frame')} — ajuste a tarja "
+                "para cobrir a legenda original inteira.")
+    return True
 
 
 def band_cues(blocos, total_frames, fps, width, height, font_size=None, pad=BAND_PAD):
@@ -1382,13 +1406,16 @@ def pipeline(video, slug, roi_ratio=0.35, subvideo=48, font_size=None,
                     c["source_bbox"] = [round(float(v), 1) for v in bbox]
                     c["band"] = band_layout(c["text"], bbox, info["width"], info["height"],
                                             font_size)
+            # Regra fundamental: nenhum resquício da legenda original pode ficar
+            # fora da tarja; se escapar, aborta antes do render.
+            validate_band_coverage(cues)
             band_dir = os.path.join(trabalho, "band")
             frames_band = render_band_frames(frames_dir, frames, cues, band_dir)
             segundos_band = round(time.time() - inicio_band, 1)
             relatorio_band = {
                 "engine": "band", "device": "cpu", "blocks": len(cues), "cues": len(cues),
                 "frames_total": len(frames), "frames_band": frames_band,
-                "seconds": segundos_band,
+                "seconds": segundos_band, "originalCovered": True,
                 "cues_info": [{"start_frame": c["start_frame"], "end_frame": c["end_frame"],
                                "start": round(c["start"], 3), "end": round(c["end"], 3),
                                "band": [c["band"]["x"], c["band"]["y"], c["band"]["w"], c["band"]["h"]],
@@ -1610,6 +1637,20 @@ def self_test():
     assert geo["x"] >= 0 and geo["y"] >= 0 and geo["x"] + geo["w"] <= 1920 \
         and geo["y"] + geo["h"] <= 1080, geo
     assert geo["w"] <= round(1920 * 0.94) and geo["h"] <= round(1080 * 0.34) and geo["radius"] >= 6, geo
+    # regra fundamental: a tarja cobre a bbox original inteira; se não cobrir,
+    # validate_band_coverage aborta antes do render (zero resquício do original).
+    geo_larga = band_layout("Teste", [60, 900, 1860, 980], 1920, 1080)
+    assert geo_larga["x"] <= 60 and geo_larga["x"] + geo_larga["w"] >= 1860, geo_larga
+    assert validate_band_coverage([{"start_frame": 0, "end_frame": 1,
+                                    "source_bbox": [60, 900, 1860, 980],
+                                    "band": geo_larga}]) is True
+    try:
+        validate_band_coverage([{"start_frame": 0, "end_frame": 1,
+                                 "source_bbox": [0, 900, 1900, 980],
+                                 "band": geo_larga}])
+        raise AssertionError("validate_band_coverage aceitou tarja com texto original fora")
+    except RuntimeError:
+        pass
     geol = band_layout("Ação à noite: coração não é ilusão — você já viu? A seção de execução "
                        "continua além da porta, e o irmão mais velho não vai esperar por você.",
                        [300, 900, 1600, 960], 1280, 720)

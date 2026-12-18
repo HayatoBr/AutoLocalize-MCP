@@ -3481,9 +3481,13 @@ makeNsisFixture();
   assert(/inpaintEngine: z\.enum\(\["band", "lama", "propainter"\]\)/.test(fonte),
     "schema de translate_video sem band/lama/propainter");
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  assert.strictEqual(pkg.version, "0.33.1", pkg.version);
+  assert.strictEqual(pkg.version, "0.33.2", pkg.version);
   assert(/block_start/.test(pyVideo) && /block_end/.test(pyVideo),
     "band_cues sem corte no fim real do bloco (fade antecipado sobre texto antigo)");
+  assert(/def validate_band_coverage\(/.test(pyVideo)
+    && /validate_band_coverage\(cues\)/.test(pyVideo),
+    "band sem regra fundamental: tarja tem de cobrir a bbox original antes do render");
+  assert(/originalCovered/.test(pyVideo), "inpaint_report sem originalCovered (zero resquício)");
   ok("translate_video: tarja opaca (band) padrão sem GPU, OCR agrupado, .ass com acentos/quebra e 30 tools registradas");
 }
 

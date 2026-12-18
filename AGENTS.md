@@ -671,7 +671,7 @@ e apagava os originais, v0.23.3). Jogo já traduzido: com backup anterior o
     dono só. Teste 107 roda o `--selftest` do injetor (cabe, overflow recusado,
     build repetido idempotente, extração acha o slot).
 
-19f. **Vídeo com legenda queimada — `translate_video` (v0.33.1, 30ª tool; tarja opaca `band` padrão).**
+19f. **Vídeo com legenda queimada — `translate_video` (v0.33.2, 30ª tool; tarja opaca `band` padrão, validada).**
     `.mp4/.webm/.mkv/.bik/.unt` que trazem a legenda "assada" na imagem não passam
     por nenhuma superfície de texto (`.unt` é o vídeo do jogo: contêiner ASF com
     WMV3/WMA, igual a `.asf`/`.wmv`); a tool chama `scripts/video/video_pipeline.py`, que
@@ -721,6 +721,13 @@ e apagava os originais, v0.23.3). Jogo já traduzido: com backup anterior o
       original pelo detector do PaddleOCR em até 5 frames **em que a tarja
       aparece** (`start_frame..end_frame`), não só no bloco da fala, para cobrir o
       fade que pega o resto da legenda anterior ou o começo da seguinte.
+      **Regra fundamental (v0.33.2, validada no vídeo real): zero resquício da
+      legenda original.** `validate_band_coverage(cues)` confere que a bbox
+      original de cada fala fica inteira dentro do retângulo da tarja antes do
+      render e **aborta** se escapar (mesmo 1 px); `band_layout` aceita bbox até
+      94% da largura e 34% da altura (limites da própria tarja, sempre cobertos) e
+      `inpaint_report.json` grava `originalCovered: true`. Conferido no vídeo de
+      35 s (10 tarjas, 732 frames, transições e amostras sem inglês visível).
       `render_band_frames` desenha com Pillow e copia os frames sem fala; o render
       é ffmpeg/libx264 sem `.ass`.
       Roda em **CPU**; `needs_cuda` só aciona `cuda_info` para `lama`/`propainter`.
