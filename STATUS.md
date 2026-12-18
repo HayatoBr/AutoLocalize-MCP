@@ -1,6 +1,6 @@
 # AutoLocalize-MCP — STATUS
 
-**Versão:** 0.33.2 · **Tools MCP:** 30 · **Testes:** 108/108 (`npm test`, sem GPU)
+**Versão:** 0.33.3 · **Tools MCP:** 30 · **Testes:** 109/109 (`npm test`, sem GPU)
 
 > Histórico detalhado por versão/validação: `CHANGELOG.md`.
 > Capacidades vigentes: `core/CAPABILITIES.md` + `engines/<engine>/CAPABILITIES.md`.
@@ -96,7 +96,10 @@ Somatório: 4 + 8 + 3 + 4 + 4 + 6 + 1 = **30 tools**, as mesmas registradas em
 sem GPU, **validada** no vídeo de 35 s sem nenhum resquício da legenda original)
 ou por inpainting LaMa/ProPainter legado. Regra fundamental do `band`: zero
 resquício da legenda original — `validate_band_coverage` confere que a bbox
-original fica dentro da tarja em todo cue antes do render e aborta se não ficar.
+original fica dentro da tarja em todo cue antes do render, `find_band_residuals`
+passa o detector do PaddleOCR nos frames de transição/fade e acusa qualquer
+caixa de texto fora da tarja, e `scripts/video/check_band_residual.py --work-dir`
+repete a conferência num vídeo já trabalhado; qualquer resquício aborta o lote.
 `build_nsis_installer` é o **gate final de release**: nunca é chamado pelos
 builds (`build_translation_patch`/`build_offset_patch` continuam sendo a
 entrega de trabalho) e só roda quando a tradução está consolidada.

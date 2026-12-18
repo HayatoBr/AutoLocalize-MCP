@@ -4,10 +4,10 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-**Versão:** v0.33.2 · **30 tools MCP** · **108 testes** — os mesmos valores de
+**Versão:** v0.33.3 · **30 tools MCP** · **109 testes** — os mesmos valores de
 `package.json` e `STATUS.md`.
 
-- **30 tools MCP** (stdio) e **108 testes** locais que rodam **sem GPU**.
+- **30 tools MCP** (stdio) e **109 testes** locais que rodam **sem GPU**.
 - **Slot medido por chave na tabela de UI** (v0.31.4): `05_review/ui_width_allow.json`
   dá o `columns` medido na tela para o rótulo cujo original en é mais curto que a
   caixa real (`Hard` → `Difícil` no menu de dificuldade); o scanner
@@ -237,7 +237,7 @@ reaproveita essas traduções e só manda ao Ollama o que ainda não existe.
 npm install
 # dependências Python do pipeline (PIL, OCR, download de modelos)
 tools\env\Scripts\python.exe -m pip install -r requirements.txt
-npm test      # 108 testes, sem GPU e sem ComfyUI ativo
+npm test      # 109 testes, sem GPU e sem ComfyUI ativo
 npm start     # sobe o servidor MCP (stdio: Claude Desktop / app MCP)
 ```
 
@@ -668,7 +668,7 @@ fundo limpo do render (`degenerate_accepted: true`). Em qualquer outro caso
 (fundo claro/colorido, `ui_clean` ou texto residual de verdade) o bloqueio
 continua e a textura vai para `05_review/`.
 
-### Vídeo com legenda queimada — `translate_video` (v0.33.2, validada)
+### Vídeo com legenda queimada — `translate_video` (v0.33.3, validada)
 
 `translate_video(videoPath, projectSlug?, sourceLang?, roiBottomRatio?, subvideoLength?, inpaintEngine?, videoMode?, fontSize?, dryRun?)`
 tira a legenda queimada de `.mp4/.webm/.mkv/.bik/.unt` e coloca a nova em PT-BR
@@ -698,8 +698,16 @@ tarja aparece, para cobrir o inglês inteiro mesmo no fade). **Regra fundamental
 zero resquício da legenda original — `validate_band_coverage` confere que a bbox
 original fica inteira dentro da tarja em todo cue antes de renderizar e aborta o
 lote se alguma tarja deixaria o texto antigo de fora (`originalCovered: true` no
-`inpaint_report.json`). Tool validada no vídeo real de 35 s (10 tarjas, 732
-frames, transições e amostras sem nenhum inglês visível). Roda em **CPU** com Pillow + ffmpeg (sem CUDA, sem rede); a trava
+`inpaint_report.json`). **Verificador automático (v0.33.3):** `find_band_residuals`
+escolhe os frames de transição/fade (`transition_fade_frames`: pontas do fade,
+começo/fim do bloco e vizinhos), passa o detector de texto do PaddleOCR na faixa
+inferior e acusa qualquer caixa que não fique inteira dentro de uma tarja ativa
+(caixas altas demais de nuvem/corte são descartadas); o pipeline aborta antes do
+render se houver resquício e grava `residualChecked`/`residualHits` no relatório.
+O mesmo teste roda avulso em `python scripts/video/check_band_residual.py
+--work-dir <video_work>` (gera `residual_report.json`; saída 1 se houver hit).
+Tool validada no vídeo real de 35 s (10 tarjas, 732 frames, transições e amostras
+sem nenhum inglês visível; teste 109). Roda em **CPU** com Pillow + ffmpeg (sem CUDA, sem rede); a trava
 `cuda_info` só vale para `lama`/`propainter`. `inpaint_report.json` grava
 `engine: "band"`, nº de blocos/cues, tempos e a geometria de cada tarja.
 **Motor legado `inpaintEngine: "lama"`**: inpainting **só nos segmentos com
@@ -903,7 +911,7 @@ sair. Sem `tools/env`, cai para `pythonw` do PATH.
 
 ## Testes
 
-`npm test` roda **108 testes** sem GPU, sem ComfyUI ativo e sem rede. Cobrem:
+`npm test` roda **109 testes** sem GPU, sem ComfyUI ativo e sem rede. Cobrem:
 estrutura/metadados de projeto, `init_project`/`select_project`/`list_projects`,
 isolamento total entre dois projetos, `detect_engine` registrando `project.json`,
 `validate_patch` alimentando `05_review/`, memória de tradução (sha1 e chave

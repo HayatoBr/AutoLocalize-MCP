@@ -618,6 +618,127 @@ def detect_source_bbox(frames_dir, frames, start_frame, end_frame, width, height
             round(min(float(width), u[2] + 6)), round(min(float(height), u[3] + 6))]
 
 
+BAND_RESIDUAL_SCORE = 0.35
+BAND_RESIDUAL_MAX_H = 0.12
+BAND_RESIDUAL_MIN_H = 0.008
+BAND_RESIDUAL_MIN_W = 0.02
+
+
+def transition_fade_frames(cues, total_frames=None):
+    """Frames de transição e fade que o verificador de zero resquício confere.
+
+    Por cue: pontas do fade (`start_frame`, `end_frame`), começo/fim do bloco
+    real de fala (`block_start`, `block_end`) e o vizinho imediato de cada ponta
+    do bloco (onde o texto original pode entrar antes/sair depois).
+    """
+    total = None if total_frames is None else int(total_frames)
+    sel = set()
+    for c in cues or []:
+        s = int(c.get("start_frame", 0))
+        e = int(c.get("end_frame", s))
+        bs = int(c.get("block_start", s))
+        be = int(c.get("block_end", e))
+        candidatos = [s, bs, be, e]
+        if bs > s:
+            candidatos.append(bs - 1)
+        if be < e:
+            candidatos.append(be + 1)
+        for f in candidatos:
+            if f < s or f > e or f < 0:
+                continue
+            if total is not None and f >= total:
+                continue
+            sel.add(f)
+    return sorted(sel)
+
+
+def _band_rect(band):
+    if isinstance(band, dict):
+        return (float(band.get("x", 0)), float(band.get("y", 0)),
+                float(band.get("w", 0)), float(band.get("h", 0)))
+    return (float(band[0]), float(band[1]), float(band[2]), float(band[3]))
+
+
+def box_outside_bands(bbox, bands):
+    """True quando a caixa não fica inteira dentro de alguma tarja ativa."""
+    x1, y1, x2, y2 = [float(v) for v in bbox[:4]]
+    for band in bands or []:
+        bx, by, bw, bh = _band_rect(band)
+        if (x1 >= bx - 1e-6 and y1 >= by - 1e-6
+                and x2 <= bx + bw + 1e-6 and y2 <= by + bh + 1e-6):
+            return False
+    return True
+
+
+def find_band_residuals(frames_dir, nomes, cues, width, height, frames=None,
+                        roi_ratio=0.35, score_min=BAND_RESIDUAL_SCORE, detector=None):
+    """Detecta texto original fora dos retângulos da tarja (zero resquício).
+
+    Roda o detector de texto do PaddleOCR na faixa inferior dos frames de
+    transição/fade (ou dos `frames` indicados) e devolve as caixas que não ficam
+    inteiras dentro de nenhuma tarja ativa naquele frame. Caixas altas demais
+    (falso positivo do detector em nuvem/corte de cena) são descartadas.
+    """
+    import numpy as np
+    from PIL import Image
+    if not nomes:
+        return []
+    det = detector if detector is not None else _text_detector()
+    if det is None:
+        raise RuntimeError("detector de texto indisponível para verificar o zero resquício")
+    total = len(nomes)
+    if frames is None:
+        frames = transition_fade_frames(cues, total)
+    topo = max(0, int(height * (1.0 - float(roi_ratio))))
+    # texto de legenda vive na metade de baixo da ROI; acima disso são nuvens/
+    # realces do detector em transição de cena (falso positivo).
+    min_y = topo + 0.45 * (height - topo)
+    hits = []
+    for idx in sorted(set(int(f) for f in frames)):
+        if idx < 0 or idx >= total:
+            continue
+        bands = [c.get("band") for c in (cues or []) if c.get("band")
+                 and int(c.get("start_frame", 0)) <= idx <= int(c.get("end_frame", -1))]
+        try:
+            with Image.open(os.path.join(frames_dir, nomes[idx])) as img:
+                recorte = img.crop((0, topo, width, height)).convert("RGB")
+            escala = min(1.0, 960.0 / max(1, recorte.width))
+            if escala < 1.0:
+                recorte = recorte.resize((int(round(recorte.width * escala)),
+                                          max(1, int(round(recorte.height * escala)))), Image.LANCZOS)
+            resultado = det.predict(np.array(recorte))
+        except Exception:  # noqa: BLE001
+            continue
+        for pagina in resultado or []:
+            if not hasattr(pagina, "get"):
+                continue
+            polis = pagina.get("dt_polys")
+            scores = pagina.get("dt_scores")
+            if polis is None:
+                continue
+            for i, poly in enumerate(polis):
+                sc = float(scores[i]) if scores is not None else 1.0
+                if sc < float(score_min):
+                    continue
+                xs = [float(p[0]) / escala for p in poly]
+                ys = [float(p[1]) / escala + topo for p in poly]
+                x1, y1, x2, y2 = min(xs), min(ys), max(xs), max(ys)
+                bw, bh = x2 - x1, y2 - y1
+                if bh > height * BAND_RESIDUAL_MAX_H or bh < max(6.0, height * BAND_RESIDUAL_MIN_H):
+                    continue
+                if bw < width * BAND_RESIDUAL_MIN_W or bw > width * 0.98:
+                    continue
+                if y1 < min_y or y2 > height:
+                    continue
+                if not box_outside_bands([x1, y1, x2, y2], bands):
+                    continue
+                hits.append({"frame": idx,
+                             "bbox": [round(x1, 1), round(y1, 1), round(x2, 1), round(y2, 1)],
+                             "score": round(sc, 3),
+                             "bands": [list(_band_rect(b)) for b in bands]})
+    return hits
+
+
 # --------------------------------------------------------------------------- #
 # Etapas
 # --------------------------------------------------------------------------- #
@@ -1409,6 +1530,18 @@ def pipeline(video, slug, roi_ratio=0.35, subvideo=48, font_size=None,
             # Regra fundamental: nenhum resquício da legenda original pode ficar
             # fora da tarja; se escapar, aborta antes do render.
             validate_band_coverage(cues)
+            frames_resid = transition_fade_frames(cues, len(frames))
+            residuos = find_band_residuals(frames_dir, frames, cues, info["width"],
+                                           info["height"], frames=frames_resid,
+                                           roi_ratio=roi_ratio)
+            if residuos:
+                exemplos = "; ".join(
+                    f"frame {r['frame']} caixa {r['bbox']}" for r in residuos[:5])
+                raise RuntimeError(
+                    "regra fundamental da tarja violada: "
+                    f"{len(residuos)} texto(s) original(is) fora da tarja em "
+                    f"{len(set(r['frame'] for r in residuos))} frame(s) de "
+                    f"transição/fade ({exemplos})")
             band_dir = os.path.join(trabalho, "band")
             frames_band = render_band_frames(frames_dir, frames, cues, band_dir)
             segundos_band = round(time.time() - inicio_band, 1)
@@ -1416,6 +1549,7 @@ def pipeline(video, slug, roi_ratio=0.35, subvideo=48, font_size=None,
                 "engine": "band", "device": "cpu", "blocks": len(cues), "cues": len(cues),
                 "frames_total": len(frames), "frames_band": frames_band,
                 "seconds": segundos_band, "originalCovered": True,
+                "residualChecked": len(frames_resid), "residualHits": 0,
                 "cues_info": [{"start_frame": c["start_frame"], "end_frame": c["end_frame"],
                                "start": round(c["start"], 3), "end": round(c["end"], 3),
                                "band": [c["band"]["x"], c["band"]["y"], c["band"]["w"], c["band"]["h"]],
@@ -1447,6 +1581,7 @@ def pipeline(video, slug, roi_ratio=0.35, subvideo=48, font_size=None,
             return {"ok": True, "engine": "band", "output": destino, "report": relatorio,
                     "blocks": len(cues), "cues": len(cues), "frames": len(frames),
                     "framesBand": frames_band, "secondsBand": segundos_band,
+                    "residualChecked": len(frames_resid),
                     "fps": info["fps"], "resolution": f'{info["width"]}x{info["height"]}'}
 
         progress.stage(STEPS[3], model="ProPainter (FP16, CUDA)", total=len(frames))

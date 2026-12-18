@@ -5,7 +5,23 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.33.2 · 30 tools · 108/108 testes**.
+> Atual: **v0.33.3 · 30 tools · 109/109 testes**.
+
+## ✅ Teste automático de zero resquício da legenda fora da tarja (v0.33.3, 30 tools, 109 testes)
+
+`transition_fade_frames(cues)` escolhe as pontas do fade (`start_frame`,
+`end_frame`), o começo/fim do bloco real (`block_start`, `block_end`) e os
+vizinhos das transições; `find_band_residuals` roda o detector de texto do
+PaddleOCR na faixa inferior desses frames e devolve qualquer caixa que não fique
+inteira dentro de uma tarja ativa (falsos positivos altos de nuvem/corte de cena
+são descartados por geometria: altura 0,8–12% da altura, largura ≥2% da largura,
+score ≥0,35 e começo na metade de baixo da ROI). O pipeline roda esse verificador antes do render e **aborta** se
+houver resquício, gravando `residualChecked`/`residualHits` no
+`inpaint_report.json`; `scripts/video/check_band_residual.py --work-dir` repete a
+conferência num trabalho já existente e grava `residual_report.json` (saída 1 se
+houver hit). Teste 109 valida seleção, contenção e detecção real com PaddleOCR em
+frames sintéticos (texto coberto, texto fora e fade a 35% de opacidade); 109/109.
+Rodado também no vídeo validado de 35 s: 0 resquícios fora das tarjas.
 
 ## ✅ `translate_video` validada: zero resquício da legenda original é regra fundamental (v0.33.2, 30 tools, 108 testes)
 

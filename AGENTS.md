@@ -671,7 +671,7 @@ e apagava os originais, v0.23.3). Jogo já traduzido: com backup anterior o
     dono só. Teste 107 roda o `--selftest` do injetor (cabe, overflow recusado,
     build repetido idempotente, extração acha o slot).
 
-19f. **Vídeo com legenda queimada — `translate_video` (v0.33.2, 30ª tool; tarja opaca `band` padrão, validada).**
+19f. **Vídeo com legenda queimada — `translate_video` (v0.33.3, 30ª tool; tarja opaca `band` padrão, validada).**
     `.mp4/.webm/.mkv/.bik/.unt` que trazem a legenda "assada" na imagem não passam
     por nenhuma superfície de texto (`.unt` é o vídeo do jogo: contêiner ASF com
     WMV3/WMA, igual a `.asf`/`.wmv`); a tool chama `scripts/video/video_pipeline.py`, que
@@ -728,6 +728,20 @@ e apagava os originais, v0.23.3). Jogo já traduzido: com backup anterior o
       94% da largura e 34% da altura (limites da própria tarja, sempre cobertos) e
       `inpaint_report.json` grava `originalCovered: true`. Conferido no vídeo de
       35 s (10 tarjas, 732 frames, transições e amostras sem inglês visível).
+      **Verificação automática (v0.33.3):** `transition_fade_frames(cues)` pega as
+      pontas do fade (`start_frame`/`end_frame`), o começo/fim do bloco real
+      (`block_start`/`block_end`) e o vizinho de cada transição;
+      `find_band_residuals` roda o detector de texto do PaddleOCR na faixa
+      inferior desses frames e acusa toda caixa que não fique inteira dentro de
+      uma tarja ativa (altura 0,8–12% da altura, largura ≥2% da largura, score
+      ≥0,35 e começo na metade de baixo da ROI; o filtro descarta caixas altas e
+      realces de nuvem/corte de cena). O pipeline
+      roda esse verificador **antes do render** e aborta se houver resquício,
+      gravando `residualChecked`/`residualHits` no `inpaint_report.json`.
+      `scripts/video/check_band_residual.py --work-dir <video_work>` repete a
+      conferência num trabalho existente (grava `residual_report.json`, saída 1
+      se houver hit); `--self-test` (teste 109) usa frames sintéticos com texto
+      coberto, texto fora e fade a 35% de opacidade no detector real.
       `render_band_frames` desenha com Pillow e copia os frames sem fala; o render
       é ffmpeg/libx264 sem `.ass`.
       Roda em **CPU**; `needs_cuda` só aciona `cuda_info` para `lama`/`propainter`.

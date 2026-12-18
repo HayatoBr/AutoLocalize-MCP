@@ -3481,7 +3481,7 @@ makeNsisFixture();
   assert(/inpaintEngine: z\.enum\(\["band", "lama", "propainter"\]\)/.test(fonte),
     "schema de translate_video sem band/lama/propainter");
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  assert.strictEqual(pkg.version, "0.33.2", pkg.version);
+  assert.strictEqual(pkg.version, "0.33.3", pkg.version);
   assert(/block_start/.test(pyVideo) && /block_end/.test(pyVideo),
     "band_cues sem corte no fim real do bloco (fade antecipado sobre texto antigo)");
   assert(/def validate_band_coverage\(/.test(pyVideo)
@@ -3491,6 +3491,32 @@ makeNsisFixture();
   ok("translate_video: tarja opaca (band) padrão sem GPU, OCR agrupado, .ass com acentos/quebra e 30 tools registradas");
 }
 
-const TOTAL = 108;
+// 109. translate_video (band): nenhum texto original fora da tarja nos frames
+// de transição/fade — detector PaddleOCR + geometria (regra zero resquício),
+// travado no pipeline antes do render e verificável em work-dir real.
+{
+  const py = pythonBin();
+  assert(py, "python necessario para o selftest de zero residuo do video");
+  const r = spawnSyncCore(py, [...(py === "py" ? ["-3"] : []),
+    path.join(root, "scripts", "video", "check_band_residual.py"), "--self-test"],
+  { encoding: "utf8", cwd: root });
+  assert.strictEqual(r.status, 0, (r.stderr || r.stdout || "").slice(0, 800));
+  const st = JSON.parse((r.stdout || "").trim().split("\n").pop());
+  assert(st.ok === true && st.checks >= 3 && st.hits === 2, JSON.stringify(st));
+  const pyVideo = fs.readFileSync(path.join(root, "scripts", "video", "video_pipeline.py"), "utf8");
+  assert(/def transition_fade_frames\(/.test(pyVideo) && /def find_band_residuals\(/.test(pyVideo)
+    && /def box_outside_bands\(/.test(pyVideo),
+    "pipeline sem verificador de texto original fora da tarja");
+  assert(/find_band_residuals\(frames_dir, frames, cues/.test(pyVideo)
+    && /residualHits/.test(pyVideo) && /residualChecked/.test(pyVideo),
+    "band nao chama o verificador de zero residuo antes do render");
+  assert(fs.existsSync(path.join(root, "scripts", "video", "check_band_residual.py")),
+    "check_band_residual.py ausente");
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+  assert.strictEqual(pkg.version, "0.33.3", pkg.version);
+  ok("translate_video: zero resquício da legenda original fora da tarja nos frames de transição/fade");
+}
+
+const TOTAL = 109;
 assert.strictEqual(pass, TOTAL, `esperava ${TOTAL} testes, rodei ${pass}`);
 console.log(`\n${pass}/${TOTAL} testes passaram.`);

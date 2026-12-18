@@ -6,6 +6,20 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.33.3:** **Teste automático de zero resquício da legenda original fora da
+`band` nos frames de transição/fade.** Em `scripts/video/video_pipeline.py`,
+`transition_fade_frames` escolhe as pontas do fade, começo/fim do bloco e
+vizinhos de transição; `find_band_residuals` roda o detector de texto do
+PaddleOCR na faixa inferior desses frames e devolve caixas que não ficam
+inteiras dentro de uma tarja ativa (falsos positivos altos de nuvem/corte de
+cena saem pelo filtro de geometria: altura 0,8–12% da altura, largura ≥2% da
+largura, score ≥0,35 e começo na metade de baixo da ROI). O pipeline confere antes do render, **aborta** se houver
+resquício e grava `residualChecked`/`residualHits` no `inpaint_report.json`.
+Novo `scripts/video/check_band_residual.py --work-dir <video_work>` grava
+`residual_report.json` e sai com 1 se achar texto fora; `--self-test` usa frames
+sintéticos (texto coberto, texto fora e fade a 35%) com o detector real e é o
+novo teste 109 (109/109). Rodado no vídeo validado de 35 s: 0 resquícios.
+
 **v0.33.2:** **`translate_video` validada; zero resquício da legenda original vira
 regra fundamental.** Aprovada no vídeo de 35 s (10 tarjas, 732 frames, nenhum
 resquício da legenda original nas transições nem nas amostras). Em
