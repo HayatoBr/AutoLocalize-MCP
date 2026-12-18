@@ -4,7 +4,7 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-**Versão:** v0.33.3 · **30 tools MCP** · **109 testes** — os mesmos valores de
+**Versão:** v0.33.4 · **30 tools MCP** · **109 testes** — os mesmos valores de
 `package.json` e `STATUS.md`.
 
 - **30 tools MCP** (stdio) e **109 testes** locais que rodam **sem GPU**.
@@ -668,7 +668,7 @@ fundo limpo do render (`degenerate_accepted: true`). Em qualquer outro caso
 (fundo claro/colorido, `ui_clean` ou texto residual de verdade) o bloqueio
 continua e a textura vai para `05_review/`.
 
-### Vídeo com legenda queimada — `translate_video` (v0.33.3, validada)
+### Vídeo com legenda queimada — `translate_video` (v0.33.4, validada)
 
 `translate_video(videoPath, projectSlug?, sourceLang?, roiBottomRatio?, subvideoLength?, inpaintEngine?, videoMode?, fontSize?, dryRun?)`
 tira a legenda queimada de `.mp4/.webm/.mkv/.bik/.unt` e coloca a nova em PT-BR
@@ -683,26 +683,31 @@ duas linhas da mesma legenda viram uma fala só e o mesmo texto partido por uma
 pausa curta de OCR (`merge_split_blocks`) também —, tradução pelo pipeline
 híbrido do projeto (`unity-translate.py --map`, `--types ""`) e a troca da
 legenda.
-**Motor padrão: tarja opaca (`inpaintEngine: "band"`, v0.33.0; ajustada na v0.33.1 e validada na v0.33.2)** — retângulo
+**Motor padrão: tarja opaca (`inpaintEngine: "band"`, v0.33.0; ajustada na v0.33.1, validada na v0.33.2 e alinhada aos runs reais na v0.33.4)** — retângulo
 opaco `#0A0A0C` com canto arredondado (12 px), filete branco a 10% e texto
 PT-BR branco centralizado (Segoe UI 46 px proporcionais à altura; `～`, `─`,
 `\N` e controles são higienizados por `band_clean_text`). A tarja cobre a bbox
 do texto original com folga moderada (25 px lateral e 14 px vertical a 1080p,
 `band_layout`), fica centralizada nela e limitada a 94% da largura
-e 34% da altura; os cues ganham margem de fade de `BAND_PAD` (6 frames) e nunca
-se sobrepõem (`band_cues`): em falas coladas o cue anterior vai até o fim do
-bloco e o próximo só entra no começo do bloco seguinte, então a tarja nova não
-nasce antes sobre o texto antigo. Com `--reuse-ass` a bbox do texto original vem
-de `detect_source_bbox` (detector do PaddleOCR em amostras dos frames em que a
-tarja aparece, para cobrir o inglês inteiro mesmo no fade). **Regra fundamental:**
+e 34% da altura. Os tempos da tarja vêm dos **runs reais da legenda original**
+(`band_cues` usa `start_frame`/`end_frame` exatos, com `pad=0`; `BAND_PAD` só é
+fallback quando o run não pôde ser medido) e nunca se sobrepõem: em falas
+coladas o cue anterior vai até o fim do bloco e o próximo só entra no começo do
+bloco seguinte; o vão entre falas fica sem tarja. Com `--reuse-ass`,
+`detect_source_run` acha a bbox do texto original com o detector do PaddleOCR e
+rastreia o mesmo padrão de glifos (top-hat + `matchTemplate`) para trás e para
+frente, parando quando o texto some; a janela e a bbox da tarja saem desse run
+real (`timing: "source_runs"` no relatório), sem depender do offset do `.ass`.
+Se o run não puder ser medido, cai para `detect_source_bbox` + `BAND_PAD`. **Regra fundamental:**
 zero resquício da legenda original — `validate_band_coverage` confere que a bbox
 original fica inteira dentro da tarja em todo cue antes de renderizar e aborta o
 lote se alguma tarja deixaria o texto antigo de fora (`originalCovered: true` no
 `inpaint_report.json`). **Verificador automático (v0.33.3):** `find_band_residuals`
 escolhe os frames de transição/fade (`transition_fade_frames`: pontas do fade,
-começo/fim do bloco e vizinhos), passa o detector de texto do PaddleOCR na faixa
+começo/fim do bloco e vizinhos de dentro e de fora), passa o detector de texto do PaddleOCR na faixa
 inferior e acusa qualquer caixa que não fique inteira dentro de uma tarja ativa
-(caixas altas demais de nuvem/corte são descartadas); o pipeline aborta antes do
+(caixas altas demais de nuvem/corte e caixas estreitas/altas de silhueta são
+descartadas); o pipeline aborta antes do
 render se houver resquício e grava `residualChecked`/`residualHits` no relatório.
 O mesmo teste roda avulso em `python scripts/video/check_band_residual.py
 --work-dir <video_work>` (gera `residual_report.json`; saída 1 se houver hit).

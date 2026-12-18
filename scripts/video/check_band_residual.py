@@ -77,7 +77,7 @@ def self_test():
              "band": {"x": 0, "y": 0, "w": 10, "h": 10}},
             {"start_frame": 21, "end_frame": 30, "block_start": 21, "block_end": 30,
              "band": {"x": 0, "y": 0, "w": 10, "h": 10}}]
-    assert vp.transition_fade_frames(cues, 40) == [10, 11, 12, 18, 19, 20, 21, 30], \
+    assert vp.transition_fade_frames(cues, 40) == [9, 10, 11, 12, 18, 19, 20, 21, 30, 31], \
         vp.transition_fade_frames(cues, 40)
     assert vp.transition_fade_frames([], 100) == []
     checks += 1
@@ -109,23 +109,31 @@ def self_test():
             d.text((x, y), texto, font=font, fill=(255, 255, 255, int(255 * alpha)))
             return Image.alpha_composite(img, layer).convert("RGB")
 
-        nomes = ["0000.png", "0001.png", "0002.png"]
-        frame("One of the ten Divine Artifacts.", 1.0).save(os.path.join(frames_dir, nomes[0]))
+        nomes = ["0000.png", "0001.png", "0002.png", "0003.png", "0004.png"]
+        fundo.save(os.path.join(frames_dir, nomes[0]))
         frame("One of the ten Divine Artifacts.", 1.0).save(os.path.join(frames_dir, nomes[1]))
-        frame("It was broken but...", 0.35).save(os.path.join(frames_dir, nomes[2]))
+        frame("One of the ten Divine Artifacts.", 1.0).save(os.path.join(frames_dir, nomes[2]))
+        frame("One of the ten Divine Artifacts.", 0.35).save(os.path.join(frames_dir, nomes[3]))
+        fundo.save(os.path.join(frames_dir, nomes[4]))
         synth = [
-            {"start_frame": 0, "end_frame": 0, "block_start": 0, "block_end": 0,
-             "band": {"x": 560, "y": 880, "w": 800, "h": 100}},  # cobre o texto
-            {"start_frame": 1, "end_frame": 2, "block_start": 1, "block_end": 2,
+            {"start_frame": 1, "end_frame": 1, "block_start": 1, "block_end": 1,
+             "band": {"x": 460, "y": 880, "w": 1000, "h": 100}},  # cobre o texto
+            {"start_frame": 2, "end_frame": 3, "block_start": 2, "block_end": 3,
              "band": {"x": 40, "y": 880, "w": 120, "h": 100}},  # não cobre o texto
         ]
-        frames = vp.transition_fade_frames(synth, 3)
-        assert frames == [0, 1, 2], frames
+        frames = vp.transition_fade_frames(synth, 5)
+        assert frames == [0, 1, 2, 3, 4], frames
         hits = vp.find_band_residuals(frames_dir, nomes, synth, 1920, 1080, frames=frames)
-        assert all(h["frame"] != 0 for h in hits), hits
-        assert {h["frame"] for h in hits} == {1, 2}, hits
+        assert all(h["frame"] != 0 and h["frame"] != 1 and h["frame"] != 4 for h in hits), hits
+        assert {h["frame"] for h in hits} == {2, 3}, hits
         checks += 1
-        return {"ok": True, "checks": checks, "hits": len(hits)}
+        # tempos reais: bloco .ass com folga nas duas pontas (0..4) -> run 1..3
+        # (texto a 35% ainda faz parte do run; frames vazios 0 e 4 ficam fora)
+        run = vp.detect_source_run(frames_dir, nomes, 0, 4, 1920, 1080)
+        assert run and run["start_frame"] == 1 and run["end_frame"] == 3, run
+        assert run["bbox"][0] < 700 and run["bbox"][2] > 1200, run
+        checks += 1
+        return {"ok": True, "checks": checks, "hits": len(hits), "run": [run["start_frame"], run["end_frame"]]}
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

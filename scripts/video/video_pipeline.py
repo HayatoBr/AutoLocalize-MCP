@@ -52,7 +52,9 @@ BAND_FILL = (10, 10, 12)       # #0A0A0C opaco
 BAND_RADIUS = 12               # px de canto arredondado a 1080p
 BAND_BORDER_ALPHA = 0.10       # filete branco a 10% de opacidade
 BAND_FONT_RATIO = 46 / 1080.0  # Segoe UI 46 px a 1080p, proporcional à altura
-BAND_PAD = 6                   # frames de fade-in/fade-out nas pontas da fala
+BAND_PAD = 6                   # fallback: só quando não dá para medir o run real
+BAND_RUN_SCORE = 0.5           # correlação mínima do template de glifos do run real
+BAND_RUN_SEARCH = 24           # frames de busca além do bloco do OCR/.ass
 
 
 def steps_for(engine):
@@ -447,13 +449,14 @@ def validate_band_coverage(cues):
     return True
 
 
-def band_cues(blocos, total_frames, fps, width, height, font_size=None, pad=BAND_PAD):
-    """Converte as falas em cues da tarja: margem de fade e sem sobreposição.
+def band_cues(blocos, total_frames, fps, width, height, font_size=None, pad=0):
+    """Converte as falas em cues da tarja nos frames reais do run original.
 
-    Cada fala ganha `pad` frames antes/depois (cobre a legenda translúcida do
-    fade) e a tarja é dimensionada pela bbox original + texto PT-BR. Cue que
-    encostaria no seguinte é cortado no frame anterior ao começo dele; fala sem
-    texto ou fora do vídeo não cria tarja vazia.
+    Cada bloco já traz `start_frame`/`end_frame` do run real do texto original
+    (OCR ou `detect_source_run`); `pad` é só o fallback quando o run não pôde
+    ser medido. A tarja é dimensionada pela bbox original + texto PT-BR, não
+    cobre frames vazios (o vão entre falas fica sem tarja) e cues que se
+tocam são ajustados para não sobrepor.
     """
     fps = max(float(fps or 0), 1e-6)
     total = int(total_frames or 0)
@@ -638,13 +641,15 @@ def transition_fade_frames(cues, total_frames=None):
         e = int(c.get("end_frame", s))
         bs = int(c.get("block_start", s))
         be = int(c.get("block_end", e))
-        candidatos = [s, bs, be, e]
+        # inclui os vizinhos de fora (s-1/e+1) para pegar texto original que
+        # tenha começado antes ou continue depois da janela da tarja.
+        candidatos = [s - 1, s, e, e + 1]
         if bs > s:
-            candidatos.append(bs - 1)
+            candidatos.extend([bs - 1, bs])
         if be < e:
-            candidatos.append(be + 1)
+            candidatos.extend([be, be + 1])
         for f in candidatos:
-            if f < s or f > e or f < 0:
+            if f < 0:
                 continue
             if total is not None and f >= total:
                 continue
@@ -726,7 +731,9 @@ def find_band_residuals(frames_dir, nomes, cues, width, height, frames=None,
                 bw, bh = x2 - x1, y2 - y1
                 if bh > height * BAND_RESIDUAL_MAX_H or bh < max(6.0, height * BAND_RESIDUAL_MIN_H):
                     continue
-                if bw < width * BAND_RESIDUAL_MIN_W or bw > width * 0.98:
+                # legenda horizontal é larga: caixa quase quadrada/estreita é
+                # silhueta ou objeto do cenário (falso positivo do detector).
+                if bw < width * BAND_RESIDUAL_MIN_W or bw < bh * 1.2 or bw > width * 0.98:
                     continue
                 if y1 < min_y or y2 > height:
                     continue
@@ -737,6 +744,160 @@ def find_band_residuals(frames_dir, nomes, cues, width, height, frames=None,
                              "score": round(sc, 3),
                              "bands": [list(_band_rect(b)) for b in bands]})
     return hits
+
+
+def _glyph_tophat(gray, height):
+    """Top-hat que isola o traço claro do glifo (fundo preto/branco/nuvem)."""
+    import cv2
+    k = max(7, int(round(height * 0.014)) | 1)
+    return cv2.morphologyEx(gray, cv2.MORPH_TOPHAT,
+                            cv2.getStructuringElement(cv2.MORPH_RECT, (k, k)))
+
+
+def _load_gray(path):
+    """Frame em tons de cinza (OpenCV; fallback Pillow)."""
+    try:
+        import cv2
+        img = cv2.imread(path, cv2.IMREAD_GRAYSCALE)
+        if img is not None:
+            return img
+    except Exception:  # noqa: BLE001
+        pass
+    from PIL import Image
+    import numpy as np
+    with Image.open(path) as im:
+        return np.array(im.convert("L"))
+
+
+def _detect_subtitle_boxes(det, caminho, width, height, roi_ratio=0.35, score_min=0.5):
+    """Caixas de texto da faixa inferior de um frame (filtro de geometria)."""
+    import numpy as np
+    from PIL import Image
+    topo = max(0, int(height * (1.0 - float(roi_ratio))))
+    min_y = topo + 0.45 * (height - topo)
+    with Image.open(caminho) as img:
+        recorte = img.crop((0, topo, width, height)).convert("RGB")
+    escala = min(1.0, 960.0 / max(1, recorte.width))
+    if escala < 1.0:
+        recorte = recorte.resize((int(round(recorte.width * escala)),
+                                  max(1, int(round(recorte.height * escala)))), Image.LANCZOS)
+    resultado = det.predict(np.array(recorte))
+    caixas = []
+    for pagina in resultado or []:
+        if not hasattr(pagina, "get"):
+            continue
+        polis = pagina.get("dt_polys")
+        scores = pagina.get("dt_scores")
+        if polis is None:
+            continue
+        for i, poly in enumerate(polis):
+            sc = float(scores[i]) if scores is not None else 1.0
+            if sc < float(score_min):
+                continue
+            xs = [float(p[0]) / escala for p in poly]
+            ys = [float(p[1]) / escala + topo for p in poly]
+            x1, y1, x2, y2 = min(xs), min(ys), max(xs), max(ys)
+            bw, bh = x2 - x1, y2 - y1
+            if bh > height * BAND_RESIDUAL_MAX_H or bh < max(6.0, height * BAND_RESIDUAL_MIN_H):
+                continue
+            if bw < width * BAND_RESIDUAL_MIN_W or bw < bh * 1.2 or bw > width * 0.98:
+                continue
+            if y1 < min_y or y2 > height:
+                continue
+            caixas.append({"bbox": [x1, y1, x2, y2], "score": round(sc, 3)})
+    return caixas
+
+
+def detect_source_run(frames_dir, nomes, block_start, block_end, width, height,
+                      roi_ratio=0.35, detector=None, search=BAND_RUN_SEARCH,
+                      score_min=BAND_RUN_SCORE):
+    """Run real do texto original que contém o bloco (tempos exatos + bbox).
+
+    Acha a caixa da legenda num frame âncora com o detector do PaddleOCR e
+    rastreia o mesmo padrão de glifos (top-hat + matchTemplate) para trás e para
+    frente; para no primeiro frame em que o padrão some. Assim a tarja usa os
+    frames em que a legenda original existe de fato, sem depender do offset do
+    `.ass` nem de `BAND_PAD`, e não aparece em frames vazios.
+    """
+    import numpy as np
+    try:
+        import cv2
+    except Exception:  # noqa: BLE001
+        return None
+    total = len(nomes or [])
+    if total <= 0:
+        return None
+    bs = max(0, min(total - 1, int(block_start)))
+    be = max(bs, min(total - 1, int(block_end)))
+    det = detector if detector is not None else _text_detector()
+    if det is None:
+        return None
+    mid = (bs + be) // 2
+    boxes = []
+    anchor = mid
+    for cand in (mid, bs, be, mid - 3, mid + 3, mid - 6, mid + 6):
+        if cand < 0 or cand >= total:
+            continue
+        try:
+            boxes = _detect_subtitle_boxes(det, os.path.join(frames_dir, nomes[cand]),
+                                           width, height, roi_ratio, score_min=0.5)
+        except Exception:  # noqa: BLE001
+            boxes = []
+        if boxes:
+            anchor = cand
+            break
+    if not boxes:
+        return None
+    x1 = min(b["bbox"][0] for b in boxes)
+    y1 = min(b["bbox"][1] for b in boxes)
+    x2 = max(b["bbox"][2] for b in boxes)
+    y2 = max(b["bbox"][3] for b in boxes)
+    pad = 8
+    ix1 = max(0, int(x1) - pad)
+    iy1 = max(0, int(y1) - pad)
+    ix2 = min(int(width), int(x2) + pad)
+    iy2 = min(int(height), int(y2) + pad)
+    try:
+        gray = _load_gray(os.path.join(frames_dir, nomes[anchor]))
+        templ = _glyph_tophat(gray, height)[iy1:iy2, ix1:ix2].astype(np.float32)
+    except Exception:  # noqa: BLE001
+        return None
+    if templ.size == 0 or templ.shape[0] < 2 or templ.shape[1] < 2:
+        return None
+    mx, my = 30, 20
+    sx1 = max(0, ix1 - mx)
+    sy1 = max(0, iy1 - my)
+    sx2 = min(int(width), ix2 + mx)
+    sy2 = min(int(height), iy2 + my)
+
+    def presenca(idx):
+        try:
+            g = _load_gray(os.path.join(frames_dir, nomes[idx]))
+            patch = _glyph_tophat(g, height)[sy1:sy2, sx1:sx2].astype(np.float32)
+            if patch.shape[0] < templ.shape[0] or patch.shape[1] < templ.shape[1]:
+                return 0.0
+            return float(cv2.matchTemplate(patch, templ, cv2.TM_CCOEFF_NORMED).max())
+        except Exception:  # noqa: BLE001
+            return 0.0
+
+    lo = max(0, bs - int(search))
+    hi = min(total - 1, be + int(search))
+    inicio = fim = anchor
+    f = anchor - 1
+    while f >= lo and presenca(f) >= float(score_min):
+        inicio = f
+        f -= 1
+    f = anchor + 1
+    while f <= hi and presenca(f) >= float(score_min):
+        fim = f
+        f += 1
+    return {
+        "start_frame": inicio,
+        "end_frame": fim,
+        "bbox": [round(max(0.0, x1 - 6)), round(max(0.0, y1 - 6)),
+                 round(min(float(width), x2 + 6)), round(min(float(height), y2 + 6))],
+        "anchor_frame": anchor,
+    }
 
 
 # --------------------------------------------------------------------------- #
@@ -1513,20 +1674,34 @@ def pipeline(video, slug, roi_ratio=0.35, subvideo=48, font_size=None,
             # ---- tarja opaca (band): Pillow + ffmpeg, sem GPU e sem rede ----
             progress.stage(steps[3], model="tarja opaca (band)", total=len(frames))
             inicio_band = time.time()
-            cues = band_cues(blocos, len(frames), info["fps"], info["width"], info["height"],
-                             font_size=font_size)
+            pad_band = 0
+            alinhados = 0
             if reuse_ass:
-                # Sem OCR não há bbox do texto original: o detector mede a área
-                # da legenda nos frames em que a tarja realmente aparece (o fade
-                # pode pegar o resto da legenda anterior), para o inglês inteiro
-                # ficar coberto mesmo quando os tempos do .ass não batem exatos.
-                for c in cues:
-                    bbox = detect_source_bbox(frames_dir, frames, c["start_frame"],
-                                              c["end_frame"], info["width"],
-                                              info["height"], roi_ratio)
-                    c["source_bbox"] = [round(float(v), 1) for v in bbox]
-                    c["band"] = band_layout(c["text"], bbox, info["width"], info["height"],
-                                            font_size)
+                # O `.ass` só dá o texto PT-BR e tempos aproximados; a janela de
+                # cada tarja vem do run real do texto original no vídeo (template
+                # de glifos rastreado frame a frame), então não depende do offset
+                # do `.ass` nem de BAND_PAD e não aparece em frames vazios.
+                novos = []
+                for b in blocos:
+                    run = detect_source_run(frames_dir, frames, b["start_frame"],
+                                            b["end_frame"], info["width"], info["height"],
+                                            roi_ratio)
+                    nb = dict(b)
+                    if run:
+                        nb["start_frame"] = run["start_frame"]
+                        nb["end_frame"] = run["end_frame"]
+                        nb["bbox"] = run["bbox"]
+                        nb["frames"] = run["end_frame"] - run["start_frame"] + 1
+                        alinhados += 1
+                    else:
+                        nb["bbox"] = detect_source_bbox(frames_dir, frames, b["start_frame"],
+                                                        b["end_frame"], info["width"],
+                                                        info["height"], roi_ratio)
+                        pad_band = BAND_PAD  # fallback só sem run detectado
+                    novos.append(nb)
+                blocos = novos
+            cues = band_cues(blocos, len(frames), info["fps"], info["width"], info["height"],
+                             font_size=font_size, pad=pad_band)
             # Regra fundamental: nenhum resquício da legenda original pode ficar
             # fora da tarja; se escapar, aborta antes do render.
             validate_band_coverage(cues)
@@ -1550,6 +1725,9 @@ def pipeline(video, slug, roi_ratio=0.35, subvideo=48, font_size=None,
                 "frames_total": len(frames), "frames_band": frames_band,
                 "seconds": segundos_band, "originalCovered": True,
                 "residualChecked": len(frames_resid), "residualHits": 0,
+                "timing": ("source_runs" if reuse_ass and alinhados else
+                           ("fallback" if reuse_ass else "ocr_runs")),
+                "alignedBlocks": alinhados,
                 "cues_info": [{"start_frame": c["start_frame"], "end_frame": c["end_frame"],
                                "start": round(c["start"], 3), "end": round(c["end"], 3),
                                "band": [c["band"]["x"], c["band"]["y"], c["band"]["w"], c["band"]["h"]],
@@ -1794,13 +1972,23 @@ def self_test():
                     {"start_frame": 22, "end_frame": 30, "text": "B", "bbox": [800, 900, 1100, 950]}],
                    100, 24, 1920, 1080)
     assert len(bc) == 2 and bc[0]["end_frame"] < bc[1]["start_frame"], bc
-    assert bc[0]["start"] == (10 - BAND_PAD) / 24 and bc[0]["end"] <= bc[1]["start"], bc
+    # tempos vêm do run real: sem BAND_PAD nas pontas e vão entre falas fica vazio
+    assert bc[0]["start_frame"] == 10 and bc[0]["end_frame"] == 20, bc
+    assert bc[1]["start_frame"] == 22 and bc[1]["end_frame"] == 30, bc
+    assert bc[0]["start"] == 10 / 24 and bc[0]["end"] <= bc[1]["start"], bc
+    bcg = band_cues([{"start_frame": 10, "end_frame": 20, "text": "A", "bbox": None},
+                     {"start_frame": 25, "end_frame": 30, "text": "B", "bbox": None}],
+                    100, 24, 1920, 1080)
+    assert bcg[0]["end_frame"] == 20 and bcg[1]["start_frame"] == 25, bcg
     # falas coladas: a tarja anterior fica até o fim do bloco dela e a próxima só
-    # entra no começo do bloco seguinte (não no fade antecipado sobre o texto antigo)
+    # entra no começo do bloco seguinte (sem sobreposição)
     bcj = band_cues([{"start_frame": 10, "end_frame": 20, "text": "A", "bbox": None},
                      {"start_frame": 21, "end_frame": 30, "text": "B", "bbox": None}],
                     100, 24, 1920, 1080)
     assert bcj[0]["end_frame"] == 20 and bcj[1]["start_frame"] == 21, bcj
+    bcp = band_cues([{"start_frame": 10, "end_frame": 20, "text": "A", "bbox": None}],
+                    100, 24, 1920, 1080, pad=BAND_PAD)
+    assert bcp[0]["start_frame"] == 4 and bcp[0]["end_frame"] == 26, bcp  # fallback opcional
     assert len(band_cues([{"start_frame": 500, "end_frame": 520, "text": "Fora", "bbox": None}],
                          840, 24, 1920, 1080)) == 1  # clampado para o último frame
     assert len(band_cues([{"start_frame": 900, "end_frame": 920, "text": "Depois", "bbox": None}],
@@ -1815,13 +2003,16 @@ def self_test():
             _Image.new("RGB", (320, 240), (200, 200, 200)).save(os.path.join(origem_b, nome))
         cues_b = band_cues([{"start_frame": 4, "end_frame": 6, "text": "Fala de teste", "bbox": None}],
                            12, 24, 320, 240)
-        assert len(cues_b) == 1 and cues_b[0]["start_frame"] == 0 and cues_b[0]["end_frame"] == 11, cues_b
+        assert len(cues_b) == 1 and cues_b[0]["start_frame"] == 4 and cues_b[0]["end_frame"] == 6, cues_b
         n_b = render_band_frames(origem_b, nomes_b, cues_b, saida_b)
-        assert n_b == 12, n_b
+        assert n_b == 3, n_b  # só os frames reais do run, sem tarja em frame vazio
         b_b = cues_b[0]["band"]
         px = _Image.open(os.path.join(saida_b, "0006.png")).convert("RGB").getpixel(
             (b_b["x"] + b_b["w"] // 2, b_b["y"] + 2))
         assert px == BAND_FILL, px
+        px3 = _Image.open(os.path.join(saida_b, "0003.png")).convert("RGB").getpixel(
+            (b_b["x"] + b_b["w"] // 2, b_b["y"] + 2))
+        assert px3 == (200, 200, 200), px3
     finally:
         shutil.rmtree(temp_band, ignore_errors=True)
     return {"ok": True, "checks": 16, "blocks": len(blocos), "engine": DEFAULT_INPAINT_ENGINE}

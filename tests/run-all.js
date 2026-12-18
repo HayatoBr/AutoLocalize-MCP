@@ -3461,6 +3461,10 @@ makeNsisFixture();
   assert(/def needs_cuda\(/.test(pyVideo) && /if not needs_cuda\(inpaint_engine\)/.test(pyVideo),
     "band não pode depender de cuda_info (trava só para lama/propainter)");
   assert(/def detect_source_bbox\(/.test(pyVideo), "band sem bbox do texto original no --reuse-ass");
+  assert(/def detect_source_run\(/.test(pyVideo) && /matchTemplate/.test(pyVideo),
+    "band sem alinhamento aos runs reais da legenda original");
+  assert(/def band_cues\([^)]*pad=0\)/.test(pyVideo),
+    "band_cues nao pode depender de BAND_PAD nas pontas (tempos vem do run real)");
   assert(/ocr_step=1/.test(pyVideo) && /default=1\)/.test(pyVideo),
     "pipeline sem OCR a cada frame (step 1)");
   // inpainting só nos segmentos com legenda, em ROI recortada, e nunca em CPU
@@ -3481,7 +3485,7 @@ makeNsisFixture();
   assert(/inpaintEngine: z\.enum\(\["band", "lama", "propainter"\]\)/.test(fonte),
     "schema de translate_video sem band/lama/propainter");
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  assert.strictEqual(pkg.version, "0.33.3", pkg.version);
+  assert.strictEqual(pkg.version, "0.33.4", pkg.version);
   assert(/block_start/.test(pyVideo) && /block_end/.test(pyVideo),
     "band_cues sem corte no fim real do bloco (fade antecipado sobre texto antigo)");
   assert(/def validate_band_coverage\(/.test(pyVideo)
@@ -3503,6 +3507,7 @@ makeNsisFixture();
   assert.strictEqual(r.status, 0, (r.stderr || r.stdout || "").slice(0, 800));
   const st = JSON.parse((r.stdout || "").trim().split("\n").pop());
   assert(st.ok === true && st.checks >= 3 && st.hits === 2, JSON.stringify(st));
+  assert(Array.isArray(st.run) && st.run[0] === 1 && st.run[1] === 3, JSON.stringify(st));
   const pyVideo = fs.readFileSync(path.join(root, "scripts", "video", "video_pipeline.py"), "utf8");
   assert(/def transition_fade_frames\(/.test(pyVideo) && /def find_band_residuals\(/.test(pyVideo)
     && /def box_outside_bands\(/.test(pyVideo),
@@ -3512,8 +3517,10 @@ makeNsisFixture();
     "band nao chama o verificador de zero residuo antes do render");
   assert(fs.existsSync(path.join(root, "scripts", "video", "check_band_residual.py")),
     "check_band_residual.py ausente");
+  assert(/def detect_source_run\(/.test(pyVideo) && /timing/.test(pyVideo),
+    "pipeline sem alinhamento da tarja aos runs reais da legenda original");
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  assert.strictEqual(pkg.version, "0.33.3", pkg.version);
+  assert.strictEqual(pkg.version, "0.33.4", pkg.version);
   ok("translate_video: zero resquício da legenda original fora da tarja nos frames de transição/fade");
 }
 

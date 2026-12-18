@@ -6,6 +6,22 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.33.4:** **Tarja alinhada aos runs reais da legenda original.** Em
+`scripts/video/video_pipeline.py`, novo `detect_source_run` acha a caixa do texto
+original num frame âncora com o detector do PaddleOCR e rastreia o mesmo padrão
+de glifos (top-hat + `matchTemplate`, correlação ≥0,5) para trás e para frente,
+parando no primeiro frame em que o texto some. Em `--reuse-ass`, cada bloco passa
+a usar `start_frame`/`end_frame` reais do run e a bbox medida nele; `band_cues`
+usa `pad=0` por padrão (sem `BAND_PAD` nas pontas), então o vão entre falas fica
+sem tarja e não há sobreposição. `BAND_PAD` fica só como fallback quando o run
+não pode ser medido (`timing: "fallback"`); o relatório grava
+`timing`/`alignedBlocks`. `transition_fade_frames` passa a incluir também os
+vizinhos de fora (`s-1`/`e+1`) do run; o filtro de geometria do detector
+descarta caixas estreitas/altas (`largura < 1,2× altura`, ex.: silhueta do
+cenário no frame 589 do vídeo real). Teste 109 valida o run real com detector
+real em frames sintéticos (bloco 0..4 → run 1..3, fade a 35% incluído, frames
+vazios fora) e o self-test confirma tarja só nos frames reais; 109/109.
+
 **v0.33.3:** **Teste automático de zero resquício da legenda original fora da
 `band` nos frames de transição/fade.** Em `scripts/video/video_pipeline.py`,
 `transition_fade_frames` escolhe as pontas do fade, começo/fim do bloco e

@@ -671,7 +671,7 @@ e apagava os originais, v0.23.3). Jogo já traduzido: com backup anterior o
     dono só. Teste 107 roda o `--selftest` do injetor (cabe, overflow recusado,
     build repetido idempotente, extração acha o slot).
 
-19f. **Vídeo com legenda queimada — `translate_video` (v0.33.3, 30ª tool; tarja opaca `band` padrão, validada).**
+19f. **Vídeo com legenda queimada — `translate_video` (v0.33.4, 30ª tool; tarja opaca `band` padrão, validada).**
     `.mp4/.webm/.mkv/.bik/.unt` que trazem a legenda "assada" na imagem não passam
     por nenhuma superfície de texto (`.unt` é o vídeo do jogo: contêiner ASF com
     WMV3/WMA, igual a `.asf`/`.wmv`); a tool chama `scripts/video/video_pipeline.py`, que
@@ -707,20 +707,25 @@ e apagava os originais, v0.23.3). Jogo já traduzido: com backup anterior o
       (`BAND_RADIUS`), filete branco a 10% (`BAND_BORDER_ALPHA`) e texto PT-BR
       branco centralizado em Segoe UI 46 px proporcionais à altura
       (`BAND_FONT_RATIO`). `band_clean_text` higieniza o que a fonte não desenha
-      (`\\N`, `～`→`~`, `─`→`-`, controles, largura zero). `band_cues` dá
-      margem de fade de `BAND_PAD` (6 frames) em cada ponta do bloco, usa os runs
-      reais de fala (sem tarja vazia), descarta fala fora do vídeo e corta o cue
-      para **não sobrepor** o seguinte: em falas coladas o cue anterior vai até
-      `block_end` e o próximo só entra em `block_start` (o fade antecipado da
-      tarja nova sobre o texto antigo ainda visível fazia o inglês largo vazar
-      dos lados; em falas com respiro o fade entra no vão). `band_layout` dimensiona a
+      (`\\N`, `～`→`~`, `─`→`-`, controles, largura zero). `band_cues` usa
+      **exatamente os frames do run real** de cada fala (`start_frame`/`end_frame`
+      do bloco, com `pad=0`; `BAND_PAD` de 6 frames só é fallback quando o run
+      real não pôde ser medido), não cobre o vão entre falas (nada de tarja em
+      frame vazio), descarta fala fora do vídeo e corta o cue para **não
+      sobrepor** o seguinte: em falas coladas o cue anterior vai até `block_end`
+      e o próximo só entra em `block_start`. A tarja segue o texto original no
+      tempo real, sem depender do offset do `.ass` nem de ajuste manual de tempos. `band_layout` dimensiona a
       tarja cobrindo a bbox original + folga enxuta (`0,55*fs` lateral e `0,30*fs`
       vertical: 25 px e 14 px a 1080p) e o texto PT-BR medido, centralizada na
       bbox, limitada a 94% da largura e 34% da altura (não vira faixa gigante).
-      Com `--reuse-ass` (sem OCR/bbox) `detect_source_bbox` mede a área do texto
-      original pelo detector do PaddleOCR em até 5 frames **em que a tarja
-      aparece** (`start_frame..end_frame`), não só no bloco da fala, para cobrir o
-      fade que pega o resto da legenda anterior ou o começo da seguinte.
+      Com `--reuse-ass` (sem OCR/bbox) `detect_source_run` acha a caixa do texto
+      original num frame âncora com o detector do PaddleOCR e rastreia o mesmo
+      padrão de glifos (top-hat + `matchTemplate`, correlação ≥0,5) para trás e
+      para frente, parando no primeiro frame em que o padrão some; o bloco passa a
+      usar os tempos reais do run (`timing: "source_runs"`, `alignedBlocks`) e a
+      bbox medida no run, então o vão entre falas fica sem tarja. Se o run não
+      puder ser medido, cai para `detect_source_bbox` + `BAND_PAD` (`timing:
+      "fallback"`).
       **Regra fundamental (v0.33.2, validada no vídeo real): zero resquício da
       legenda original.** `validate_band_coverage(cues)` confere que a bbox
       original de cada fala fica inteira dentro do retângulo da tarja antes do
@@ -728,20 +733,25 @@ e apagava os originais, v0.23.3). Jogo já traduzido: com backup anterior o
       94% da largura e 34% da altura (limites da própria tarja, sempre cobertos) e
       `inpaint_report.json` grava `originalCovered: true`. Conferido no vídeo de
       35 s (10 tarjas, 732 frames, transições e amostras sem inglês visível).
-      **Verificação automática (v0.33.3):** `transition_fade_frames(cues)` pega as
+      **Verificação automática (v0.33.3+):** `transition_fade_frames(cues)` pega as
       pontas do fade (`start_frame`/`end_frame`), o começo/fim do bloco real
-      (`block_start`/`block_end`) e o vizinho de cada transição;
+      (`block_start`/`block_end`) e os vizinhos de dentro e de fora de cada
+      transição (`s-1`/`e+1`), para pegar texto original que tenha ficado fora da
+      janela da tarja;
       `find_band_residuals` roda o detector de texto do PaddleOCR na faixa
       inferior desses frames e acusa toda caixa que não fique inteira dentro de
       uma tarja ativa (altura 0,8–12% da altura, largura ≥2% da largura, score
-      ≥0,35 e começo na metade de baixo da ROI; o filtro descarta caixas altas e
-      realces de nuvem/corte de cena). O pipeline
+      ≥0,35, largura ≥1,2× a altura (descarta silhueta/objeto estreito) e começo
+      na metade de baixo da ROI; o filtro descarta caixas altas e realces de
+      nuvem/corte de cena). O pipeline
       roda esse verificador **antes do render** e aborta se houver resquício,
       gravando `residualChecked`/`residualHits` no `inpaint_report.json`.
       `scripts/video/check_band_residual.py --work-dir <video_work>` repete a
       conferência num trabalho existente (grava `residual_report.json`, saída 1
       se houver hit); `--self-test` (teste 109) usa frames sintéticos com texto
-      coberto, texto fora e fade a 35% de opacidade no detector real.
+      coberto, texto fora, fade a 35% de opacidade e bloco com folga para
+      conferir que `detect_source_run` devolve só o run real (frames vazios de
+      fora ficam sem tarja).
       `render_band_frames` desenha com Pillow e copia os frames sem fala; o render
       é ffmpeg/libx264 sem `.ass`.
       Roda em **CPU**; `needs_cuda` só aciona `cuda_info` para `lama`/`propainter`.

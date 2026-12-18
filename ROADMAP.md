@@ -5,7 +5,24 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.33.3 · 30 tools · 109/109 testes**.
+> Atual: **v0.33.4 · 30 tools · 109/109 testes**.
+
+## ✅ Tarja alinhada aos runs reais da legenda original (v0.33.4, 30 tools, 109 testes)
+
+A tarja deixou de depender do offset do `.ass` + `BAND_PAD` para o tempo: em
+`--reuse-ass`, `detect_source_run` acha a bbox do texto original num frame âncora
+com o detector do PaddleOCR e rastreia o padrão de glifos (top-hat +
+`matchTemplate`, correlação ≥0,5) para trás e para frente, parando no primeiro
+frame em que o texto some. O bloco passa a usar `start_frame`/`end_frame` reais
+desse run e a bbox medida no run; `band_cues` usa `pad=0` por padrão, então o
+vão entre falas fica sem tarja e não há sobreposição. `BAND_PAD` só permanece
+como fallback quando o run não pode ser medido (`timing: "fallback"`), e o
+relatório grava `timing`/`alignedBlocks`. `transition_fade_frames` agora inclui
+os vizinhos de fora (`s-1`/`e+1`) para pegar texto que escape da janela; o
+filtro de geometria descarta caixas estreitas/altas (`largura < 1,2× altura`,
+silhueta do cenário no frame 589 do vídeo real). Teste
+109 valida o detector real, a cobertura e o run real (bloco com folga 0..4 →
+run 1..3 com fade a 35% incluído e frames vazios fora).
 
 ## ✅ Teste automático de zero resquício da legenda fora da tarja (v0.33.3, 30 tools, 109 testes)
 
