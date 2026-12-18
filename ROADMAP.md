@@ -5,7 +5,21 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.33.0 · 30 tools · 108/108 testes**.
+> Atual: **v0.33.1 · 30 tools · 108/108 testes**.
+
+## ✅ Tarja do vídeo: corte no fim real do bloco e tarja mais enxuta (v0.33.1, 30 tools, 108 testes)
+
+No teste do vídeo de 35 s, uma frase inglesa larga aparecia dos dois lados da
+tarja nova por 4 frames: em falas coladas o cue seguinte entrava 6 frames antes
+(no fade) e o anterior era cortado 6 frames antes do fim do próprio bloco.
+`band_cues` agora mantém o cue anterior até `block_end` e só inicia o próximo em
+`block_start`; a folga da tarja caiu de `0,85*fs`/`0,45*fs` para
+`0,55*fs`/`0,30*fs` (25 px lateral e 14 px vertical a 1080p), ainda cobrindo toda
+a bbox com margem. Com `--reuse-ass`, `detect_source_bbox` passa a medir a bbox
+nos frames em que a tarja realmente aparece (`start_frame..end_frame`), então o
+fade que pega o resto da fala anterior também fica coberto. Teste 108 cobre o
+corte em falas coladas e o self-test confirma 100%; vídeo de 35 s regerado e
+conferido nos frames de transição sem inglês visível.
 
 ## ✅ Vídeo por tarja opaca (`band`) — padrão do `translate_video` (v0.33.0, 30 tools, 108 testes)
 

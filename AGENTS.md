@@ -671,7 +671,7 @@ e apagava os originais, v0.23.3). Jogo já traduzido: com backup anterior o
     dono só. Teste 107 roda o `--selftest` do injetor (cabe, overflow recusado,
     build repetido idempotente, extração acha o slot).
 
-19f. **Vídeo com legenda queimada — `translate_video` (v0.33.0, 30ª tool; tarja opaca `band` padrão).**
+19f. **Vídeo com legenda queimada — `translate_video` (v0.33.1, 30ª tool; tarja opaca `band` padrão).**
     `.mp4/.webm/.mkv/.bik/.unt` que trazem a legenda "assada" na imagem não passam
     por nenhuma superfície de texto (`.unt` é o vídeo do jogo: contêiner ASF com
     WMV3/WMA, igual a `.asf`/`.wmv`); a tool chama `scripts/video/video_pipeline.py`, que
@@ -710,12 +710,19 @@ e apagava os originais, v0.23.3). Jogo já traduzido: com backup anterior o
       (`\\N`, `～`→`~`, `─`→`-`, controles, largura zero). `band_cues` dá
       margem de fade de `BAND_PAD` (6 frames) em cada ponta do bloco, usa os runs
       reais de fala (sem tarja vazia), descarta fala fora do vídeo e corta o cue
-      para **não sobrepor** o seguinte. `band_layout` dimensiona a tarja cobrindo a
-      bbox original + folga e o texto PT-BR medido, centralizada na bbox, limitada
-      a 94% da largura e 34% da altura (não vira faixa gigante). Com `--reuse-ass`
-      (sem OCR/bbox) `detect_source_bbox` mede a área do texto original pelo
-      detector do PaddleOCR em até 5 frames da fala. `render_band_frames` desenha
-      com Pillow e copia os frames sem fala; o render é ffmpeg/libx264 sem `.ass`.
+      para **não sobrepor** o seguinte: em falas coladas o cue anterior vai até
+      `block_end` e o próximo só entra em `block_start` (o fade antecipado da
+      tarja nova sobre o texto antigo ainda visível fazia o inglês largo vazar
+      dos lados; em falas com respiro o fade entra no vão). `band_layout` dimensiona a
+      tarja cobrindo a bbox original + folga enxuta (`0,55*fs` lateral e `0,30*fs`
+      vertical: 25 px e 14 px a 1080p) e o texto PT-BR medido, centralizada na
+      bbox, limitada a 94% da largura e 34% da altura (não vira faixa gigante).
+      Com `--reuse-ass` (sem OCR/bbox) `detect_source_bbox` mede a área do texto
+      original pelo detector do PaddleOCR em até 5 frames **em que a tarja
+      aparece** (`start_frame..end_frame`), não só no bloco da fala, para cobrir o
+      fade que pega o resto da legenda anterior ou o começo da seguinte.
+      `render_band_frames` desenha com Pillow e copia os frames sem fala; o render
+      é ffmpeg/libx264 sem `.ass`.
       Roda em **CPU**; `needs_cuda` só aciona `cuda_info` para `lama`/`propainter`.
       `inpaint_report.json` grava `engine: "band"`, nº de blocos/cues, tempos e a
       geometria de cada tarja;

@@ -6,6 +6,21 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.33.1:** **Tarja do vídeo sem inglês vazando nas transições e um pouco mais
+enxuta.** No vídeo de 35 s, uma frase inglesa larga aparecia dos dois lados da
+tarja nova por 4 frames: em falas coladas (`block_end + 1 >= block_start`), o
+cue seguinte entrava 6 frames antes (no fade) e o anterior era cortado 6 frames
+antes do fim do bloco. Em `scripts/video/video_pipeline.py`, `band_cues` agora
+mantém o cue anterior até `block_end` e o próximo só entra em `block_start` (ou
+no respiro entre falas, como antes); a folga de `band_layout` caiu de
+`0,85*fs`/`0,45*fs` para `0,55*fs`/`0,30*fs` (25 px lateral e 14 px vertical a
+1080p, 82–144 px de altura contra 96–158 antes), ainda cobrindo a bbox original
+com margem. Com `--reuse-ass`, `detect_source_bbox` passa a rodar nos frames em
+que a tarja aparece (`start_frame..end_frame`), cobrindo o fade que pega o resto
+da fala anterior ou o começo da seguinte. Self-test cobre o corte em falas
+coladas e o teste 108 confere os marcadores; 108/108. Vídeo de 35 s regerado
+(10 tarjas, 732 frames) e conferido nos frames de transição sem inglês visível.
+
 **v0.33.0:** **Tarja opaca (`band`) vira o motor padrão do `translate_video`.** O
 inpainting por IA não entregou o resultado esperado no vídeo real (texto
 residual, perda de arte atrás da legenda e tempo alto), então `band` passa a ser

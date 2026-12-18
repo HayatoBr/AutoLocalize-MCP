@@ -392,8 +392,8 @@ def band_layout(texto, bbox, width, height, font_size=None):
     font = band_font(fs)
     radius = max(6, round(BAND_RADIUS * height / 1080.0))
     border = max(1, round(2 * height / 1080.0))
-    pad_x = max(8, round(fs * 0.85))
-    pad_y = max(6, round(fs * 0.45))
+    pad_x = max(6, round(fs * 0.55))
+    pad_y = max(5, round(fs * 0.30))
     gap = max(2, round(fs * 0.18))
     max_text_w = max(fs * 4.0, round(width * 0.86) - 2 * pad_x)
     linhas = _band_wrap(limpo, font, fs, max_text_w) if limpo else []
@@ -435,22 +435,37 @@ def band_cues(blocos, total_frames, fps, width, height, font_size=None, pad=BAND
     total = int(total_frames or 0)
     cues = []
     for b in sorted(blocos or [], key=lambda x: (int(x["start_frame"]), int(x["end_frame"]))):
-        s = max(0, int(b["start_frame"]) - int(pad))
-        e = min(total - 1, int(b["end_frame"]) + int(pad))
-        if total <= 0 or e < s:
+        s_bloco = max(0, int(b["start_frame"]))
+        e_bloco = min(total - 1, int(b["end_frame"]))
+        if total <= 0 or e_bloco < 0 or s_bloco >= total:
+            continue
+        s = max(0, s_bloco - int(pad))
+        e = min(total - 1, e_bloco + int(pad))
+        if e < s:
             continue
         texto = b.get("translation") or b.get("text") or ""
         if not band_clean_text(texto):
             continue
         bbox = b.get("bbox")
         cues.append({"start_frame": s, "end_frame": e, "start": s / fps, "end": (e + 1) / fps,
+                     "block_start": s_bloco, "block_end": e_bloco,
                      "text": texto,
                      "source_bbox": [round(float(v), 1) for v in bbox[:4]] if bbox else None,
                      "band": band_layout(texto, bbox, width, height, font_size)})
     for i, atual in enumerate(cues):
-        if i + 1 < len(cues) and cues[i + 1]["start_frame"] <= atual["end_frame"]:
-            atual["end_frame"] = max(atual["start_frame"], cues[i + 1]["start_frame"] - 1)
+        if i + 1 >= len(cues):
+            continue
+        prox = cues[i + 1]
+        if prox["start_frame"] <= atual["end_frame"]:
+            # A tarja seguinte só entra quando a fala dela começa de fato
+            # (fim do bloco anterior + 1): em falas coladas, o fade antecipado
+            # colocava a tarja nova (mais estreita) sobre o texto antigo ainda
+            # visível. A ponta do fade anterior fica com a tarja anterior.
+            inicio = max(prox["start_frame"], atual["block_end"] + 1)
+            atual["end_frame"] = min(atual["end_frame"], inicio - 1)
             atual["end"] = (atual["end_frame"] + 1) / fps
+            prox["start_frame"] = max(prox["start_frame"], atual["end_frame"] + 1)
+            prox["start"] = prox["start_frame"] / fps
     return cues
 
 
@@ -1353,16 +1368,20 @@ def pipeline(video, slug, roi_ratio=0.35, subvideo=48, font_size=None,
             # ---- tarja opaca (band): Pillow + ffmpeg, sem GPU e sem rede ----
             progress.stage(steps[3], model="tarja opaca (band)", total=len(frames))
             inicio_band = time.time()
-            if reuse_ass:
-                # Sem OCR não há bbox do texto original: o detector só mede a
-                # área da legenda para a tarja cobrir o inglês inteiro.
-                for b in blocos:
-                    if not b.get("bbox"):
-                        b["bbox"] = detect_source_bbox(frames_dir, frames, b["start_frame"],
-                                                       b["end_frame"], info["width"],
-                                                       info["height"], roi_ratio)
             cues = band_cues(blocos, len(frames), info["fps"], info["width"], info["height"],
                              font_size=font_size)
+            if reuse_ass:
+                # Sem OCR não há bbox do texto original: o detector mede a área
+                # da legenda nos frames em que a tarja realmente aparece (o fade
+                # pode pegar o resto da legenda anterior), para o inglês inteiro
+                # ficar coberto mesmo quando os tempos do .ass não batem exatos.
+                for c in cues:
+                    bbox = detect_source_bbox(frames_dir, frames, c["start_frame"],
+                                              c["end_frame"], info["width"],
+                                              info["height"], roi_ratio)
+                    c["source_bbox"] = [round(float(v), 1) for v in bbox]
+                    c["band"] = band_layout(c["text"], bbox, info["width"], info["height"],
+                                            font_size)
             band_dir = os.path.join(trabalho, "band")
             frames_band = render_band_frames(frames_dir, frames, cues, band_dir)
             segundos_band = round(time.time() - inicio_band, 1)
@@ -1600,6 +1619,12 @@ def self_test():
                    100, 24, 1920, 1080)
     assert len(bc) == 2 and bc[0]["end_frame"] < bc[1]["start_frame"], bc
     assert bc[0]["start"] == (10 - BAND_PAD) / 24 and bc[0]["end"] <= bc[1]["start"], bc
+    # falas coladas: a tarja anterior fica até o fim do bloco dela e a próxima só
+    # entra no começo do bloco seguinte (não no fade antecipado sobre o texto antigo)
+    bcj = band_cues([{"start_frame": 10, "end_frame": 20, "text": "A", "bbox": None},
+                     {"start_frame": 21, "end_frame": 30, "text": "B", "bbox": None}],
+                    100, 24, 1920, 1080)
+    assert bcj[0]["end_frame"] == 20 and bcj[1]["start_frame"] == 21, bcj
     assert len(band_cues([{"start_frame": 500, "end_frame": 520, "text": "Fora", "bbox": None}],
                          840, 24, 1920, 1080)) == 1  # clampado para o último frame
     assert len(band_cues([{"start_frame": 900, "end_frame": 920, "text": "Depois", "bbox": None}],
