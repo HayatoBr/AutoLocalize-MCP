@@ -51,14 +51,21 @@ def check_work_dir(work_dir, frames_dir=None, out=None, roi_ratio=None):
     height = int(sub.get("height") or 1080)
     ratio = float(roi_ratio if roi_ratio is not None else sub.get("roiBottomRatio", 0.35))
     frames = vp.transition_fade_frames(cues, len(nomes))
+    cache_path = os.path.join(work_dir, vp.BAND_DETECT_CACHE_NAME)
+    cache = vp.load_band_detect_cache(cache_path)
+    scope = vp.band_detect_scope(sub.get("video") or "", width, height, ratio)
+    stats = {"detectorCalls": 0, "cacheHits": 0}
     hits = vp.find_band_residuals(frames_dir, nomes, cues, width, height,
-                                  frames=frames, roi_ratio=ratio)
+                                  frames=frames, roi_ratio=ratio,
+                                  cache=cache, scope=scope, stats=stats)
+    vp.save_band_detect_cache(cache_path, cache)
     relatorio = {
         "ok": not hits, "engine": "band",
         "rule": "zero resquício da legenda original fora da tarja",
         "detector": "PaddleOCR TextDetection",
         "scoreMin": vp.BAND_RESIDUAL_SCORE,
         "framesDir": frames_dir, "checked": len(frames), "frames": frames,
+        "detectorCalls": stats["detectorCalls"], "cacheHits": stats["cacheHits"],
         "hits": hits,
     }
     if out:
@@ -129,11 +136,23 @@ def self_test():
         checks += 1
         # tempos reais: bloco .ass com folga nas duas pontas (0..4) -> run 1..3
         # (texto a 35% ainda faz parte do run; frames vazios 0 e 4 ficam fora)
-        run = vp.detect_source_run(frames_dir, nomes, 0, 4, 1920, 1080)
+        cache = {}
+        stats = {"detectorCalls": 0, "cacheHits": 0}
+        run = vp.detect_source_run(frames_dir, nomes, 0, 4, 1920, 1080,
+                                   cache=cache, scope="selftest", stats=stats)
         assert run and run["start_frame"] == 1 and run["end_frame"] == 3, run
         assert run["bbox"][0] < 700 and run["bbox"][2] > 1200, run
+        assert stats["detectorCalls"] == 1, stats
         checks += 1
-        return {"ok": True, "checks": checks, "hits": len(hits), "run": [run["start_frame"], run["end_frame"]]}
+        # reuso: segunda chamada sai do cache, sem rodar o detector de novo
+        stats2 = {"detectorCalls": 0, "cacheHits": 0}
+        run2 = vp.detect_source_run(frames_dir, nomes, 0, 4, 1920, 1080,
+                                    cache=cache, scope="selftest", stats=stats2)
+        assert run2 == run and stats2["detectorCalls"] == 0 and stats2["cacheHits"] >= 1, (run2, stats2)
+        checks += 1
+        return {"ok": True, "checks": checks, "hits": len(hits),
+                "run": [run["start_frame"], run["end_frame"]],
+                "cachedCalls": stats2["detectorCalls"], "cacheHits": stats2["cacheHits"]}
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

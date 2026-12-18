@@ -55,6 +55,8 @@ BAND_FONT_RATIO = 46 / 1080.0  # Segoe UI 46 px a 1080p, proporcional à altura
 BAND_PAD = 6                   # fallback: só quando não dá para medir o run real
 BAND_RUN_SCORE = 0.5           # correlação mínima do template de glifos do run real
 BAND_RUN_SEARCH = 24           # frames de busca além do bloco do OCR/.ass
+BAND_DETECT_CACHE_VERSION = "det1"
+BAND_DETECT_CACHE_NAME = "band_detect_cache.json"
 
 
 def steps_for(engine):
@@ -675,74 +677,75 @@ def box_outside_bands(bbox, bands):
     return True
 
 
+def band_detect_scope(video, width, height, roi_ratio):
+    """Chave de cache das detecções: mesmo vídeo/config reusa as caixas."""
+    try:
+        st = os.stat(video)
+        tag = f"{os.path.abspath(video)}|{st.st_size}|{st.st_mtime_ns}"
+    except Exception:  # noqa: BLE001
+        tag = os.path.abspath(video) if video else "unknown"
+    return f"{BAND_DETECT_CACHE_VERSION}|{tag}|{int(width)}x{int(height)}|{float(roi_ratio):.3f}"
+
+
+def load_band_detect_cache(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def save_band_detect_cache(path, cache):
+    try:
+        pasta = os.path.dirname(os.path.abspath(path))
+        if pasta:
+            os.makedirs(pasta, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(cache, fh, ensure_ascii=False)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _detect_cache_key(caminho, width, height, roi_ratio, scope=""):
+    base = f"{os.path.basename(caminho)}|{int(width)}x{int(height)}|{float(roi_ratio):.3f}"
+    return f"{scope}|{base}" if scope else base
+
+
 def find_band_residuals(frames_dir, nomes, cues, width, height, frames=None,
-                        roi_ratio=0.35, score_min=BAND_RESIDUAL_SCORE, detector=None):
+                        roi_ratio=0.35, score_min=BAND_RESIDUAL_SCORE, detector=None,
+                        cache=None, scope="", stats=None):
     """Detecta texto original fora dos retângulos da tarja (zero resquício).
 
-    Roda o detector de texto do PaddleOCR na faixa inferior dos frames de
+    Usa o detector de texto do PaddleOCR na faixa inferior dos frames de
     transição/fade (ou dos `frames` indicados) e devolve as caixas que não ficam
     inteiras dentro de nenhuma tarja ativa naquele frame. Caixas altas demais
-    (falso positivo do detector em nuvem/corte de cena) são descartadas.
+    (falso positivo do detector em nuvem/corte de cena) são descartadas. Com
+    `cache`, reaproveita caixas já detectadas (e nem carrega o modelo se todos
+    os frames estiverem em cache).
     """
-    import numpy as np
-    from PIL import Image
     if not nomes:
         return []
-    det = detector if detector is not None else _text_detector()
-    if det is None:
-        raise RuntimeError("detector de texto indisponível para verificar o zero resquício")
     total = len(nomes)
     if frames is None:
         frames = transition_fade_frames(cues, total)
-    topo = max(0, int(height * (1.0 - float(roi_ratio))))
-    # texto de legenda vive na metade de baixo da ROI; acima disso são nuvens/
-    # realces do detector em transição de cena (falso positivo).
-    min_y = topo + 0.45 * (height - topo)
     hits = []
     for idx in sorted(set(int(f) for f in frames)):
         if idx < 0 or idx >= total:
             continue
         bands = [c.get("band") for c in (cues or []) if c.get("band")
                  and int(c.get("start_frame", 0)) <= idx <= int(c.get("end_frame", -1))]
-        try:
-            with Image.open(os.path.join(frames_dir, nomes[idx])) as img:
-                recorte = img.crop((0, topo, width, height)).convert("RGB")
-            escala = min(1.0, 960.0 / max(1, recorte.width))
-            if escala < 1.0:
-                recorte = recorte.resize((int(round(recorte.width * escala)),
-                                          max(1, int(round(recorte.height * escala)))), Image.LANCZOS)
-            resultado = det.predict(np.array(recorte))
-        except Exception:  # noqa: BLE001
-            continue
-        for pagina in resultado or []:
-            if not hasattr(pagina, "get"):
+        caixas = _detect_subtitle_boxes(detector, os.path.join(frames_dir, nomes[idx]),
+                                        width, height, roi_ratio, score_min,
+                                        cache=cache, scope=scope, stats=stats)
+        for caixa in caixas:
+            x1, y1, x2, y2 = [float(v) for v in caixa["bbox"]]
+            if not box_outside_bands([x1, y1, x2, y2], bands):
                 continue
-            polis = pagina.get("dt_polys")
-            scores = pagina.get("dt_scores")
-            if polis is None:
-                continue
-            for i, poly in enumerate(polis):
-                sc = float(scores[i]) if scores is not None else 1.0
-                if sc < float(score_min):
-                    continue
-                xs = [float(p[0]) / escala for p in poly]
-                ys = [float(p[1]) / escala + topo for p in poly]
-                x1, y1, x2, y2 = min(xs), min(ys), max(xs), max(ys)
-                bw, bh = x2 - x1, y2 - y1
-                if bh > height * BAND_RESIDUAL_MAX_H or bh < max(6.0, height * BAND_RESIDUAL_MIN_H):
-                    continue
-                # legenda horizontal é larga: caixa quase quadrada/estreita é
-                # silhueta ou objeto do cenário (falso positivo do detector).
-                if bw < width * BAND_RESIDUAL_MIN_W or bw < bh * 1.2 or bw > width * 0.98:
-                    continue
-                if y1 < min_y or y2 > height:
-                    continue
-                if not box_outside_bands([x1, y1, x2, y2], bands):
-                    continue
-                hits.append({"frame": idx,
-                             "bbox": [round(x1, 1), round(y1, 1), round(x2, 1), round(y2, 1)],
-                             "score": round(sc, 3),
-                             "bands": [list(_band_rect(b)) for b in bands]})
+            hits.append({"frame": idx,
+                         "bbox": [round(x1, 1), round(y1, 1), round(x2, 1), round(y2, 1)],
+                         "score": round(float(caixa["score"]), 3),
+                         "bands": [list(_band_rect(b)) for b in bands]})
     return hits
 
 
@@ -769,48 +772,70 @@ def _load_gray(path):
         return np.array(im.convert("L"))
 
 
-def _detect_subtitle_boxes(det, caminho, width, height, roi_ratio=0.35, score_min=0.5):
-    """Caixas de texto da faixa inferior de um frame (filtro de geometria)."""
-    import numpy as np
-    from PIL import Image
-    topo = max(0, int(height * (1.0 - float(roi_ratio))))
-    min_y = topo + 0.45 * (height - topo)
-    with Image.open(caminho) as img:
-        recorte = img.crop((0, topo, width, height)).convert("RGB")
-    escala = min(1.0, 960.0 / max(1, recorte.width))
-    if escala < 1.0:
-        recorte = recorte.resize((int(round(recorte.width * escala)),
-                                  max(1, int(round(recorte.height * escala)))), Image.LANCZOS)
-    resultado = det.predict(np.array(recorte))
-    caixas = []
-    for pagina in resultado or []:
-        if not hasattr(pagina, "get"):
-            continue
-        polis = pagina.get("dt_polys")
-        scores = pagina.get("dt_scores")
-        if polis is None:
-            continue
-        for i, poly in enumerate(polis):
-            sc = float(scores[i]) if scores is not None else 1.0
-            if sc < float(score_min):
-                continue
-            xs = [float(p[0]) / escala for p in poly]
-            ys = [float(p[1]) / escala + topo for p in poly]
-            x1, y1, x2, y2 = min(xs), min(ys), max(xs), max(ys)
-            bw, bh = x2 - x1, y2 - y1
-            if bh > height * BAND_RESIDUAL_MAX_H or bh < max(6.0, height * BAND_RESIDUAL_MIN_H):
-                continue
-            if bw < width * BAND_RESIDUAL_MIN_W or bw < bh * 1.2 or bw > width * 0.98:
-                continue
-            if y1 < min_y or y2 > height:
-                continue
-            caixas.append({"bbox": [x1, y1, x2, y2], "score": round(sc, 3)})
-    return caixas
+def _detect_subtitle_boxes(det, caminho, width, height, roi_ratio=0.35, score_min=0.5,
+                           cache=None, scope="", stats=None):
+    """Caixas de texto da faixa inferior de um frame (filtro de geometria).
+
+    Com `cache`, reaproveita as caixas filtradas do frame (a chave inclui o
+    escopo do vídeo/dimensões/ROI); só chama o PaddleOCR no cache miss.
+    """
+    chave = _detect_cache_key(caminho, width, height, roi_ratio, scope)
+    if cache is not None and chave in cache:
+        if stats is not None:
+            stats["cacheHits"] = int(stats.get("cacheHits", 0)) + 1
+        caixas = cache[chave]
+    else:
+        if stats is not None:
+            stats["detectorCalls"] = int(stats.get("detectorCalls", 0)) + 1
+        import numpy as np
+        from PIL import Image
+        if det is None:
+            det = _text_detector()
+        if det is None:
+            raise RuntimeError("detector de texto indisponível para verificar o zero resquício")
+        topo = max(0, int(height * (1.0 - float(roi_ratio))))
+        min_y = topo + 0.45 * (height - topo)
+        try:
+            with Image.open(caminho) as img:
+                recorte = img.crop((0, topo, width, height)).convert("RGB")
+            escala = min(1.0, 960.0 / max(1, recorte.width))
+            if escala < 1.0:
+                recorte = recorte.resize((int(round(recorte.width * escala)),
+                                          max(1, int(round(recorte.height * escala)))), Image.LANCZOS)
+            resultado = det.predict(np.array(recorte))
+        except Exception:  # noqa: BLE001
+            caixas = []
+        else:
+            caixas = []
+            for pagina in resultado or []:
+                if not hasattr(pagina, "get"):
+                    continue
+                polis = pagina.get("dt_polys")
+                scores = pagina.get("dt_scores")
+                if polis is None:
+                    continue
+                for i, poly in enumerate(polis):
+                    sc = float(scores[i]) if scores is not None else 1.0
+                    xs = [float(p[0]) / escala for p in poly]
+                    ys = [float(p[1]) / escala + topo for p in poly]
+                    x1, y1, x2, y2 = min(xs), min(ys), max(xs), max(ys)
+                    bw, bh = x2 - x1, y2 - y1
+                    if bh > height * BAND_RESIDUAL_MAX_H or bh < max(6.0, height * BAND_RESIDUAL_MIN_H):
+                        continue
+                    if bw < width * BAND_RESIDUAL_MIN_W or bw < bh * 1.2 or bw > width * 0.98:
+                        continue
+                    if y1 < min_y or y2 > height:
+                        continue
+                    caixas.append({"bbox": [x1, y1, x2, y2], "score": round(sc, 3)})
+        if cache is not None:
+            cache[chave] = caixas
+    return [{"bbox": list(c["bbox"]), "score": c["score"]}
+            for c in caixas if float(c.get("score", 0.0)) >= float(score_min)]
 
 
 def detect_source_run(frames_dir, nomes, block_start, block_end, width, height,
                       roi_ratio=0.35, detector=None, search=BAND_RUN_SEARCH,
-                      score_min=BAND_RUN_SCORE):
+                      score_min=BAND_RUN_SCORE, cache=None, scope="", stats=None):
     """Run real do texto original que contém o bloco (tempos exatos + bbox).
 
     Acha a caixa da legenda num frame âncora com o detector do PaddleOCR e
@@ -829,9 +854,6 @@ def detect_source_run(frames_dir, nomes, block_start, block_end, width, height,
         return None
     bs = max(0, min(total - 1, int(block_start)))
     be = max(bs, min(total - 1, int(block_end)))
-    det = detector if detector is not None else _text_detector()
-    if det is None:
-        return None
     mid = (bs + be) // 2
     boxes = []
     anchor = mid
@@ -839,8 +861,9 @@ def detect_source_run(frames_dir, nomes, block_start, block_end, width, height,
         if cand < 0 or cand >= total:
             continue
         try:
-            boxes = _detect_subtitle_boxes(det, os.path.join(frames_dir, nomes[cand]),
-                                           width, height, roi_ratio, score_min=0.5)
+            boxes = _detect_subtitle_boxes(detector, os.path.join(frames_dir, nomes[cand]),
+                                           width, height, roi_ratio, score_min=0.5,
+                                           cache=cache, scope=scope, stats=stats)
         except Exception:  # noqa: BLE001
             boxes = []
         if boxes:
@@ -1676,49 +1699,67 @@ def pipeline(video, slug, roi_ratio=0.35, subvideo=48, font_size=None,
             inicio_band = time.time()
             pad_band = 0
             alinhados = 0
-            if reuse_ass:
-                # O `.ass` só dá o texto PT-BR e tempos aproximados; a janela de
-                # cada tarja vem do run real do texto original no vídeo (template
-                # de glifos rastreado frame a frame), então não depende do offset
-                # do `.ass` nem de BAND_PAD e não aparece em frames vazios.
-                novos = []
-                for b in blocos:
-                    run = detect_source_run(frames_dir, frames, b["start_frame"],
-                                            b["end_frame"], info["width"], info["height"],
-                                            roi_ratio)
-                    nb = dict(b)
-                    if run:
-                        nb["start_frame"] = run["start_frame"]
-                        nb["end_frame"] = run["end_frame"]
-                        nb["bbox"] = run["bbox"]
-                        nb["frames"] = run["end_frame"] - run["start_frame"] + 1
-                        alinhados += 1
-                    else:
-                        nb["bbox"] = detect_source_bbox(frames_dir, frames, b["start_frame"],
-                                                        b["end_frame"], info["width"],
-                                                        info["height"], roi_ratio)
-                        pad_band = BAND_PAD  # fallback só sem run detectado
-                    novos.append(nb)
-                blocos = novos
-            cues = band_cues(blocos, len(frames), info["fps"], info["width"], info["height"],
-                             font_size=font_size, pad=pad_band)
-            # Regra fundamental: nenhum resquício da legenda original pode ficar
-            # fora da tarja; se escapar, aborta antes do render.
-            validate_band_coverage(cues)
-            frames_resid = transition_fade_frames(cues, len(frames))
-            residuos = find_band_residuals(frames_dir, frames, cues, info["width"],
-                                           info["height"], frames=frames_resid,
-                                           roi_ratio=roi_ratio)
-            if residuos:
-                exemplos = "; ".join(
-                    f"frame {r['frame']} caixa {r['bbox']}" for r in residuos[:5])
-                raise RuntimeError(
-                    "regra fundamental da tarja violada: "
-                    f"{len(residuos)} texto(s) original(is) fora da tarja em "
-                    f"{len(set(r['frame'] for r in residuos))} frame(s) de "
-                    f"transição/fade ({exemplos})")
+            segundos_runs = 0.0
+            segundos_resid = 0.0
+            segundos_render = 0.0
+            det_cache_path = os.path.join(trabalho, BAND_DETECT_CACHE_NAME)
+            det_cache = load_band_detect_cache(det_cache_path)
+            det_scope = band_detect_scope(video, info["width"], info["height"], roi_ratio)
+            det_stats = {"detectorCalls": 0, "cacheHits": 0}
+            try:
+                inicio_runs = time.time()
+                if reuse_ass:
+                    # O `.ass` só dá o texto PT-BR e tempos aproximados; a janela de
+                    # cada tarja vem do run real do texto original no vídeo (template
+                    # de glifos rastreado frame a frame), então não depende do offset
+                    # do `.ass` nem de BAND_PAD e não aparece em frames vazios.
+                    novos = []
+                    for b in blocos:
+                        run = detect_source_run(frames_dir, frames, b["start_frame"],
+                                                b["end_frame"], info["width"], info["height"],
+                                                roi_ratio, cache=det_cache, scope=det_scope,
+                                                stats=det_stats)
+                        nb = dict(b)
+                        if run:
+                            nb["start_frame"] = run["start_frame"]
+                            nb["end_frame"] = run["end_frame"]
+                            nb["bbox"] = run["bbox"]
+                            nb["frames"] = run["end_frame"] - run["start_frame"] + 1
+                            alinhados += 1
+                        else:
+                            nb["bbox"] = detect_source_bbox(frames_dir, frames, b["start_frame"],
+                                                            b["end_frame"], info["width"],
+                                                            info["height"], roi_ratio)
+                            pad_band = BAND_PAD  # fallback só sem run detectado
+                        novos.append(nb)
+                    blocos = novos
+                segundos_runs = round(time.time() - inicio_runs, 2)
+                cues = band_cues(blocos, len(frames), info["fps"], info["width"], info["height"],
+                                 font_size=font_size, pad=pad_band)
+                # Regra fundamental: nenhum resquício da legenda original pode ficar
+                # fora da tarja; se escapar, aborta antes do render.
+                validate_band_coverage(cues)
+                frames_resid = transition_fade_frames(cues, len(frames))
+                inicio_resid = time.time()
+                residuos = find_band_residuals(frames_dir, frames, cues, info["width"],
+                                               info["height"], frames=frames_resid,
+                                               roi_ratio=roi_ratio, cache=det_cache,
+                                               scope=det_scope, stats=det_stats)
+                segundos_resid = round(time.time() - inicio_resid, 2)
+                if residuos:
+                    exemplos = "; ".join(
+                        f"frame {r['frame']} caixa {r['bbox']}" for r in residuos[:5])
+                    raise RuntimeError(
+                        "regra fundamental da tarja violada: "
+                        f"{len(residuos)} texto(s) original(is) fora da tarja em "
+                        f"{len(set(r['frame'] for r in residuos))} frame(s) de "
+                        f"transição/fade ({exemplos})")
+            finally:
+                save_band_detect_cache(det_cache_path, det_cache)
             band_dir = os.path.join(trabalho, "band")
+            inicio_render = time.time()
             frames_band = render_band_frames(frames_dir, frames, cues, band_dir)
+            segundos_render = round(time.time() - inicio_render, 2)
             segundos_band = round(time.time() - inicio_band, 1)
             relatorio_band = {
                 "engine": "band", "device": "cpu", "blocks": len(cues), "cues": len(cues),
@@ -1728,6 +1769,10 @@ def pipeline(video, slug, roi_ratio=0.35, subvideo=48, font_size=None,
                 "timing": ("source_runs" if reuse_ass and alinhados else
                            ("fallback" if reuse_ass else "ocr_runs")),
                 "alignedBlocks": alinhados,
+                "secondsSourceRuns": segundos_runs, "secondsResidual": segundos_resid,
+                "secondsRender": segundos_render,
+                "detectorCalls": det_stats["detectorCalls"],
+                "detectionCacheHits": det_stats["cacheHits"],
                 "cues_info": [{"start_frame": c["start_frame"], "end_frame": c["end_frame"],
                                "start": round(c["start"], 3), "end": round(c["end"], 3),
                                "band": [c["band"]["x"], c["band"]["y"], c["band"]["w"], c["band"]["h"]],
@@ -1759,6 +1804,10 @@ def pipeline(video, slug, roi_ratio=0.35, subvideo=48, font_size=None,
             return {"ok": True, "engine": "band", "output": destino, "report": relatorio,
                     "blocks": len(cues), "cues": len(cues), "frames": len(frames),
                     "framesBand": frames_band, "secondsBand": segundos_band,
+                    "secondsSourceRuns": segundos_runs, "secondsResidual": segundos_resid,
+                    "secondsRender": segundos_render,
+                    "detectorCalls": det_stats["detectorCalls"],
+                    "cacheHits": det_stats["cacheHits"],
                     "residualChecked": len(frames_resid),
                     "fps": info["fps"], "resolution": f'{info["width"]}x{info["height"]}'}
 

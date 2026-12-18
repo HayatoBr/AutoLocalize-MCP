@@ -6,6 +6,20 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.33.5:** **Cache das detecções da tarja (`band_detect_cache.json`) e medida do
+tempo extra.** As caixas filtradas do PaddleOCR são cacheadas por
+vídeo/dimensões/ROI (`band_detect_scope`); `detect_source_run`,
+`find_band_residuals` e `scripts/video/check_band_residual.py` reaproveitam o
+cache, e o verificador não carrega o modelo quando todos os frames estão em
+cache. O `inpaint_report.json` grava `secondsSourceRuns`, `secondsResidual`,
+`secondsRender`, `detectorCalls` e `detectionCacheHits`. Pipeline band completo
+no vídeo de 35 s: cache vazio 350,5 s (alinhamento 65,7 s + verificação 90,3 s +
+render 194,5 s; 49 chamadas ao detector, 0 acertos, 0 resquícios em 39 frames);
+cache preenchido 230,8 s (alinhamento 37,6 s, verificação 0,0 s, render 193,1 s;
+0 chamadas, 49 acertos, 0 resquícios) — 119,7 s poupados no passo band. Teste
+109 valida que a segunda chamada de `detect_source_run` sai do cache sem
+detector (109/109).
+
 **v0.33.4:** **Tarja alinhada aos runs reais da legenda original.** Em
 `scripts/video/video_pipeline.py`, novo `detect_source_run` acha a caixa do texto
 original num frame âncora com o detector do PaddleOCR e rastreia o mesmo padrão

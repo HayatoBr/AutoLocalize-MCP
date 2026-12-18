@@ -671,7 +671,7 @@ e apagava os originais, v0.23.3). Jogo já traduzido: com backup anterior o
     dono só. Teste 107 roda o `--selftest` do injetor (cabe, overflow recusado,
     build repetido idempotente, extração acha o slot).
 
-19f. **Vídeo com legenda queimada — `translate_video` (v0.33.4, 30ª tool; tarja opaca `band` padrão, validada).**
+19f. **Vídeo com legenda queimada — `translate_video` (v0.33.5, 30ª tool; tarja opaca `band` padrão, validada).**
     `.mp4/.webm/.mkv/.bik/.unt` que trazem a legenda "assada" na imagem não passam
     por nenhuma superfície de texto (`.unt` é o vídeo do jogo: contêiner ASF com
     WMV3/WMA, igual a `.asf`/`.wmv`); a tool chama `scripts/video/video_pipeline.py`, que
@@ -725,7 +725,12 @@ e apagava os originais, v0.23.3). Jogo já traduzido: com backup anterior o
       usar os tempos reais do run (`timing: "source_runs"`, `alignedBlocks`) e a
       bbox medida no run, então o vão entre falas fica sem tarja. Se o run não
       puder ser medido, cai para `detect_source_bbox` + `BAND_PAD` (`timing:
-      "fallback"`).
+      "fallback"`). As caixas do detector são cacheadas em `band_detect_cache.json`
+      por vídeo (tamanho/mtime)/dimensões/ROI (`band_detect_scope`);
+      `detect_source_run` e `find_band_residuals` reutilizam o cache (o
+      verificador nem carrega o PaddleOCR quando todos os frames estão em cache) e
+      o `inpaint_report.json` grava `secondsSourceRuns`, `secondsResidual`,
+      `secondsRender`, `detectorCalls` e `detectionCacheHits`.
       **Regra fundamental (v0.33.2, validada no vídeo real): zero resquício da
       legenda original.** `validate_band_coverage(cues)` confere que a bbox
       original de cada fala fica inteira dentro do retângulo da tarja antes do
@@ -747,11 +752,12 @@ e apagava os originais, v0.23.3). Jogo já traduzido: com backup anterior o
       roda esse verificador **antes do render** e aborta se houver resquício,
       gravando `residualChecked`/`residualHits` no `inpaint_report.json`.
       `scripts/video/check_band_residual.py --work-dir <video_work>` repete a
-      conferência num trabalho existente (grava `residual_report.json`, saída 1
-      se houver hit); `--self-test` (teste 109) usa frames sintéticos com texto
-      coberto, texto fora, fade a 35% de opacidade e bloco com folga para
-      conferir que `detect_source_run` devolve só o run real (frames vazios de
-      fora ficam sem tarja).
+      conferência num trabalho existente e reaproveita `band_detect_cache.json`
+      (grava `residual_report.json` com `detectorCalls`/`cacheHits`, saída 1 se
+      houver hit); `--self-test` (teste 109) usa frames sintéticos com texto
+      coberto, texto fora, fade a 35% de opacidade, bloco com folga para conferir
+      que `detect_source_run` devolve só o run real (frames vazios de fora ficam
+      sem tarja) e que a segunda chamada sai do cache sem detector.
       `render_band_frames` desenha com Pillow e copia os frames sem fala; o render
       é ffmpeg/libx264 sem `.ass`.
       Roda em **CPU**; `needs_cuda` só aciona `cuda_info` para `lama`/`propainter`.

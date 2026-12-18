@@ -3485,7 +3485,7 @@ makeNsisFixture();
   assert(/inpaintEngine: z\.enum\(\["band", "lama", "propainter"\]\)/.test(fonte),
     "schema de translate_video sem band/lama/propainter");
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  assert.strictEqual(pkg.version, "0.33.4", pkg.version);
+  assert.strictEqual(pkg.version, "0.33.5", pkg.version);
   assert(/block_start/.test(pyVideo) && /block_end/.test(pyVideo),
     "band_cues sem corte no fim real do bloco (fade antecipado sobre texto antigo)");
   assert(/def validate_band_coverage\(/.test(pyVideo)
@@ -3506,8 +3506,9 @@ makeNsisFixture();
   { encoding: "utf8", cwd: root });
   assert.strictEqual(r.status, 0, (r.stderr || r.stdout || "").slice(0, 800));
   const st = JSON.parse((r.stdout || "").trim().split("\n").pop());
-  assert(st.ok === true && st.checks >= 3 && st.hits === 2, JSON.stringify(st));
+  assert(st.ok === true && st.checks >= 5 && st.hits === 2, JSON.stringify(st));
   assert(Array.isArray(st.run) && st.run[0] === 1 && st.run[1] === 3, JSON.stringify(st));
+  assert(st.cachedCalls === 0 && st.cacheHits >= 1, JSON.stringify(st));
   const pyVideo = fs.readFileSync(path.join(root, "scripts", "video", "video_pipeline.py"), "utf8");
   assert(/def transition_fade_frames\(/.test(pyVideo) && /def find_band_residuals\(/.test(pyVideo)
     && /def box_outside_bands\(/.test(pyVideo),
@@ -3519,8 +3520,11 @@ makeNsisFixture();
     "check_band_residual.py ausente");
   assert(/def detect_source_run\(/.test(pyVideo) && /timing/.test(pyVideo),
     "pipeline sem alinhamento da tarja aos runs reais da legenda original");
+  assert(/band_detect_cache/.test(pyVideo) && /detectionCacheHits/.test(pyVideo)
+    && /secondsResidual/.test(pyVideo) && /cache=det_cache/.test(pyVideo),
+    "pipeline sem cache das deteccoes ou medicao de tempo da verificacao");
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  assert.strictEqual(pkg.version, "0.33.4", pkg.version);
+  assert.strictEqual(pkg.version, "0.33.5", pkg.version);
   ok("translate_video: zero resquício da legenda original fora da tarja nos frames de transição/fade");
 }
 

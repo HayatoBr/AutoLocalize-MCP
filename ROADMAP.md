@@ -5,7 +5,21 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.33.4 · 30 tools · 109/109 testes**.
+> Atual: **v0.33.5 · 30 tools · 109/109 testes**.
+
+## ✅ Cache das detecções da tarja e medida do tempo extra (v0.33.5, 30 tools, 109 testes)
+
+`band_detect_scope`/`load_band_detect_cache`/`save_band_detect_cache` guardam as
+caixas do PaddleOCR em `band_detect_cache.json` por vídeo (tamanho/mtime),
+dimensões e ROI; `detect_source_run`, `find_band_residuals` e
+`check_band_residual.py` reaproveitam o cache (e o verificador nem carrega o
+modelo quando todos os frames estão em cache). O `inpaint_report.json` grava
+`secondsSourceRuns`, `secondsResidual`, `secondsRender`, `detectorCalls` e
+`detectionCacheHits`. Rodada completa no vídeo de 35 s: cache vazio 350,5 s
+(alinhamento 65,7 s + verificação 90,3 s + render 194,5 s; 49 chamadas ao
+detector); cache preenchido 230,8 s (alinhamento 37,6 s, verificação 0,0 s,
+render 193,1 s; 0 chamadas, 49 acertos); 0 resquícios nos dois fluxos. Teste 109
+confirma que a segunda chamada de `detect_source_run` sai do cache sem detector.
 
 ## ✅ Tarja alinhada aos runs reais da legenda original (v0.33.4, 30 tools, 109 testes)
 

@@ -4,7 +4,7 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-**Versão:** v0.33.4 · **30 tools MCP** · **109 testes** — os mesmos valores de
+**Versão:** v0.33.5 · **30 tools MCP** · **109 testes** — os mesmos valores de
 `package.json` e `STATUS.md`.
 
 - **30 tools MCP** (stdio) e **109 testes** locais que rodam **sem GPU**.
@@ -668,7 +668,7 @@ fundo limpo do render (`degenerate_accepted: true`). Em qualquer outro caso
 (fundo claro/colorido, `ui_clean` ou texto residual de verdade) o bloqueio
 continua e a textura vai para `05_review/`.
 
-### Vídeo com legenda queimada — `translate_video` (v0.33.4, validada)
+### Vídeo com legenda queimada — `translate_video` (v0.33.5, validada)
 
 `translate_video(videoPath, projectSlug?, sourceLang?, roiBottomRatio?, subvideoLength?, inpaintEngine?, videoMode?, fontSize?, dryRun?)`
 tira a legenda queimada de `.mp4/.webm/.mkv/.bik/.unt` e coloca a nova em PT-BR
@@ -698,7 +698,12 @@ bloco seguinte; o vão entre falas fica sem tarja. Com `--reuse-ass`,
 rastreia o mesmo padrão de glifos (top-hat + `matchTemplate`) para trás e para
 frente, parando quando o texto some; a janela e a bbox da tarja saem desse run
 real (`timing: "source_runs"` no relatório), sem depender do offset do `.ass`.
-Se o run não puder ser medido, cai para `detect_source_bbox` + `BAND_PAD`. **Regra fundamental:**
+Se o run não puder ser medido, cai para `detect_source_bbox` + `BAND_PAD`.
+As caixas do detector são cacheadas em `band_detect_cache.json` por vídeo/dimensões/ROI
+(`band_detect_scope`); `detect_source_run` e `find_band_residuals` reaproveitam o
+cache, e o verificador nem carrega o PaddleOCR quando todos os frames estão em
+cache. `inpaint_report.json` grava `secondsSourceRuns`, `secondsResidual`,
+`secondsRender`, `detectorCalls` e `detectionCacheHits`. **Regra fundamental:**
 zero resquício da legenda original — `validate_band_coverage` confere que a bbox
 original fica inteira dentro da tarja em todo cue antes de renderizar e aborta o
 lote se alguma tarja deixaria o texto antigo de fora (`originalCovered: true` no
@@ -711,8 +716,12 @@ descartadas); o pipeline aborta antes do
 render se houver resquício e grava `residualChecked`/`residualHits` no relatório.
 O mesmo teste roda avulso em `python scripts/video/check_band_residual.py
 --work-dir <video_work>` (gera `residual_report.json`; saída 1 se houver hit).
-Tool validada no vídeo real de 35 s (10 tarjas, 732 frames, transições e amostras
-sem nenhum inglês visível; teste 109). Roda em **CPU** com Pillow + ffmpeg (sem CUDA, sem rede); a trava
+Tool validada no vídeo real de 35 s (10 tarjas, 653 frames alinhados aos runs
+reais, 39 frames de transição/fade sem nenhum inglês visível; teste 109). Rodada
+completa com cache vazio: 350,5 s no passo band (alinhamento 65,7 s + verificação
+90,3 s + render 194,5 s; 49 chamadas ao detector). Com cache preenchido: 230,8 s
+(alinhamento 37,6 s, verificação 0,0 s, render 193,1 s; 0 chamadas, 49 acertos,
+0 resquícios). Roda em **CPU** com Pillow + ffmpeg (sem CUDA, sem rede); a trava
 `cuda_info` só vale para `lama`/`propainter`. `inpaint_report.json` grava
 `engine: "band"`, nº de blocos/cues, tempos e a geometria de cada tarja.
 **Motor legado `inpaintEngine: "lama"`**: inpainting **só nos segmentos com
