@@ -4,7 +4,7 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-**Versão:** v0.32.3 · **30 tools MCP** · **108 testes** — os mesmos valores de
+**Versão:** v0.33.0 · **30 tools MCP** · **108 testes** — os mesmos valores de
 `package.json` e `STATUS.md`.
 
 - **30 tools MCP** (stdio) e **108 testes** locais que rodam **sem GPU**.
@@ -668,34 +668,40 @@ fundo limpo do render (`degenerate_accepted: true`). Em qualquer outro caso
 (fundo claro/colorido, `ui_clean` ou texto residual de verdade) o bloqueio
 continua e a textura vai para `05_review/`.
 
-### Vídeo com legenda queimada — `translate_video` (v0.32.1)
+### Vídeo com legenda queimada — `translate_video` (v0.33.0)
 
-`translate_video(videoPath, projectSlug?, sourceLang?, roiBottomRatio?, subvideoLength?, inpaintEngine?, fontSize?, dryRun?)`
-remove a legenda queimada de `.mp4/.webm/.mkv/.bik/.unt` e queima a nova em PT-BR
+`translate_video(videoPath, projectSlug?, sourceLang?, roiBottomRatio?, subvideoLength?, inpaintEngine?, videoMode?, fontSize?, dryRun?)`
+tira a legenda queimada de `.mp4/.webm/.mkv/.bik/.unt` e coloca a nova em PT-BR
 (`.unt` = ASF/WMV do jogo; `.unt/.asf/.wmv` saem em `.mp4`, porque ASF não aceita
 `libx264`).
-Cinco etapas, cada uma isolada de VRAM: frames + áudio (`ffmpeg`; `.bik` via
-`radvideo64.exe`), OCR temporal só na faixa inferior (`roiBottomRatio` 0.35,
-1.0 em créditos; a faixa vai ao OCR com 1280 px de largura e volta à escala do
-frame) **a cada frame** e com limiar de 0,35 (`OCR_MIN_CONF`) — no fade-in e no
-fade-out a legenda está translúcida e o OCR devolve 0,35–0,5 —, agrupado em falas por similaridade — as duas linhas da mesma legenda
-viram uma fala só e o mesmo texto partido por uma pausa curta de OCR
-(`merge_split_blocks`) também —, tradução pelo pipeline híbrido do projeto
-(`unity-translate.py --map`, `--types ""`), inpainting **só nos segmentos com
-fala**: cada fala vira um recorte na ROI mínima (bbox + margem, altura 220 px,
-alinhada a 8 px) com **9 frames de contexto** (`SEGMENT_PAD`) e a **máscara
-propagada** — a união dilatada das bboxes vale para todos os frames da janela,
-então o começo e o fim da fala (fade) também são limpos; frame sem legenda é
-cópia direta e o recorte limpo volta ao frame só na área mascarada. Os tempos
-do `.ass` saem de `sync_cues`: `Start`/`End` na janela mascarada, sem
-eventos sobrepostos. O motor padrão é o **LaMa TorchScript**
-(`C:\ComfyUI\models\inpaint\big-lama.pt`, `torch.jit.load` direto, sem subir o
-ComfyUI; ~0,3 s por recorte); `inpaintEngine: "propainter"` fica como
-alternativa temporal, com pré-preenchimento `cv2.inpaint` para não deixar
-fantasma da legenda. Sem GPU CUDA o pipeline **aborta** (CPU não é opção), e
-`inpaint_report.json` grava o motor, o dispositivo, os frames enviados e o
-tempo por segmento. Render do
-`.ass` com contornos/sombra queimado por ffmpeg + remux do áudio em
+Cinco etapas: frames + áudio (`ffmpeg`; `.bik` via `radvideo64.exe`), OCR
+temporal só na faixa inferior (`roiBottomRatio` 0.35, 1.0 em créditos; a faixa
+vai ao OCR com 1280 px de largura e volta à escala do frame) **a cada frame** e
+com limiar de 0,35 (`OCR_MIN_CONF`) — no fade-in e no fade-out a legenda está
+translúcida e o OCR devolve 0,35–0,5 —, agrupado em falas por similaridade — as
+duas linhas da mesma legenda viram uma fala só e o mesmo texto partido por uma
+pausa curta de OCR (`merge_split_blocks`) também —, tradução pelo pipeline
+híbrido do projeto (`unity-translate.py --map`, `--types ""`) e a troca da
+legenda.
+**Motor padrão: tarja opaca (`inpaintEngine: "band"`, v0.33.0)** — retângulo
+opaco `#0A0A0C` com canto arredondado (12 px), filete branco a 10% e texto
+PT-BR branco centralizado (Segoe UI 46 px proporcionais à altura; `～`, `─`,
+`\N` e controles são higienizados por `band_clean_text`). A tarja cobre a bbox
+do texto original com folga, fica centralizada nela e limitada a 94% da largura
+e 34% da altura (`band_layout`); os cues ganham margem de fade de `BAND_PAD`
+(6 frames) e nunca se sobrepõem (`band_cues`). Com `--reuse-ass` a bbox do texto
+original vem de `detect_source_bbox` (detector do PaddleOCR em amostras da
+fala). Roda em **CPU** com Pillow + ffmpeg (sem CUDA, sem rede); a trava
+`cuda_info` só vale para `lama`/`propainter`. `inpaint_report.json` grava
+`engine: "band"`, nº de blocos/cues, tempos e a geometria de cada tarja.
+**Motor legado `inpaintEngine: "lama"`**: inpainting **só nos segmentos com
+fala**, recorte na ROI mínima (bbox + margem, altura 220 px, alinhada a 8 px),
+**9 frames de contexto** (`SEGMENT_PAD`) e **máscara propagada**; LaMa
+TorchScript (`C:\ComfyUI\models\inpaint\big-lama.pt`, `torch.jit.load` direto,
+~0,3 s por recorte). **`propainter`** é a alternativa temporal, com
+pré-preenchimento `cv2.inpaint`. Os dois exigem GPU CUDA (`cuda_info` aborta
+sem ela) e os tempos do `.ass` saem de `sync_cues`. O render queima o `.ass`
+(legado) ou usa os frames já com a tarja (`band`) por ffmpeg + remux do áudio em
 `04_textures/videos/`. O build leva o vídeo como `replace_file`. `dryRun` para
 no OCR/tradução. Pesos: `python scripts/video/setup_propainter.py`.
 

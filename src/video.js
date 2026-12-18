@@ -1,9 +1,11 @@
-/** Tool `translate_video` (30ª): tira a legenda queimada e queima a PT-BR.
+/** Tool `translate_video` (30ª): tira a legenda queimada e coloca a PT-BR.
  *
- * Chama `scripts/video/video_pipeline.py`, que roda as 5 etapas isoladas de VRAM
- * (frames → OCR temporal → tradução → inpainting LaMa/ProPainter → render/remux) e
- * mantém `logs/progress.json` + HUD nativos. Toda a validação de parâmetro vive
- * aqui para o teste offline não precisar de GPU, rede ou vídeo real.
+ * Chama `scripts/video/video_pipeline.py`. Motor padrão `band` (tarja opaca
+ * #0A0A0C com o texto PT-BR, Pillow + ffmpeg, sem GPU); `lama` e `propainter`
+ * ficam como inpainting por IA legado (exigem CUDA). Etapas: frames → OCR
+ * temporal → tradução → tarja/inpainting → render/remux, com
+ * `logs/progress.json` + HUD nativos. Toda a validação de parâmetro vive aqui
+ * para o teste offline não precisar de GPU, rede ou vídeo real.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -46,9 +48,12 @@ export function validateVideoOptions(a = {}) {
   if (!Number.isFinite(subvideo) || subvideo < 10 || subvideo > 200) {
     throw new Error(`subvideoLength inválido: ${a.subvideoLength} (10 a 200 quadros; 30 é o padrão seguro para 8 GB).`);
   }
-  const engine = String(a.inpaintEngine || "lama").toLowerCase();
-  if (!["lama", "propainter"].includes(engine)) {
-    throw new Error(`inpaintEngine inválido: ${a.inpaintEngine} (use lama | propainter).`);
+  // `band` = tarja opaca (padrão); `lama`/`propainter` = inpainting legado.
+  // `videoMode` é aceito como apelido de `inpaintEngine`.
+  const engineInformado = a.inpaintEngine || a.videoMode;
+  const engine = String(engineInformado || "band").toLowerCase();
+  if (!["band", "lama", "propainter"].includes(engine)) {
+    throw new Error(`inpaintEngine inválido: ${engineInformado} (use band | lama | propainter).`);
   }
   const fontSize = a.fontSize == null || a.fontSize === 0 ? 0 : Math.round(Number(a.fontSize));
   if (fontSize && (fontSize < 12 || fontSize > 200)) {
@@ -74,9 +79,12 @@ export function toolTranslateVideo(opts = {}) {
   // para a pasta de trabalho (`projects/<slug>/04_textures/video_work/...`).
   const slug = ctx.slug || "video";
   const idioma = o.sourceLang || ctx.meta?.sourceLang || "zh";
-  try {
-    registerProjectTool(slug, { name: "ProPainter", author: "sczhou", stage: "04_textures" });
-  } catch { /* crédito é acessório: nunca derruba o lote */ }
+  if (o.inpaintEngine !== "band") {
+    // A tarja opaca não usa rede neural; LaMa/ProPainter são os créditos legados.
+    try {
+      registerProjectTool(slug, { name: "ProPainter", author: "sczhou", stage: "04_textures" });
+    } catch { /* crédito é acessório: nunca derruba o lote */ }
+  }
 
   const script = path.join(PROJECT_ROOT, "scripts", "video", "video_pipeline.py");
   const args = [script, "--video", o.videoPath, "--slug", slug,
@@ -107,7 +115,7 @@ export function toolTranslateVideo(opts = {}) {
   logEvent(slug, {
     stage: "04_textures", severity: "info", code: "I_VIDEO_TRANSLATED",
     target: { file: o.videoPath },
-    message: `Legenda queimada trocada em ${resultado.blocks} bloco(s)`
+    message: `Legenda queimada trocada (${resultado.engine || o.inpaintEngine}) em ${resultado.blocks} bloco(s)`
       + `${resultado.frames ? `, ${resultado.frames} frame(s)` : ""}`
       + `${resultado.output ? ` → ${path.basename(resultado.output)}` : " (dryRun)"}.`,
   });

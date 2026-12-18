@@ -2,7 +2,7 @@
 
 O usuário **não** fará revisão manual de glossário nem edição de strings: ele só
 roda o teste final dentro do jogo. Execute o pipeline abaixo do início ao fim,
-**sem pausas**, usando as 29 tools estruturadas do `AutoLocalize-MCP`.
+**sem pausas**, usando as 30 tools estruturadas do `AutoLocalize-MCP`.
 
 > **Regra permanente de Git (v0.14.7+):** ao concluir qualquer correção, melhoria
 > ou integração e confirmar `npm test` **100%**, rode `git status`, faça `git add`
@@ -671,7 +671,7 @@ e apagava os originais, v0.23.3). Jogo já traduzido: com backup anterior o
     dono só. Teste 107 roda o `--selftest` do injetor (cabe, overflow recusado,
     build repetido idempotente, extração acha o slot).
 
-19f. **Vídeo com legenda queimada — `translate_video` (v0.32.1, 30ª tool).**
+19f. **Vídeo com legenda queimada — `translate_video` (v0.33.0, 30ª tool; tarja opaca `band` padrão).**
     `.mp4/.webm/.mkv/.bik/.unt` que trazem a legenda "assada" na imagem não passam
     por nenhuma superfície de texto (`.unt` é o vídeo do jogo: contêiner ASF com
     WMV3/WMA, igual a `.asf`/`.wmv`); a tool chama `scripts/video/video_pipeline.py`, que
@@ -702,17 +702,35 @@ e apagava os originais, v0.23.3). Jogo já traduzido: com backup anterior o
       `{origem: tradução}` e filtra por `--types`; `--types ""` aceita os registros
       de vídeo, que não têm `type`), depois `keep_alive: 0` nos modelos do Ollama —
       a GPU fica **livre antes** do ProPainter;
-    - **inpainting por segmento**: `expand_segments` pega só os intervalos com fala
+    - **tarja opaca (`inpaintEngine: "band"`, padrão desde a v0.33.0, sem GPU)**:
+      retângulo opaco `#0A0A0C` (`BAND_FILL`), canto arredondado de 12 px
+      (`BAND_RADIUS`), filete branco a 10% (`BAND_BORDER_ALPHA`) e texto PT-BR
+      branco centralizado em Segoe UI 46 px proporcionais à altura
+      (`BAND_FONT_RATIO`). `band_clean_text` higieniza o que a fonte não desenha
+      (`\\N`, `～`→`~`, `─`→`-`, controles, largura zero). `band_cues` dá
+      margem de fade de `BAND_PAD` (6 frames) em cada ponta do bloco, usa os runs
+      reais de fala (sem tarja vazia), descarta fala fora do vídeo e corta o cue
+      para **não sobrepor** o seguinte. `band_layout` dimensiona a tarja cobrindo a
+      bbox original + folga e o texto PT-BR medido, centralizada na bbox, limitada
+      a 94% da largura e 34% da altura (não vira faixa gigante). Com `--reuse-ass`
+      (sem OCR/bbox) `detect_source_bbox` mede a área do texto original pelo
+      detector do PaddleOCR em até 5 frames da fala. `render_band_frames` desenha
+      com Pillow e copia os frames sem fala; o render é ffmpeg/libx264 sem `.ass`.
+      Roda em **CPU**; `needs_cuda` só aciona `cuda_info` para `lama`/`propainter`.
+      `inpaint_report.json` grava `engine: "band"`, nº de blocos/cues, tempos e a
+      geometria de cada tarja;
+    - **inpainting por segmento (legado `lama`/`propainter`)**: `expand_segments` pega só os intervalos com fala
       (**+9 frames** de contexto, `SEGMENT_PAD`, unidos quando se tocam — 9 frames
       ≈ 0,4 s a 24 fps cobrem o fade) e `prepare_segments` recorta cada um na **ROI
       mínima** (`roi_box`: união das bboxes + 14 px + 16 px de margem, altura mínima
-      220 px de contexto, alinhada a 8 px). **Máscara propagada** (`objeto_union`):
-      a união dilatada das bboxes do segmento é desenhada em **todos** os frames da
-      janela expandida, não só nos frames em que o OCR disparou — é isso que apaga
-      o texto do fade-in inicial e do fade-out final (`mask_union`/
-      `mask_propagated` no `inpaint_report.json`). Frame sem legenda
+      220 px de contexto, alinhada a 8 px). **Máscara por frame** (`mask_mode
+      "glyph"`): top-hat isola o traço claro da letra (fundo preto, branco ou
+      nuvem), restrito à união das bboxes, com dilatação de 5 px (`--mask-dilate`)
+      para cobrir contorno/sombra — sem retângulo grande e sem máscara única
+      propagada, que deixava falas de fora quando o segmento unia vários cues.
+      Frame sem legenda
       é **cópia direta** e nunca entra na rede: o vídeo inteiro em 1920×378 levava
-      mais de uma hora numa RTX 2060 Super. **Motor padrão: LaMa TorchScript**
+      mais de uma hora numa RTX 2060 Super. **Motor legado `lama`: LaMa TorchScript**
       (`inpaintEngine: "lama"`): `scripts/video/lama_inpaint.py` carrega
       `C:\ComfyUI\models\inpaint\big-lama.pt` com
       `torch.jit.load(..., map_location="cuda").eval()` — sem subir o ComfyUI — e
@@ -723,20 +741,26 @@ e apagava os originais, v0.23.3). Jogo já traduzido: com backup anterior o
       temporal: `prefill_segment` apaga o texto do recorte com `cv2.inpaint`
       (Telea, +9 px, em escala reduzida para ~520 px) **antes** dele, porque o
       ProPainter mistura pixels das janelas temporais no resultado e deixava um
-      fantasma da legenda dentro do buraco; roda `--fp16 --subvideo_length 30
-      --neighbor_length 6 --ref_stride 15 --resize_ratio 1.0 --save_frames`.
+      fantasma da legenda dentro do buraco; roda `--fp16 --subvideo_length 48
+      --neighbor_length 10 --ref_stride 10 --resize_ratio 0.75 --save_frames`
+      (0,75 processa e devolve no tamanho do recorte; não é downscale permanente).
       `stitch_segment` devolve o recorte ao frame original **só na área mascarada**
-      (borda com 4 px de desfoque; no ProPainter, mais 6 px de desfoque dentro da
-      máscara contra eco de legenda); `inpaint_report.json` grava motor,
+      (borda com 4 px de desfoque, sem `ghost_blur`), preenche o miolo com a cor
+      local em fundo uniforme (preto/branco) e um `cv2.inpaint` Telea final apaga
+      eco fraco de texto nos frames do segmento. `--reuse-ass <arquivo.ass>` pula
+      OCR/tradução e reaproveita tradução/tempos PT-BR já validados.
+      `inpaint_report.json` grava motor,
       dispositivo, GPU, frames enviados/totais e tempo por segmento. **Trava de
-      CUDA**: `cuda_info` aborta com erro explícito se
-      `torch.cuda.is_available()` for falso — CPU não é opção (o `tools/env` não
-      tem torch; a inferência usa o Python global com torch cu121);
-    - **render**: `.ass` gerado por `build_ass` (fonte proporcional à altura, contorno
-      e sombra, quebra em espaço, acentos PT-BR), queimado por ffmpeg (`libx264`
-      CRF 16, `yuv420p`) e remuxado com o áudio original em
-      `04_textures/videos/`; `.bik` é reconvertido se o RAD existir. Os tempos vêm
-      de `sync_cues`: `Start`/`End` de cada evento ficam **na janela mascarada** do
+      CUDA (só para `lama`/`propainter`; `band` não usa): `cuda_info` aborta com
+      erro explícito se `torch.cuda.is_available()` for falso — CPU não é opção
+      para os motores de IA (o `tools/env` não tem torch; a inferência usa o Python
+      global com torch cu121);
+    - **render**: no `band`, ffmpeg codifica os frames já com a tarja (`libx264`
+      CRF 16, `yuv420p`) e remuxa o áudio original; no legado, `.ass` gerado por
+      `build_ass` (fonte proporcional à altura, contorno e sombra, quebra em espaço,
+      acentos PT-BR) é queimado por ffmpeg e remuxado em `04_textures/videos/`;
+      `.bik` é reconvertido se o RAD existir. Os tempos do legado vêm de
+      `sync_cues`: `Start`/`End` de cada evento ficam **na janela mascarada** do
       segmento (não no frame em que o OCR viu o texto) e o evento que termina é
       cortado no começo do seguinte, sem sobreposição — evitando PT-BR sobre frame
       sem máscara.
@@ -754,7 +778,7 @@ e apagava os originais, v0.23.3). Jogo já traduzido: com backup anterior o
     versão do torch, GPU e VRAM.
     Parâmetros: `videoPath` (obrigatório), `projectSlug`, `sourceLang`,
     `roiBottomRatio` (0–1, padrão 0.35), `subvideoLength` (10–200, padrão 30),
-    `inpaintEngine` (`lama` padrão | `propainter`), `fontSize` (auto pela altura) e
+    `inpaintEngine`/`videoMode` (`band` padrão | `lama` | `propainter`), `fontSize` (auto pela altura) e
     `dryRun` (para no OCR/tradução). A validação de
     parâmetro vive em `validateVideoOptions` (`src/video.js`) e é testada offline.
     **Build**: `04_textures/videos/` espelha a árvore do jogo (ex.:

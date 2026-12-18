@@ -3409,7 +3409,8 @@ makeNsisFixture();
 }
 
 // 108. translate_video: agrupamento temporal do OCR, `.ass` com acentos e
-// quebra de linha, validação de parâmetro e registro da 30ª tool.
+// quebra de linha, tarja opaca (band) padrão sem GPU, validação de parâmetro e
+// registro da 30ª tool.
 {
   const py = pythonBin();
   assert(py, "python necessario para o selftest de video");
@@ -3418,15 +3419,19 @@ makeNsisFixture();
   { encoding: "utf8", cwd: root });
   assert.strictEqual(r.status, 0, (r.stderr || r.stdout || "").slice(0, 600));
   const st = JSON.parse((r.stdout || "").trim().split("\n").pop());
-  assert(st.ok === true && st.checks >= 9 && st.blocks === 2, JSON.stringify(st));
+  assert(st.ok === true && st.checks >= 12 && st.blocks === 2 && st.engine === "band", JSON.stringify(st));
 
   const vid = await import("../src/video.js");
   const opcoes = vid.validateVideoOptions({ videoPath: "intro.mp4" });
   assert.strictEqual(opcoes.roiBottomRatio, 0.35, JSON.stringify(opcoes));
   assert.strictEqual(opcoes.subvideoLength, 30, JSON.stringify(opcoes));
-  assert.strictEqual(opcoes.inpaintEngine, "lama", JSON.stringify(opcoes));
+  assert.strictEqual(opcoes.inpaintEngine, "band", JSON.stringify(opcoes));
+  assert.strictEqual(vid.validateVideoOptions({ videoPath: "a.mp4", inpaintEngine: "lama" }).inpaintEngine, "lama");
   assert.strictEqual(vid.validateVideoOptions({ videoPath: "a.mp4", inpaintEngine: "propainter" }).inpaintEngine, "propainter");
+  assert.strictEqual(vid.validateVideoOptions({ videoPath: "a.mp4", videoMode: "propainter" }).inpaintEngine, "propainter");
+  assert.strictEqual(vid.validateVideoOptions({ videoPath: "a.mp4", videoMode: "band" }).inpaintEngine, "band");
   assert.throws(() => vid.validateVideoOptions({ videoPath: "a.mp4", inpaintEngine: "x" }), /inpaintEngine/);
+  assert.throws(() => vid.validateVideoOptions({ videoPath: "a.mp4", videoMode: "x" }), /inpaintEngine/);
   assert.throws(() => vid.validateVideoOptions({ videoPath: "" }), /videoPath/);
   assert.throws(() => vid.validateVideoOptions({ videoPath: "a.exe" }), /extensão não suportada/);
   // `.unt` é o vídeo do jogo (ASF/WMV); a saída PT-BR sai em `.mp4`.
@@ -3445,6 +3450,17 @@ makeNsisFixture();
   assert(/objeto_union/.test(pyVideo) && /mask_propagated/.test(pyVideo),
     "pipeline sem uniao/propagacao da mascara no segmento");
   assert(/sync_cues/.test(pyVideo), "pipeline sem sync_cues (.ass fora da janela mascarada)");
+  // tarja opaca (band) é o motor padrão, roda sem CUDA e cobre a bbox original
+  assert(/DEFAULT_INPAINT_ENGINE = "band"/.test(pyVideo), "pipeline sem band como motor padrão");
+  assert(/BAND_FILL = \(10, 10, 12\)/.test(pyVideo), "pipeline sem cor opaca #0A0A0C da tarja");
+  assert(/BAND_RADIUS = 12/.test(pyVideo) && /BAND_BORDER_ALPHA = 0\.10/.test(pyVideo),
+    "pipeline sem canto arredondado/filete 10% da tarja");
+  assert(/def band_clean_text\(/.test(pyVideo) && /def band_layout\(/.test(pyVideo)
+    && /def band_cues\(/.test(pyVideo) && /def render_band_frames\(/.test(pyVideo),
+    "pipeline sem funções da tarja (layout/texto/cues/render)");
+  assert(/def needs_cuda\(/.test(pyVideo) && /if not needs_cuda\(inpaint_engine\)/.test(pyVideo),
+    "band não pode depender de cuda_info (trava só para lama/propainter)");
+  assert(/def detect_source_bbox\(/.test(pyVideo), "band sem bbox do texto original no --reuse-ass");
   assert(/ocr_step=1/.test(pyVideo) && /default=1\)/.test(pyVideo),
     "pipeline sem OCR a cada frame (step 1)");
   // inpainting só nos segmentos com legenda, em ROI recortada, e nunca em CPU
@@ -3462,9 +3478,11 @@ makeNsisFixture();
   const registradas = (fonte.match(/server\.tool\(/g) || []).length;
   assert.strictEqual(registradas, 30, `esperava 30 tools, achei ${registradas}`);
   assert(/server\.tool\("translate_video"/.test(fonte), "translate_video nao registrada");
+  assert(/inpaintEngine: z\.enum\(\["band", "lama", "propainter"\]\)/.test(fonte),
+    "schema de translate_video sem band/lama/propainter");
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  assert.strictEqual(pkg.version, "0.32.3", pkg.version);
-  ok("translate_video: OCR temporal agrupado, .ass com acentos/quebra e 30 tools registradas");
+  assert.strictEqual(pkg.version, "0.33.0", pkg.version);
+  ok("translate_video: tarja opaca (band) padrão sem GPU, OCR agrupado, .ass com acentos/quebra e 30 tools registradas");
 }
 
 const TOTAL = 108;

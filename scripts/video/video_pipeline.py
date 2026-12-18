@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Pipeline de vídeo: tira a legenda queimada e queima a nova em PT-BR.
 
-Cinco etapas isoladas de VRAM (a GPU é uma RTX 2060 Super de 8 GB):
+Motor padrão: `band` (tarja opaca #0A0A0C com texto PT-BR, Pillow + ffmpeg, sem
+GPU). `lama` e `propainter` seguem como inpainting por IA legado (exigem CUDA).
+
+Cinco etapas:
 
 1. `Extraindo frames`      — ffmpeg/RAD converte (.bik) e separa frames PNG + áudio.
 2. `OCR Temporal`          — PaddleOCR só na faixa inferior, agrupado em falas.
 3. `Traduzindo falas`      — pipeline híbrido do projeto (2 fases) + Ollama descarregado.
-4. `Inpainting ProPainter` — máscara só nos intervalos com legenda, ROI recortada,
-                             FP16 e fatias curtas para não estourar a VRAM.
-5. `Renderizando legenda`  — .ass com acentos PT-BR queimada por ffmpeg + remux do áudio.
+4. `Aplicando tarja`       — band: retângulo opaco sobre a legenda original + texto
+                             PT-BR (lama/propainter: inpainting por segmento na GPU).
+5. `Renderizando legenda`  — band: ffmpeg libx264 + remux; legado: .ass queimado.
 
 Uso:
     python scripts/video/video_pipeline.py --video <arquivo> --slug <projeto> [--dry-run]
@@ -42,6 +45,27 @@ STEPS = [
     "Inpainting ProPainter (GPU)",
     "Renderizando legenda & Remux",
 ]
+# `band` = tarja opaca (padrão, sem GPU); `lama` e `propainter` = inpainting por IA legado.
+INPAINT_ENGINES = ("band", "lama", "propainter")
+DEFAULT_INPAINT_ENGINE = "band"
+BAND_FILL = (10, 10, 12)       # #0A0A0C opaco
+BAND_RADIUS = 12               # px de canto arredondado a 1080p
+BAND_BORDER_ALPHA = 0.10       # filete branco a 10% de opacidade
+BAND_FONT_RATIO = 46 / 1080.0  # Segoe UI 46 px a 1080p, proporcional à altura
+BAND_PAD = 6                   # frames de fade-in/fade-out nas pontas da fala
+
+
+def steps_for(engine):
+    """Rótulos do HUD para o motor escolhido (só o passo 4 muda)."""
+    passos = list(STEPS)
+    if str(engine) == "band":
+        passos[3] = "Aplicando tarja opaca (band)"
+    return passos
+
+
+def needs_cuda(engine):
+    """A trava de CUDA (`cuda_info`) só vale para os motores de IA legados."""
+    return str(engine or "").lower() in ("lama", "propainter")
 
 
 # --------------------------------------------------------------------------- #
@@ -260,6 +284,299 @@ def build_ass(cues, width, height, font_size=None, margin_v=None, font="Arial"):
 
 def looks_like_cjk(texto):
     return bool(re.search(r"[\u3400-\u9fff\uff00-\uffef]", str(texto or "")))
+
+
+# --------------------------------------------------------------------------- #
+# Tarja opaca (`band`): texto higienizado, geometria e composição sem GPU
+# --------------------------------------------------------------------------- #
+_BAND_FONT_CACHE = {}
+
+
+def band_clean_text(texto):
+    """Higieniza o texto para a fonte da tarja.
+
+    Remove/mapeia o que a Segoe UI não desenha ou que o `.ass`/OCR deixa passar:
+    `\\N` e quebras viram espaço, `～` vira `~`, o traço de caixa `─` vira `-`,
+    controles e largura zero saem fora; chaves viram parênteses.
+    """
+    t = str(texto or "")
+    t = t.replace("\\N", " ").replace("\\n", " ")
+    t = re.sub(r"[\r\n\t]+", " ", t)
+    t = re.sub(r"[\u200b-\u200f\u202a-\u202e\ufeff\u00ad]", "", t)
+    t = re.sub(r"[\x00-\x1f\x7f]", "", t)
+    t = t.replace("\uff5e", "~").replace("\u301c", "~").replace("\u223c", "~")
+    t = re.sub(r"[\u2500-\u257f]", "-", t)
+    t = t.replace("{", "(").replace("}", ")")
+    t = re.sub(r"\s+", " ", t).strip()
+    return t
+
+
+def _band_font_path():
+    """Caminho da fonte legível da tarja (Segoe UI; cai para Arial/DejaVu)."""
+    candidatos = [os.environ.get("AUTOLOCALIZE_BAND_FONT"),
+                  r"C:\Windows\Fonts\segoeui.ttf",
+                  r"C:\Windows\Fonts\seguisb.ttf",
+                  r"C:\Windows\Fonts\arial.ttf",
+                  "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+                  "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"]
+    for cand in candidatos:
+        if cand and os.path.exists(cand):
+            return cand
+    return None
+
+
+def band_font(size):
+    """Fonte TrueType no tamanho pedido (cache por tamanho)."""
+    from PIL import ImageFont
+    chave = int(size)
+    if chave in _BAND_FONT_CACHE:
+        return _BAND_FONT_CACHE[chave]
+    caminho = _band_font_path()
+    fonte = None
+    if caminho:
+        try:
+            fonte = ImageFont.truetype(caminho, chave)
+        except Exception:  # noqa: BLE001
+            fonte = None
+    if fonte is None:
+        try:
+            fonte = ImageFont.load_default(size=chave)
+        except Exception:  # noqa: BLE001
+            fonte = ImageFont.load_default()
+    _BAND_FONT_CACHE[chave] = fonte
+    return fonte
+
+
+def _band_text_width(font, texto, fs):
+    """Largura do texto em px (Pillow; fallback por densidade de caracteres)."""
+    if not texto:
+        return 0.0
+    try:
+        return float(font.getlength(texto))
+    except Exception:  # noqa: BLE001
+        try:
+            return float(font.getsize(texto)[0])
+        except Exception:  # noqa: BLE001
+            return float(len(texto) * 0.56 * max(1, int(fs)))
+
+
+def _band_wrap(texto, font, fs, max_width):
+    """Quebra gulosa por palavra para caber em `max_width` px."""
+    palavras = str(texto).split()
+    if not palavras:
+        return []
+    linhas, atual = [], ""
+    for p in palavras:
+        teste = p if not atual else atual + " " + p
+        if not atual or _band_text_width(font, teste, fs) <= max_width:
+            atual = teste
+        else:
+            linhas.append(atual)
+            atual = p
+    if atual:
+        linhas.append(atual)
+    return linhas
+
+
+def band_layout(texto, bbox, width, height, font_size=None):
+    """Geometria da tarja para uma fala (pura, testável offline).
+
+    Cobre a bbox do texto original com folga (`pad_x`/`pad_y`) e também o texto
+    PT-BR medido na fonte; fica centralizada na bbox e nunca passa de 94% da
+    largura nem de 34% da altura (não vira faixa gigante) nem sai do frame.
+    """
+    width = int(width or 1920)
+    height = int(height or 1080)
+    limpo = band_clean_text(texto)
+    fs = int(font_size or max(14, round(height * BAND_FONT_RATIO)))
+    font = band_font(fs)
+    radius = max(6, round(BAND_RADIUS * height / 1080.0))
+    border = max(1, round(2 * height / 1080.0))
+    pad_x = max(8, round(fs * 0.85))
+    pad_y = max(6, round(fs * 0.45))
+    gap = max(2, round(fs * 0.18))
+    max_text_w = max(fs * 4.0, round(width * 0.86) - 2 * pad_x)
+    linhas = _band_wrap(limpo, font, fs, max_text_w) if limpo else []
+    text_w = max([_band_text_width(font, l, fs) for l in linhas] or [0.0])
+    line_h = round(fs * 1.12)
+    text_h = (len(linhas) * line_h + max(0, len(linhas) - 1) * gap) if linhas else 0
+    if bbox and len(bbox) >= 4:
+        bx1, by1, bx2, by2 = [float(v) for v in bbox[:4]]
+        bw = min(max(0.0, bx2 - bx1), width * 0.86)
+        bh = min(max(0.0, by2 - by1), height * 0.30)
+        cx = (bx1 + bx2) / 2.0
+        cy = (by1 + by2) / 2.0
+    else:
+        cx = width / 2.0
+        cy = height * 0.905
+        bw = bh = 0.0
+    largura = int(math.ceil(max(text_w, bw) + 2 * pad_x))
+    altura = int(math.ceil(max(text_h, bh) + 2 * pad_y))
+    largura = max(fs * 2, min(largura, round(width * 0.94)))
+    altura = max(round(fs * 1.6), min(altura, round(height * 0.34)))
+    x = int(round(cx - largura / 2.0))
+    y = int(round(cy - altura / 2.0))
+    x = max(0, min(x, width - largura))
+    y = max(0, min(y, height - altura))
+    return {"x": x, "y": y, "w": largura, "h": altura, "radius": radius, "border": border,
+            "font_size": fs, "lines": linhas, "text": "\n".join(linhas),
+            "pad_x": pad_x, "pad_y": pad_y, "line_gap": gap}
+
+
+def band_cues(blocos, total_frames, fps, width, height, font_size=None, pad=BAND_PAD):
+    """Converte as falas em cues da tarja: margem de fade e sem sobreposição.
+
+    Cada fala ganha `pad` frames antes/depois (cobre a legenda translúcida do
+    fade) e a tarja é dimensionada pela bbox original + texto PT-BR. Cue que
+    encostaria no seguinte é cortado no frame anterior ao começo dele; fala sem
+    texto ou fora do vídeo não cria tarja vazia.
+    """
+    fps = max(float(fps or 0), 1e-6)
+    total = int(total_frames or 0)
+    cues = []
+    for b in sorted(blocos or [], key=lambda x: (int(x["start_frame"]), int(x["end_frame"]))):
+        s = max(0, int(b["start_frame"]) - int(pad))
+        e = min(total - 1, int(b["end_frame"]) + int(pad))
+        if total <= 0 or e < s:
+            continue
+        texto = b.get("translation") or b.get("text") or ""
+        if not band_clean_text(texto):
+            continue
+        bbox = b.get("bbox")
+        cues.append({"start_frame": s, "end_frame": e, "start": s / fps, "end": (e + 1) / fps,
+                     "text": texto,
+                     "source_bbox": [round(float(v), 1) for v in bbox[:4]] if bbox else None,
+                     "band": band_layout(texto, bbox, width, height, font_size)})
+    for i, atual in enumerate(cues):
+        if i + 1 < len(cues) and cues[i + 1]["start_frame"] <= atual["end_frame"]:
+            atual["end_frame"] = max(atual["start_frame"], cues[i + 1]["start_frame"] - 1)
+            atual["end"] = (atual["end_frame"] + 1) / fps
+    return cues
+
+
+def render_band_frames(frames_dir, nomes, cues, out_dir, progress=None):
+    """Desenha a tarja opaca (Pillow) nos frames de cada cue e copia o resto.
+
+    Visual: retângulo opaco #0A0A0C, canto arredondado, filete branco a 10% e
+    texto PT-BR branco centralizado. Sem GPU, sem rede: roda em CPU.
+    """
+    from PIL import Image, ImageDraw
+    os.makedirs(out_dir, exist_ok=True)
+    if not nomes:
+        return 0
+    with Image.open(os.path.join(frames_dir, nomes[0])) as img:
+        largura, altura = img.size
+    # Overlays são iguais dentro de um cue: desenha uma vez por cue.
+    por_frame = {}
+    for c in cues or []:
+        b = c["band"]
+        corpo = Image.new("RGBA", (largura, altura), (0, 0, 0, 0))
+        caixa = (b["x"], b["y"], b["x"] + b["w"] - 1, b["y"] + b["h"] - 1)
+        ImageDraw.Draw(corpo).rounded_rectangle(caixa, radius=b["radius"],
+                                                fill=tuple(BAND_FILL) + (255,))
+        if b["text"]:
+            ImageDraw.Draw(corpo).multiline_text(
+                (b["x"] + b["w"] / 2.0, b["y"] + b["h"] / 2.0), b["text"],
+                font=band_font(b["font_size"]), fill=(255, 255, 255, 255),
+                anchor="mm", align="center", spacing=b.get("line_gap", 4))
+        borda = Image.new("RGBA", (largura, altura), (0, 0, 0, 0))
+        ImageDraw.Draw(borda).rounded_rectangle(
+            caixa, radius=b["radius"], outline=(255, 255, 255, int(round(BAND_BORDER_ALPHA * 255))),
+            width=b["border"])
+        overlay = Image.alpha_composite(corpo, borda)
+        for f in range(int(c["start_frame"]), int(c["end_frame"]) + 1):
+            if 0 <= f < len(nomes):
+                por_frame[f] = overlay
+    aplicados = 0
+    for i, nome in enumerate(nomes):
+        origem = os.path.join(frames_dir, nome)
+        destino = os.path.join(out_dir, nome)
+        overlay = por_frame.get(i)
+        if overlay is None:
+            shutil.copy2(origem, destino)
+        else:
+            with Image.open(origem) as img:
+                composto = Image.alpha_composite(img.convert("RGBA"), overlay).convert("RGB")
+            composto.save(destino)
+            aplicados += 1
+        if progress is not None:
+            progress.tick(current=i + 1, total=len(nomes))
+    return aplicados
+
+
+_TEXT_DET = None
+_TEXT_DET_FAILED = False
+
+
+def _text_detector():
+    """Detector de texto do PaddleOCR (só caixas, sem reconhecer), carregado uma vez."""
+    global _TEXT_DET, _TEXT_DET_FAILED
+    if _TEXT_DET is None and not _TEXT_DET_FAILED:
+        try:
+            from paddleocr import TextDetection
+            _TEXT_DET = TextDetection(enable_mkldnn=False)
+        except Exception:  # noqa: BLE001
+            _TEXT_DET_FAILED = True
+    return _TEXT_DET
+
+
+def detect_source_bbox(frames_dir, frames, start_frame, end_frame, width, height,
+                       roi_ratio=0.35, samples=5):
+    """BBox do texto original numa fala, só para dimensionar a tarja.
+
+    Usado com `--reuse-ass` (que pula o OCR e não tem bbox): o detector roda em
+    até `samples` frames da fala e devolve a união das caixas (caixa alta do
+    detector, larga demais, é descartada). Sem detector, cai numa caixa padrão
+    centralizada no rodapé.
+    """
+    import numpy as np
+    from PIL import Image
+    total = len(frames or [])
+    padrao = [round(width * 0.20), round(height * 0.84), round(width * 0.80), round(height * 0.95)]
+    if total <= 0:
+        return padrao
+    s = max(0, min(total - 1, int(start_frame)))
+    e = max(s, min(total - 1, int(end_frame)))
+    det = _text_detector()
+    if det is None:
+        return padrao
+    topo = max(0, int(height * (1.0 - float(roi_ratio))))
+    passos = max(1, int(samples) - 1)
+    indices = sorted(set(s + (e - s) * k // passos for k in range(passos + 1)))
+    caixas = []
+    for idx in indices:
+        try:
+            with Image.open(os.path.join(frames_dir, frames[idx])) as img:
+                recorte = img.crop((0, topo, width, height)).convert("RGB")
+            escala = min(1.0, 960.0 / max(1, recorte.width))
+            if escala < 1.0:
+                recorte = recorte.resize((int(round(recorte.width * escala)),
+                                          max(1, int(round(recorte.height * escala)))), Image.LANCZOS)
+            resultado = det.predict(np.array(recorte))
+        except Exception:  # noqa: BLE001
+            continue
+        for pagina in resultado or []:
+            if not hasattr(pagina, "get"):
+                continue
+            polis = pagina.get("dt_polys")
+            scores = pagina.get("dt_scores")
+            if polis is None:
+                continue
+            for i, poly in enumerate(polis):
+                if scores is not None and float(scores[i]) < 0.7:
+                    continue
+                xs = [float(p[0]) / escala for p in poly]
+                ys = [float(p[1]) / escala + topo for p in poly]
+                x1, y1, x2, y2 = min(xs), min(ys), max(xs), max(ys)
+                bw, bh = x2 - x1, y2 - y1
+                if y1 < topo or bh > height * 0.12 or bw > width * 0.95 or bw < width * 0.03:
+                    continue
+                caixas.append([x1, y1, x2, y2])
+    if not caixas:
+        return padrao
+    u = uniao_bbox(caixas)
+    return [round(max(0.0, u[0] - 6)), round(max(0.0, u[1] - 6)),
+            round(min(float(width), u[2] + 6)), round(min(float(height), u[3] + 6))]
 
 
 # --------------------------------------------------------------------------- #
@@ -558,8 +875,56 @@ def objeto_union(blocos, dilate=MASK_DILATE):
     return [uniao[0] - dilate, uniao[1] - dilate, uniao[2] + dilate, uniao[3] + dilate]
 
 
+def parse_ass(caminho):
+    """Lê os `Dialogue:` de um `.ass` e devolve `[{start, end, text}]` em segundos.
+
+    Usado por `--reuse-ass`: reaproveita a tradução/tempos já validados sem
+    rodar OCR e tradução de novo (o texto PT-BR não muda).
+    """
+    cues = []
+    with open(caminho, encoding="utf-8-sig") as fh:
+        for linha in fh:
+            if not linha.startswith("Dialogue:"):
+                continue
+            partes = linha.split(",", 9)
+            if len(partes) < 10:
+                continue
+            def seg(t):
+                h, m, s = t.strip().split(":")
+                return int(h) * 3600 + int(m) * 60 + float(s)
+            texto = re.sub(r"\{[^}]*\}", "", partes[9]).replace("\\N", " ").strip()
+            if texto:
+                cues.append({"start": seg(partes[1]), "end": seg(partes[2]), "text": texto})
+    return cues
+
+
+def glyph_mask(gray, area, dilate=5):
+    """Máscara no formato das letras (brilho + contorno escuro), não retângulo.
+
+    `area` é a união das bboxes do segmento; a máscara fica restrita a ela. O
+    texto branco com contorno escuro aparece em fundo claro e escuro; a
+    dilatação pequena cobre só a sombra do glifo, sem bloco retangular.
+    """
+    import cv2
+    import numpy as np
+    g = gray.astype(np.uint8)
+    # Top-hat isola traço fino e claro (letra) de manchas largas do fundo:
+    # funciona no preto, no branco e nas nuvens; o contorno escuro do texto
+    # entra junto depois da dilatação pequena.
+    th = cv2.morphologyEx(g, cv2.MORPH_TOPHAT, np.ones((15, 15), np.uint8))
+    m = ((th > 55) & (g > 190)).astype(np.uint8) * 255
+    x1, y1, x2, y2 = [int(v) for v in area]
+    keep = np.zeros_like(m)
+    keep[max(0, y1 - 6):y2 + 6, max(0, x1 - 6):x2 + 6] = 255
+    m = cv2.bitwise_and(m, keep)
+    if dilate:
+        m = cv2.dilate(m, np.ones((int(dilate), int(dilate)), np.uint8))
+    return m
+
+
 def prepare_segments(work_dir, frames_dir, frames, blocos, pad=SEGMENT_PAD, margin=16,
-                     dilate=MASK_DILATE, min_height=220):
+                     dilate=MASK_DILATE, min_height=220, mask_mode="glyph",
+                     mask_dilate=5):
     """Recorta frames e máscaras por segmento de fala (ROI mínima).
 
     Cada segmento grava `<work_dir>/seg_NNN/frames` e `/masks` só com os frames
@@ -588,12 +953,22 @@ def prepare_segments(work_dir, frames_dir, frames, blocos, pad=SEGMENT_PAD, marg
         caixa_uniao = objeto_union(alvo, dilate=dilate)
         area = [max(0.0, caixa_uniao[0] - x), max(0.0, caixa_uniao[1] - y),
                 min(float(w), caixa_uniao[2] - x), min(float(h), caixa_uniao[3] - y)]
+        # Máscara de glifo por frame: cada fala tem sua linha e posição, e no
+        # fade o texto ainda aparece; a união de amostras deixava falas de fora.
         for i, nome in enumerate(nomes):
             with Image.open(os.path.join(frames_dir, nome)) as img:
                 img.crop((x, y, x + w, y + h)).save(os.path.join(frames_seg, f"{i:04d}.png"))
-            mascara = Image.new("L", (w, h), 0)
-            ImageDraw.Draw(mascara).rectangle(area, fill=255)
-            mascara.save(os.path.join(masks_seg, f"{i:04d}.png"))
+                mascara_glifo = None
+                if mask_mode == "glyph":
+                    import numpy as np
+                    cinza = np.array(img.crop((x, y, x + w, y + h)).convert("L"))
+                    mascara_glifo = glyph_mask(cinza, area, dilate=mask_dilate)
+            if mascara_glifo is not None and mascara_glifo.any():
+                Image.fromarray(mascara_glifo).save(os.path.join(masks_seg, f"{i:04d}.png"))
+            else:
+                mascara = Image.new("L", (w, h), 0)
+                ImageDraw.Draw(mascara).rectangle(area, fill=255)
+                mascara.save(os.path.join(masks_seg, f"{i:04d}.png"))
         segmentos.append({"index": idx + 1, "start": s, "end": e, "frames": nomes,
                           "box": [x, y, w, h], "dir": pasta,
                           "mask_union": [round(v, 1) for v in caixa_uniao],
@@ -800,16 +1175,18 @@ def lama_all(segmentos, modelo=None, device="cuda", batch=4, work_dir=None):
     return [j["output"] for j in jobs]
 
 
-def inpaint_segment(propainter_dir, seg, subvideo=30, neighbor=6, ref_stride=15, fps=24):
+def inpaint_segment(propainter_dir, seg, subvideo=48, neighbor=10, ref_stride=10, fps=24,
+                    resize=1.0):
     """Prefill + ProPainter só no recorte do segmento (FP16, escala nativa)."""
     entrada = prefill_segment(seg)
     limpos = inpaint(propainter_dir, entrada, seg["masks_dir"],
                      os.path.join(seg["dir"], "clean"), subvideo=subvideo, fp16=True,
-                     neighbor=neighbor, ref_stride=ref_stride, fps=fps, resize=1.0)
-    return limpos, 1.0
+                     neighbor=neighbor, ref_stride=ref_stride, fps=fps, resize=resize)
+    return limpos, resize
 
 
-def stitch_segment(frames_dir, seg, limpos_dir, final_dir, feather=4, ghost_blur=6):
+def stitch_segment(frames_dir, seg, limpos_dir, final_dir, feather=4, ghost_blur=0,
+                   uniform_fill=True):
     """Devolve o recorte limpo ao frame original, só na área mascarada.
 
     A máscara (já dilatada) recebe um desfoque de `feather` px para a emenda não
@@ -832,6 +1209,18 @@ def stitch_segment(frames_dir, seg, limpos_dir, final_dir, feather=4, ghost_blur
         if ghost_blur:
             borrado = limpo.filter(ImageFilter.GaussianBlur(ghost_blur))
             limpo = Image.composite(borrado, limpo, mascara)
+        if uniform_fill:
+            # Fundo preto/branco: preenche o miolo com a cor local. Sem isso o
+            # ProPainter deixa um eco fraco do texto no fade para preto.
+            import numpy as np
+            import cv2
+            arr = np.array(limpo)
+            m = np.array(mascara)
+            anel = cv2.dilate(m, np.ones((21, 21), np.uint8)) - m
+            vals = arr[anel > 0]
+            if len(vals) > 100 and float(vals.std()) < 15.0:
+                arr[m > 0] = np.median(vals, axis=0).astype(np.uint8)
+                limpo = Image.fromarray(arr)
         suave = mascara.filter(ImageFilter.GaussianBlur(feather)) if feather else mascara
         original.paste(Image.composite(limpo, original.crop((x, y, x + w, y + h)), suave), (x, y))
         original.save(os.path.join(final_dir, nome))
@@ -857,12 +1246,14 @@ def ass_filter_path(caminho):
 
 
 def render(ffmpeg, frames_dir, audio, ass_path, destino, fps):
-    """Queima o `.ass` nos frames limpos e remuxa o áudio original."""
+    """Queima o `.ass` (quando há) nos frames limpos e remuxa o áudio original."""
     cmd = [ffmpeg, "-y", "-framerate", str(fps),
            "-i", os.path.join(frames_dir, "%06d.png")]
     if audio and os.path.exists(audio):
         cmd += ["-i", audio]
-    cmd += ["-vf", f"ass='{ass_filter_path(ass_path)}'", "-c:v", "libx264", "-crf", "16", "-preset", "medium",
+    if ass_path:
+        cmd += ["-vf", f"ass='{ass_filter_path(ass_path)}'"]
+    cmd += ["-c:v", "libx264", "-crf", "16", "-preset", "medium",
             "-pix_fmt", "yuv420p"]
     if audio and os.path.exists(audio):
         cmd += ["-c:a", "aac", "-b:a", "192k", "-shortest"]
@@ -874,9 +1265,10 @@ def render(ffmpeg, frames_dir, audio, ass_path, destino, fps):
 # --------------------------------------------------------------------------- #
 # Orquestração
 # --------------------------------------------------------------------------- #
-def pipeline(video, slug, roi_ratio=0.35, subvideo=30, font_size=None,
+def pipeline(video, slug, roi_ratio=0.35, subvideo=48, font_size=None,
              dry_run=False, ocr_step=1, lang="ch", work_root=None,
-             inpaint_engine="lama", lama_model=None):
+             inpaint_engine="lama", lama_model=None, neighbor=10, ref_stride=10,
+             mask_dilate=5, reuse_ass=None, resize=1.0):
     from progress_tracker import Progress, progress_path
 
     if not os.path.exists(video):
@@ -906,33 +1298,114 @@ def pipeline(video, slug, roi_ratio=0.35, subvideo=30, font_size=None,
         frames = extract_frames(ffmpeg, origem, frames_dir, audio)
         progress.tick(current=len(frames), total=len(frames))
 
-        progress.stage(STEPS[1], model="PaddleOCR", total=len(frames))
-        deteccoes = ocr_frames(frames_dir, frames, roi_ratio, ocr_step, lang, progress)
-        blocos = group_detections(merge_frame_detections(deteccoes))
-        # Um único frame amostrado é 1/(fps/step) de segundo: legenda real aparece
-        # em pelo menos dois; o resto é ruído de OCR ("Y", "2") que só sujaria a máscara.
-        blocos = [b for b in blocos if int(b.get("frames") or 0) > 1]
-        blocos = merge_split_blocks(blocos)
         relatorio = os.path.join(trabalho, "subtitles_extracted.json")
-        with open(relatorio, "w", encoding="utf-8") as fh:
-            json.dump({"video": video, "fps": info["fps"], "width": info["width"],
-                       "height": info["height"], "duration": info["duration"],
-                       "roiBottomRatio": roi_ratio, "blocks": blocos,
-                       "detections": len(deteccoes)}, fh, ensure_ascii=False, indent=1)
+        if reuse_ass:
+            # Tradução/tempos já validados: pula OCR e tradução, mantém o texto.
+            cues_ass = parse_ass(reuse_ass)
+            faixa = [int(info["width"] * 0.05), int(info["height"] * 0.80),
+                     int(info["width"] * 0.95), int(info["height"] * 0.97)]
+            blocos = []
+            for c in cues_ass:
+                s = max(0, int(round(c["start"] * info["fps"])))
+                e = min(len(frames) - 1, max(s, int(round(c["end"] * info["fps"])) - 1))
+                if s >= len(frames):
+                    continue  # fala depois do fim do vídeo (ex.: teste de 35 s com .ass longo)
+                # No modo band a tarja é dimensionada pela bbox real do texto
+                # original (detect_source_bbox); a faixa fixa só serve ao legado.
+                blocos.append({"start_frame": s, "end_frame": e, "text": c["text"],
+                               "translation": c["text"],
+                               "bbox": None if inpaint_engine == "band" else faixa,
+                               "frames": e - s + 1})
+            deteccoes = []
+            with open(relatorio, "w", encoding="utf-8") as fh:
+                json.dump({"video": video, "fps": info["fps"], "width": info["width"],
+                           "height": info["height"], "duration": info["duration"],
+                           "roiBottomRatio": roi_ratio, "blocks": blocos,
+                           "reuseAss": reuse_ass, "detections": 0}, fh,
+                          ensure_ascii=False, indent=1)
+        else:
+            progress.stage(STEPS[1], model="PaddleOCR", total=len(frames))
+            deteccoes = ocr_frames(frames_dir, frames, roi_ratio, ocr_step, lang, progress)
+            blocos = group_detections(merge_frame_detections(deteccoes))
+            # Um único frame amostrado é 1/(fps/step) de segundo: legenda real aparece
+            # em pelo menos dois; o resto é ruído de OCR ("Y", "2") que só sujaria a máscara.
+            blocos = [b for b in blocos if int(b.get("frames") or 0) > 1]
+            blocos = merge_split_blocks(blocos)
+            with open(relatorio, "w", encoding="utf-8") as fh:
+                json.dump({"video": video, "fps": info["fps"], "width": info["width"],
+                           "height": info["height"], "duration": info["duration"],
+                           "roiBottomRatio": roi_ratio, "blocks": blocos,
+                           "detections": len(deteccoes)}, fh, ensure_ascii=False, indent=1)
 
-        progress.stage(STEPS[2], model="hy-mt1.5 → gemma3-12b", total=len(blocos))
-        blocos = translate_blocks(blocos, slug, lang, progress=progress)
-        with open(relatorio, "w", encoding="utf-8") as fh:
-            json.dump({"video": video, "fps": info["fps"], "width": info["width"],
-                       "height": info["height"], "duration": info["duration"],
-                       "roiBottomRatio": roi_ratio, "blocks": blocos,
-                       "detections": len(deteccoes)}, fh, ensure_ascii=False, indent=1)
+            progress.stage(STEPS[2], model="hy-mt1.5 → gemma3-12b", total=len(blocos))
+            blocos = translate_blocks(blocos, slug, lang, progress=progress)
+            with open(relatorio, "w", encoding="utf-8") as fh:
+                json.dump({"video": video, "fps": info["fps"], "width": info["width"],
+                           "height": info["height"], "duration": info["duration"],
+                           "roiBottomRatio": roi_ratio, "blocks": blocos,
+                           "detections": len(deteccoes)}, fh, ensure_ascii=False, indent=1)
         if dry_run:
             progress.complete("Seco: OCR e tradução prontos, sem render")
             return {"ok": True, "dryRun": True, "report": relatorio, "blocks": len(blocos)}
 
+        steps = steps_for(inpaint_engine)
+        if not needs_cuda(inpaint_engine):
+            # ---- tarja opaca (band): Pillow + ffmpeg, sem GPU e sem rede ----
+            progress.stage(steps[3], model="tarja opaca (band)", total=len(frames))
+            inicio_band = time.time()
+            if reuse_ass:
+                # Sem OCR não há bbox do texto original: o detector só mede a
+                # área da legenda para a tarja cobrir o inglês inteiro.
+                for b in blocos:
+                    if not b.get("bbox"):
+                        b["bbox"] = detect_source_bbox(frames_dir, frames, b["start_frame"],
+                                                       b["end_frame"], info["width"],
+                                                       info["height"], roi_ratio)
+            cues = band_cues(blocos, len(frames), info["fps"], info["width"], info["height"],
+                             font_size=font_size)
+            band_dir = os.path.join(trabalho, "band")
+            frames_band = render_band_frames(frames_dir, frames, cues, band_dir)
+            segundos_band = round(time.time() - inicio_band, 1)
+            relatorio_band = {
+                "engine": "band", "device": "cpu", "blocks": len(cues), "cues": len(cues),
+                "frames_total": len(frames), "frames_band": frames_band,
+                "seconds": segundos_band,
+                "cues_info": [{"start_frame": c["start_frame"], "end_frame": c["end_frame"],
+                               "start": round(c["start"], 3), "end": round(c["end"], 3),
+                               "band": [c["band"]["x"], c["band"]["y"], c["band"]["w"], c["band"]["h"]],
+                               "text": c["band"]["text"]} for c in cues]}
+            with open(os.path.join(trabalho, "inpaint_report.json"), "w", encoding="utf-8") as fh:
+                json.dump(relatorio_band, fh, ensure_ascii=False, indent=1)
+            with open(relatorio, "w", encoding="utf-8") as fh:
+                json.dump({"video": video, "fps": info["fps"], "width": info["width"],
+                           "height": info["height"], "duration": info["duration"],
+                           "roiBottomRatio": roi_ratio, "inpaintEngine": "band",
+                           "blocks": blocos, "cues": cues, "detections": len(deteccoes)},
+                          fh, ensure_ascii=False, indent=1)
+            progress.stage(steps[3], model="tarja opaca (band)", total=max(1, len(cues)))
+            progress.tick(current=len(cues), total=max(1, len(cues)))
+            progress.stage(steps[4], model="ffmpeg/libx264", total=len(frames))
+            saida_dir = os.path.join(base, "04_textures", "videos")
+            os.makedirs(saida_dir, exist_ok=True)
+            destino = os.path.join(saida_dir,
+                                   f"{stem}_PTBR{'.mp4' if extensao in SAIDA_MP4 else extensao}")
+            render(ffmpeg, band_dir, audio, None, destino, info["fps"])
+            if extensao == ".bik":
+                rad = find_radvideo()
+                if rad:
+                    bik = os.path.join(saida_dir, f"{stem}_PTBR.bik")
+                    run([rad, destino, bik, "/q"], timeout=24 * 3600, check=False)
+                    if os.path.exists(bik):
+                        destino = bik
+            progress.complete("Vídeo traduzido", preview_image_path=relatorio)
+            return {"ok": True, "engine": "band", "output": destino, "report": relatorio,
+                    "blocks": len(cues), "cues": len(cues), "frames": len(frames),
+                    "framesBand": frames_band, "secondsBand": segundos_band,
+                    "fps": info["fps"], "resolution": f'{info["width"]}x{info["height"]}'}
+
         progress.stage(STEPS[3], model="ProPainter (FP16, CUDA)", total=len(frames))
-        segmentos = prepare_segments(trabalho, frames_dir, frames, blocos)
+        segmentos = prepare_segments(trabalho, frames_dir, frames, blocos,
+                                     mask_mode="glyph", mask_dilate=mask_dilate)
         enviados = sum(len(s["frames"]) for s in segmentos)
         final_dir = os.path.join(trabalho, "final")
         os.makedirs(final_dir, exist_ok=True)
@@ -957,13 +1430,14 @@ def pipeline(video, slug, roi_ratio=0.35, subvideo=30, font_size=None,
             if inpaint_engine == "lama":
                 limpos, resize = os.path.join(seg["dir"], "clean"), "lama"
             else:
-                limpos, resize = inpaint_segment(prog, seg, subvideo=subvideo, fps=info["fps"])
-            stitch_segment(frames_dir, seg, limpos, final_dir,
-                           ghost_blur=6 if inpaint_engine == "propainter" else 0)
+                limpos, escala = inpaint_segment(prog, seg, subvideo=subvideo,
+                                                neighbor=neighbor, ref_stride=ref_stride,
+                                                fps=info["fps"], resize=resize)
+            stitch_segment(frames_dir, seg, limpos, final_dir, ghost_blur=0)
             segundos = round(time.time() - inicio, 1)
             relatorio_inpaint["segments"].append({
                 "index": seg["index"], "start_frame": seg["start"], "end_frame": seg["end"],
-                "frames": len(seg["frames"]), "roi": seg["box"], "resize": resize,
+                "frames": len(seg["frames"]), "roi": seg["box"], "resize": escala,
                 "mask_union": seg.get("mask_union"),
                 "mask_propagated": bool(seg.get("mask_propagated")),
                 "seconds": segundos})
@@ -986,8 +1460,11 @@ def pipeline(video, slug, roi_ratio=0.35, subvideo=30, font_size=None,
                        "segmentPad": SEGMENT_PAD, "ocrMinConf": OCR_MIN_CONF,
                        "detections": len(deteccoes)}, fh, ensure_ascii=False, indent=1)
         ass_path = os.path.join(trabalho, "legenda_ptbr.ass")
-        with open(ass_path, "w", encoding="utf-8") as fh:
-            fh.write(build_ass(cues, info["width"], info["height"], font_size))
+        if reuse_ass:
+            shutil.copy2(reuse_ass, ass_path)
+        else:
+            with open(ass_path, "w", encoding="utf-8") as fh:
+                fh.write(build_ass(cues, info["width"], info["height"], font_size))
         saida_dir = os.path.join(base, "04_textures", "videos")
         os.makedirs(saida_dir, exist_ok=True)
         destino = os.path.join(saida_dir,
@@ -1100,7 +1577,53 @@ def self_test():
     assert cues[0]["end"] <= cues[1]["start"], cues
     assert cues[1]["end"] == 40 / 24, cues
     assert len(sync_cues([], [], 24)) == 0
-    return {"ok": True, "checks": 9, "blocks": len(blocos)}
+
+    # tarja opaca (band): motor padrão, sem CUDA; texto higienizado, geometria que
+    # cobre a bbox original sem virar faixa gigante e cues sem sobreposição.
+    assert DEFAULT_INPAINT_ENGINE == "band" and INPAINT_ENGINES[0] == "band"
+    assert needs_cuda("band") is False and needs_cuda("lama") is True and needs_cuda("propainter") is True
+    assert steps_for("band")[3] != STEPS[3] and steps_for("lama")[3] == STEPS[3]
+    assert band_clean_text("Olá \u2500 mundo \uff5e fim\\Nfim\nok") == "Olá - mundo ~ fim fim ok", \
+        band_clean_text("Olá \u2500 mundo \uff5e fim\\Nfim\nok")
+    geo = band_layout("Uma fala qualquer de teste", [400, 900, 1000, 950], 1920, 1080)
+    assert geo["x"] <= 400 and geo["x"] + geo["w"] >= 1000 and geo["y"] <= 900 \
+        and geo["y"] + geo["h"] >= 950, geo
+    assert geo["x"] >= 0 and geo["y"] >= 0 and geo["x"] + geo["w"] <= 1920 \
+        and geo["y"] + geo["h"] <= 1080, geo
+    assert geo["w"] <= round(1920 * 0.94) and geo["h"] <= round(1080 * 0.34) and geo["radius"] >= 6, geo
+    geol = band_layout("Ação à noite: coração não é ilusão — você já viu? A seção de execução "
+                       "continua além da porta, e o irmão mais velho não vai esperar por você.",
+                       [300, 900, 1600, 960], 1280, 720)
+    assert len(geol["lines"]) >= 2 and geol["x"] >= 0 and geol["x"] + geol["w"] <= 1280, geol
+    bc = band_cues([{"start_frame": 10, "end_frame": 20, "text": "A", "bbox": [800, 900, 1100, 950]},
+                    {"start_frame": 22, "end_frame": 30, "text": "B", "bbox": [800, 900, 1100, 950]}],
+                   100, 24, 1920, 1080)
+    assert len(bc) == 2 and bc[0]["end_frame"] < bc[1]["start_frame"], bc
+    assert bc[0]["start"] == (10 - BAND_PAD) / 24 and bc[0]["end"] <= bc[1]["start"], bc
+    assert len(band_cues([{"start_frame": 500, "end_frame": 520, "text": "Fora", "bbox": None}],
+                         840, 24, 1920, 1080)) == 1  # clampado para o último frame
+    assert len(band_cues([{"start_frame": 900, "end_frame": 920, "text": "Depois", "bbox": None}],
+                         840, 24, 1920, 1080)) == 0
+    temp_band = tempfile.mkdtemp(prefix="vpipe_band_")
+    try:
+        origem_b = os.path.join(temp_band, "frames")
+        saida_b = os.path.join(temp_band, "out")
+        os.makedirs(origem_b)
+        nomes_b = [f"{i:04d}.png" for i in range(12)]
+        for nome in nomes_b:
+            _Image.new("RGB", (320, 240), (200, 200, 200)).save(os.path.join(origem_b, nome))
+        cues_b = band_cues([{"start_frame": 4, "end_frame": 6, "text": "Fala de teste", "bbox": None}],
+                           12, 24, 320, 240)
+        assert len(cues_b) == 1 and cues_b[0]["start_frame"] == 0 and cues_b[0]["end_frame"] == 11, cues_b
+        n_b = render_band_frames(origem_b, nomes_b, cues_b, saida_b)
+        assert n_b == 12, n_b
+        b_b = cues_b[0]["band"]
+        px = _Image.open(os.path.join(saida_b, "0006.png")).convert("RGB").getpixel(
+            (b_b["x"] + b_b["w"] // 2, b_b["y"] + 2))
+        assert px == BAND_FILL, px
+    finally:
+        shutil.rmtree(temp_band, ignore_errors=True)
+    return {"ok": True, "checks": 16, "blocks": len(blocos), "engine": DEFAULT_INPAINT_ENGINE}
 
 
 def main(argv=None):
@@ -1109,11 +1632,18 @@ def main(argv=None):
     ap.add_argument("--slug", default="")
     ap.add_argument("--roi-ratio", type=float, default=0.35,
                     help="faixa inferior do OCR (0.30–0.35 cobre a legenda)")
-    ap.add_argument("--subvideo-length", type=int, default=30)
+    ap.add_argument("--subvideo-length", type=int, default=48)
+    ap.add_argument("--neighbor-length", type=int, default=10)
+    ap.add_argument("--ref-stride", type=int, default=10)
+    ap.add_argument("--mask-dilate", type=int, default=5)
+    ap.add_argument("--resize-ratio", type=float, default=1.0)
+    ap.add_argument("--reuse-ass", default="", help="reaproveita um .ass PT-BR validado")
     ap.add_argument("--font-size", type=int, default=0)
     ap.add_argument("--ocr-step", type=int, default=1)
     ap.add_argument("--lang", default="ch")
-    ap.add_argument("--inpaint-engine", choices=("lama", "propainter"), default="lama")
+    ap.add_argument("--inpaint-engine", "--video-mode", dest="inpaint_engine",
+                    choices=INPAINT_ENGINES, default=DEFAULT_INPAINT_ENGINE,
+                    help="band (tarja opaca, padrão) | lama | propainter")
     ap.add_argument("--lama-model", default="")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--self-test", action="store_true")
@@ -1128,7 +1658,9 @@ def main(argv=None):
     r = pipeline(a.video, a.slug, roi_ratio=a.roi_ratio, subvideo=a.subvideo_length,
                  font_size=a.font_size or None, dry_run=a.dry_run, ocr_step=a.ocr_step,
                  lang=a.lang, inpaint_engine=a.inpaint_engine,
-                 lama_model=a.lama_model or None)
+                 lama_model=a.lama_model or None, neighbor=a.neighbor_length,
+                 ref_stride=a.ref_stride, mask_dilate=a.mask_dilate,
+                 reuse_ass=a.reuse_ass or None, resize=a.resize_ratio)
     print(json.dumps(r, ensure_ascii=False, indent=1))
     return 0 if r.get("ok") else 1
 

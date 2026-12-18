@@ -5,7 +5,25 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.32.3 · 30 tools · 108/108 testes**.
+> Atual: **v0.33.0 · 30 tools · 108/108 testes**.
+
+## ✅ Vídeo por tarja opaca (`band`) — padrão do `translate_video` (v0.33.0, 30 tools, 108 testes)
+
+O inpainting por IA não entregou o resultado esperado no vídeo real (texto
+residual, perda de arte atrás da legenda e tempo alto), então o motor padrão do
+`translate_video` passa a ser a **tarja opaca** (`inpaintEngine: "band"`, ou
+`videoMode: "band"`): retângulo `#0A0A0C` opaco com canto arredondado (12 px),
+filete branco a 10% e texto PT-BR branco centralizado em Segoe UI 46 px
+proporcionais à altura, com higienização de caracteres não suportados (`～`,
+`─`, `\N`, controles). A tarja é dimensionada pela bbox do texto original com
+folga (`band_layout`), os cues ganham margem de fade de 6 frames e nunca se
+sobrepõem (`band_cues`). Roda em CPU com Pillow + ffmpeg: a trava `cuda_info`
+fica só para `lama`/`propainter`, que continuam disponíveis como motores legados.
+`--reuse-ass` e `dryRun` seguem iguais; com `--reuse-ass` a bbox original vem de
+`detect_source_bbox` (detector do PaddleOCR em amostras da fala).
+`inpaint_report.json` grava `engine: "band"`, nº de blocos/cues e tempos. Teste
+108 cobre `validateVideoOptions` com padrão `band` (e `lama`/`propainter`),
+geometria/higienização/sem sobreposição e geração de frames com tarja sem CUDA.
 
 ## ✅ Vídeo com legenda queimada — `translate_video` (v0.32.1, 30 tools, 108 testes)
 

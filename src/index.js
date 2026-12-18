@@ -106,14 +106,15 @@ server.tool("build_offset_patch", {
 }, async (a) => asText(toolBuildOffsetPatch(a.projectSlug, {
   assetsOrig: a.assetsOrig, assetsPatched: a.assetsPatched,
 })));
-// ---- 30ª tool: vídeo com legenda queimada (ProPainter) ----
+// ---- 30ª tool: vídeo com legenda queimada (tarja opaca band / LaMa / ProPainter) ----
 server.tool("translate_video", {
   videoPath: z.string(),
   projectSlug: z.string().optional(),
   sourceLang: z.string().optional(),
   roiBottomRatio: z.number().optional(),
   subvideoLength: z.number().optional(),
-  inpaintEngine: z.enum(["lama", "propainter"]).optional(),
+  inpaintEngine: z.enum(["band", "lama", "propainter"]).optional(),
+  videoMode: z.enum(["band", "lama", "propainter"]).optional(),
   fontSize: z.number().optional(),
   dryRun: z.boolean().optional(),
 }, async (a) => asText(toolTranslateVideo(a)));

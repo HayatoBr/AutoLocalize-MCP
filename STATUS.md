@@ -1,6 +1,6 @@
 # AutoLocalize-MCP — STATUS
 
-**Versão:** 0.32.3 · **Tools MCP:** 30 · **Testes:** 108/108 (`npm test`, sem GPU)
+**Versão:** 0.33.0 · **Tools MCP:** 30 · **Testes:** 108/108 (`npm test`, sem GPU)
 
 > Histórico detalhado por versão/validação: `CHANGELOG.md`.
 > Capacidades vigentes: `core/CAPABILITIES.md` + `engines/<engine>/CAPABILITIES.md`.
@@ -88,9 +88,12 @@
 | Tradução | `translate_texts`, `apply_patches`, `review_translation`, `resolve_review` |
 | Texturas | `texture_glossary_build`, `translate_texture`, `translate_textures_batch`, `import_canva_texture` |
 | Build/entrega | `build_translation_patch`, `build_offset_patch`, `patch_font`, `validate_patch`, `smoke_test_game`, `build_nsis_installer` |
+| Vídeo | `translate_video` |
 
-Somatório: 4 + 8 + 3 + 4 + 4 + 6 = **29 tools**, as mesmas registradas em
-`src/index.js` (21 de pipeline + 8 de apoio, ver `core/CAPABILITIES.md` §4).
+Somatório: 4 + 8 + 3 + 4 + 4 + 6 + 1 = **30 tools**, as mesmas registradas em
+`src/index.js` (22 de pipeline + 8 de apoio, ver `core/CAPABILITIES.md` §4).
+`translate_video` troca a legenda queimada por tarja opaca (`band`, padrão,
+sem GPU) ou por inpainting LaMa/ProPainter legado.
 `build_nsis_installer` é o **gate final de release**: nunca é chamado pelos
 builds (`build_translation_patch`/`build_offset_patch` continuam sendo a
 entrega de trabalho) e só roda quando a tradução está consolidada.
@@ -103,6 +106,9 @@ fontes, offset patch): `engines/unity/CAPABILITIES.md`.
 
 - **Texturas grandes ainda não validadas com GPU** depois da consolidação; a
   validação visual foi feita no laboratório (textura 168×61). LaMa é estrutural.
+- **Vídeo por tarja (`band`)**: a tarja cobre a legenda original e fica sobre a
+  arte; os motores de inpainting (LaMa/ProPainter) ainda deixam borrão/perda
+  local na faixa da legenda.
 - **Placa branca fixa**: fundo não claro perde fidelidade de cor; máscara de traços
   é heurística (texto em degradê/baixo contraste pode exigir máscara manual).
 - **DDS** de volta depende de `texconv` no PATH; sem ele a saída fica PNG/TGA.

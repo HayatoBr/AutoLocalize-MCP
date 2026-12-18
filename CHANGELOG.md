@@ -6,6 +6,25 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.33.0:** **Tarja opaca (`band`) vira o motor padrão do `translate_video`.** O
+inpainting por IA não entregou o resultado esperado no vídeo real (texto
+residual, perda de arte atrás da legenda e tempo alto), então `band` passa a ser
+o padrão em `validateVideoOptions` (`src/video.js`) e no pipeline; `lama` e
+`propainter` seguem aceitos como legado via `inpaintEngine` ou `videoMode`
+(`src/index.js` com `z.enum(["band", "lama", "propainter"])`). Em
+`scripts/video/video_pipeline.py`: `band_clean_text` higieniza `～`, `─`, `\N` e
+controles; `band_layout` dimensiona a tarja opaca `#0A0A0C` (canto 12 px, filete
+branco 10%, texto branco Segoe UI 46 px proporcionais à altura) cobrindo a bbox
+original + folga e o texto medido, limitada a 94% da largura e 34% da altura;
+`band_cues` dá margem de fade de 6 frames, usa runs reais de fala e corta cues
+para não haver sobreposição; `render_band_frames` desenha com Pillow e o render
+é ffmpeg/libx264 + remux. Sem GPU: `needs_cuda` só aciona `cuda_info` para
+`lama`/`propainter`. Com `--reuse-ass`, `detect_source_bbox` mede a área do texto
+original pelo detector do PaddleOCR. `inpaint_report.json` grava `engine: "band"`,
+nº de blocos/cues, tempos e geometria. Teste 108 valida padrão `band`,
+`lama`/`propainter`, geometria/higienização/sem sobreposição e frames com tarja
+sem CUDA; 108/108.
+
 **v0.32.3:** **Fade-in/fade-out da legenda deixa de vazar no vídeo.** A legenda
 original aparecia por ~0,5 s antes de ser apagada (fade-in) e voltava por baixo
 da PT-BR no fim da fala (fade-out), porque o OCR só acertava o texto com
