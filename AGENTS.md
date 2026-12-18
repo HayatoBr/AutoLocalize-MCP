@@ -671,7 +671,7 @@ e apagava os originais, v0.23.3). Jogo já traduzido: com backup anterior o
     dono só. Teste 107 roda o `--selftest` do injetor (cabe, overflow recusado,
     build repetido idempotente, extração acha o slot).
 
-19f. **Vídeo com legenda queimada — `translate_video` (v0.33.5, 30ª tool; tarja opaca `band` padrão, validada).**
+19f. **Vídeo com legenda queimada — `translate_video` (v0.33.6, 30ª tool; tarja opaca `band` padrão, validada).**
     `.mp4/.webm/.mkv/.bik/.unt` que trazem a legenda "assada" na imagem não passam
     por nenhuma superfície de texto (`.unt` é o vídeo do jogo: contêiner ASF com
     WMV3/WMA, igual a `.asf`/`.wmv`); a tool chama `scripts/video/video_pipeline.py`, que
@@ -731,6 +731,18 @@ e apagava os originais, v0.23.3). Jogo já traduzido: com backup anterior o
       verificador nem carrega o PaddleOCR quando todos os frames estão em cache) e
       o `inpaint_report.json` grava `secondsSourceRuns`, `secondsResidual`,
       `secondsRender`, `detectorCalls` e `detectionCacheHits`.
+      **Sem `--reuse-ass` (v0.33.6):** o OCR roda em processos paralelos
+      (`AUTOLOCALIZE_OCR_WORKERS`, `AUTOLOCALIZE_OCR_CHUNK`) com checkpoint por
+      frame em `ocr_detect_cache.json` (`ocr_cache_scope`); `_ocr_bbox_ok`
+      descarta caixa fora do frame/alta demais (>12% da altura) e o modo band
+      refina tempos/bbox dos blocos do OCR com `detect_source_run`
+      (`timing: "ocr_source_runs"`). `source_lang_of` converte o código do OCR
+      (`ch`→`zh`; `en`/`es`/`ja` iguais) antes de `unity-translate.py
+      --source-lang`; o relatório grava `secondsOcr`/`secondsTranslation`.
+      Rodada sem `--reuse-ass` no vídeo de 35 s (`--lang en`): OCR frio 1751,5 s
+      (840 frames → 10 blocos), tradução 19,3 s, band 216,4 s com cache (0
+      chamadas, 49 acertos, 0 resquícios/39 frames), `ocr_source_runs` com 10
+      blocos alinhados e os mesmos frames do `.ass` validado.
       **Regra fundamental (v0.33.2, validada no vídeo real): zero resquício da
       legenda original.** `validate_band_coverage(cues)` confere que a bbox
       original de cada fala fica inteira dentro do retângulo da tarja antes do

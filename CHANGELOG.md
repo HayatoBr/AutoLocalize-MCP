@@ -6,6 +6,29 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.33.6:** **OCR paralelo com cache por frame e tradução automática de volta.**
+No caminho sem `--reuse-ass`, o OCR roda com `AUTOLOCALIZE_OCR_WORKERS`
+(`>1`: processos paralelos com o mesmo PaddleOCR/config) e grava checkpoint por
+frame em `ocr_detect_cache.json` (`ocr_cache_scope`: vídeo/tamanho/mtime, ROI,
+idioma, confiança, passo e largura) — rerun sai do cache. O filtro
+`_ocr_bbox_ok` descarta caixas fora do frame/altas demais (falso positivo `7` de
+38×234 px e a forma `K` de 156 px acima da legenda); o modo band agora também
+refina tempos e bbox dos blocos do OCR com `detect_source_run` (a caixa do OCR é
+folgada; `timing: "ocr_source_runs"`). O tradutor recebia `--source-lang ch`
+(código do OCR) e falhava, deixando a legenda automática no original; novo
+`source_lang_of` mapeia `ch`→`zh`/`en`→`en` antes de chamar
+`unity-translate.py`. O `inpaint_report.json` grava `secondsOcr` e
+`secondsTranslation`. Rodada completa sem `--reuse-ass` no vídeo de 35 s:
+OCR frio (`--lang en`) 1751,5 s (~29 min, 840 frames, 785 detecções → 10 blocos),
+tradução 19,3 s, band 216,4 s (alinhamento 37,4 s + verificação 0,0 s + render
+178,8 s; 0 chamadas ao detector, 49 acertos, 0 resquícios em 39 frames),
+`timing: "ocr_source_runs"`, `alignedBlocks: 10`, `originalCovered: true`. Os
+tempos dos 10 cues são idênticos aos do `.ass` validado (74–120, 133–205,
+214–267, 269–325, 330–461, 498–529, 535–564, 590–656, 665–759, 767–832); os
+textos PT-BR automáticos diferem do validado (tradução nova por MT) e o `.ass`
+validado traz as falas 2 e 3 trocadas em relação ao original. Self-test do
+pipeline ampliado (17 checks: idioma do tradutor e filtro de caixa do OCR).
+
 **v0.33.5:** **Cache das detecções da tarja (`band_detect_cache.json`) e medida do
 tempo extra.** As caixas filtradas do PaddleOCR são cacheadas por
 vídeo/dimensões/ROI (`band_detect_scope`); `detect_source_run`,

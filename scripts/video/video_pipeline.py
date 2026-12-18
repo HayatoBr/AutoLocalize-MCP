@@ -57,6 +57,8 @@ BAND_RUN_SCORE = 0.5           # correlação mínima do template de glifos do r
 BAND_RUN_SEARCH = 24           # frames de busca além do bloco do OCR/.ass
 BAND_DETECT_CACHE_VERSION = "det1"
 BAND_DETECT_CACHE_NAME = "band_detect_cache.json"
+OCR_CACHE_VERSION = "ocr1"
+OCR_CACHE_NAME = "ocr_detect_cache.json"
 
 
 def steps_for(engine):
@@ -1070,47 +1072,172 @@ def ocr_lines(resultado):
     return linhas
 
 
+def ocr_cache_scope(video, roi_ratio, lang, min_conf, step, largura_ocr):
+    """Escopo do cache de OCR: mesmo vídeo/config reusa as detecções."""
+    try:
+        st = os.stat(video)
+        tag = f"{os.path.abspath(video)}|{st.st_size}|{st.st_mtime_ns}"
+    except Exception:  # noqa: BLE001
+        tag = os.path.abspath(video) if video else "unknown"
+    return (f"{OCR_CACHE_VERSION}|{tag}|roi={float(roi_ratio):.3f}|lang={lang}|"
+            f"conf={float(min_conf):.3f}|step={int(step)}|w={int(largura_ocr)}")
+
+
+def _ocr_bbox_ok(bbox, width, height, margin=2.0):
+    """Caixa de OCR plausível: dentro do frame e com altura de linha de legenda."""
+    try:
+        x1, y1, x2, y2 = [float(v) for v in bbox[:4]]
+    except Exception:  # noqa: BLE001
+        return False
+    if x2 <= x1 or y2 <= y1:
+        return False
+    if x1 < -margin or y1 < -margin or x2 > width + margin or y2 > height + margin:
+        return False
+    # linha de legenda cabe em 12% da altura; acima disso é forma do cenário
+    # (ex.: "K" de 156 px acima da legenda no vídeo de 35 s).
+    if (y2 - y1) > height * 0.12 or (x2 - x1) > width * 0.98:
+        return False
+    return True
+
+
+def _ocr_frame_dets(ocr, caminho, idx, roi_ratio, min_conf, largura_ocr):
+    """Detecções de OCR de um frame (bloco reutilizado no modo paralelo)."""
+    from PIL import Image
+    import numpy as np
+    with Image.open(caminho) as img:
+        largura, altura = img.size
+        topo = int(altura * (1.0 - float(roi_ratio)))
+        recorte = img.crop((0, topo, largura, altura)).convert("RGB")
+        escala = 1.0
+        if largura_ocr and recorte.width > largura_ocr:
+            escala = largura_ocr / float(recorte.width)
+            recorte = recorte.resize((largura_ocr, max(1, round(recorte.height * escala))),
+                                    Image.LANCZOS)
+        res = run_ocr(ocr, np.array(recorte))
+    dets = []
+    for linha in ocr_lines(res):
+        texto, conf = linha["text"], linha["conf"]
+        if not texto or conf < float(min_conf):
+            continue
+        xs = [p[0] / escala for p in linha["poly"]]
+        ys = [p[1] / escala + topo for p in linha["poly"]]
+        bbox = [min(xs), min(ys), max(xs), max(ys)]
+        if not _ocr_bbox_ok(bbox, largura, altura):
+            continue
+        dets.append({"frame": idx, "text": texto, "conf": round(float(conf), 3),
+                     "bbox": bbox})
+    return dets
+
+
+_OCR_WORKER = None
+
+
+def _ocr_worker_init(lang, min_conf):
+    global _OCR_WORKER
+    _OCR_WORKER = build_ocr(lang, min_conf)
+
+
+def _ocr_worker_batch(args):
+    global _OCR_WORKER
+    pasta, itens, roi_ratio, min_conf, largura_ocr = args
+    saida = []
+    for idx, nome in itens:
+        saida.append((idx, nome, _ocr_frame_dets(
+            _OCR_WORKER, os.path.join(pasta, nome), idx, roi_ratio, min_conf, largura_ocr)))
+    return saida
+
+
 def ocr_frames(pasta, frames, roi_ratio, step, lang="ch", progress=None,
-               min_conf=OCR_MIN_CONF):
+               min_conf=OCR_MIN_CONF, cache=None, scope="", cache_path=None):
     """PaddleOCR na faixa inferior; devolve detecções cruas por frame.
 
     A faixa é reduzida para `largura_ocr` antes do OCR (CPU sem GPU: 1920 px
-    custa ~13 s/frame, 960 px custa ~4,7 s com o mesmo texto). As coordenadas
-    voltam à escala do frame original. `min_conf` é baixo de propósito: no
-    fade-in/fade-out a legenda fica translúcida e o OCR devolve 0,35–0,5, não
-    0,9 — cortar em 0,5 perdia os primeiros/últimos frames da fala.
+    custa ~13 s/frame, 1280 px ~6 s com o mesmo texto). As coordenadas voltam à
+    escala do frame original. `min_conf` é baixo de propósito: no fade-in/out a
+    legenda fica translúcida e o OCR devolve 0,35–0,5, não 0,9 — cortar em 0,5
+    perdia os primeiros/últimos frames da fala. Com `AUTOLOCALIZE_OCR_WORKERS`
+    > 1, os frames pendentes rodam em processos paralelos (mesmo modelo e
+    parâmetros); `cache`/`cache_path` guardam checkpoint por frame para retomar.
     """
-    from PIL import Image
-    import numpy as np
-    ocr = build_ocr(lang, min_conf)
+    from concurrent.futures import ProcessPoolExecutor, as_completed
     largura_ocr = int(os.environ.get("AUTOLOCALIZE_OCR_WIDTH", "1280") or 1280)
-    deteccoes = []
+    try:
+        workers = max(1, int(os.environ.get("AUTOLOCALIZE_OCR_WORKERS", "1") or 1))
+    except Exception:  # noqa: BLE001
+        workers = 1
     total = max(1, len(frames))
-    for i, nome in enumerate(frames):
-        if i % max(1, step):
-            continue
-        caminho = os.path.join(pasta, nome)
-        with Image.open(caminho) as img:
-            largura, altura = img.size
-            topo = int(altura * (1.0 - float(roi_ratio)))
-            recorte = img.crop((0, topo, largura, altura)).convert("RGB")
-            escala = 1.0
-            if largura_ocr and recorte.width > largura_ocr:
-                escala = largura_ocr / float(recorte.width)
-                recorte = recorte.resize((largura_ocr, max(1, round(recorte.height * escala))),
-                                        Image.LANCZOS)
-            res = run_ocr(ocr, np.array(recorte))
-        for linha in ocr_lines(res):
-            texto, conf = linha["text"], linha["conf"]
-            if not texto or conf < float(min_conf):
-                continue
-            xs = [p[0] / escala for p in linha["poly"]]
-            ys = [p[1] / escala + topo for p in linha["poly"]]
-            deteccoes.append({"frame": i, "text": texto, "conf": round(float(conf), 3),
-                              "bbox": [min(xs), min(ys), max(xs), max(ys)]})
-        if progress:
-            progress.tick(current=i + 1, total=total)
+    alvo = [(i, nome) for i, nome in enumerate(frames) if i % max(1, step) == 0]
+    por_frame = {}
+    pendentes = []
+    for idx, nome in alvo:
+        chave = f"{scope}|{nome}" if scope else nome
+        if cache is not None and chave in cache:
+            por_frame[idx] = cache[chave]
+        else:
+            pendentes.append((idx, nome, chave))
+    feitos = len(alvo) - len(pendentes)
+    if progress and feitos:
+        progress.tick(current=min(total, feitos), total=total)
+
+    def registrar(idx, dets, chave):
+        por_frame[idx] = dets
+        if cache is not None:
+            cache[chave] = dets
+
+    if pendentes:
+        if workers > 1 and len(pendentes) > 1:
+            try:
+                chunk = max(1, int(os.environ.get("AUTOLOCALIZE_OCR_CHUNK", "8") or 8))
+            except Exception:  # noqa: BLE001
+                chunk = 8
+            chaves = {idx: chave for idx, _nome, chave in pendentes}
+            tarefas = [[(idx, nome) for idx, nome, _ch in pendentes[j:j + chunk]]
+                       for j in range(0, len(pendentes), chunk)]
+            with ProcessPoolExecutor(
+                    max_workers=min(workers, len(tarefas)),
+                    initializer=_ocr_worker_init,
+                    initargs=(lang, min_conf)) as ex:
+                futuros = {ex.submit(_ocr_worker_batch,
+                                     (pasta, itens, roi_ratio, min_conf, largura_ocr)): len(itens)
+                           for itens in tarefas}
+                for fut in as_completed(futuros):
+                    for idx, _nome, dets in fut.result():
+                        registrar(idx, dets, chaves[idx])
+                    feitos += futuros[fut]
+                    if progress:
+                        progress.tick(current=min(total, feitos), total=total)
+                    if cache is not None and cache_path:
+                        save_band_detect_cache(cache_path, cache)
+        else:
+            ocr = build_ocr(lang, min_conf)
+            for k, (idx, nome, chave) in enumerate(pendentes):
+                dets = _ocr_frame_dets(ocr, os.path.join(pasta, nome), idx,
+                                       roi_ratio, min_conf, largura_ocr)
+                registrar(idx, dets, chave)
+                feitos += 1
+                if progress:
+                    progress.tick(current=min(total, feitos), total=total)
+                if cache is not None and cache_path and (k % 20 == 19):
+                    save_band_detect_cache(cache_path, cache)
+    if cache is not None and cache_path:
+        save_band_detect_cache(cache_path, cache)
+    deteccoes = []
+    for idx, _nome in alvo:
+        deteccoes.extend(por_frame.get(idx, []))
     return deteccoes
+
+
+def source_lang_of(ocr_lang):
+    """Código do PaddleOCR (`ch`, `en`...) → código do tradutor (`zh`, `en`...).
+
+    O OCR usa `ch` para chinês; `unity-translate.py` só aceita
+    `SUPPORTED_SOURCE_LANGS` (`en|zh|es|ja`). Sem esse mapa o tradutor sai com
+    erro e a legenda automática ficava em inglês (fallback mudo).
+    """
+    cod = str(ocr_lang or "en").strip().lower()
+    if cod in ("ch", "zh", "chi", "zho", "cn"):
+        return "zh"
+    return cod if cod in ("en", "es", "ja") else "en"
 
 
 def translate_blocks(blocos, slug, lang, ollama_host="http://127.0.0.1:11434",
@@ -1118,10 +1245,11 @@ def translate_blocks(blocos, slug, lang, ollama_host="http://127.0.0.1:11434",
     """Traduz os blocos com o pipeline do projeto (rascunho MT + polimento)."""
     if not blocos:
         return []
+    idioma = source_lang_of(lang)
     textos = [b["text"] for b in blocos]
     entrada = tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False, encoding="utf-8")
     for i, t in enumerate(textos):
-        entrada.write(json.dumps({"id": str(i), "source": t, "text": t, "lang": lang,
+        entrada.write(json.dumps({"id": str(i), "source": t, "text": t, "lang": idioma,
                                   "table": "video", "field": "subtitle"}, ensure_ascii=False) + "\n")
     entrada.close()
     saida = entrada.name + ".map.json"
@@ -1130,7 +1258,7 @@ def translate_blocks(blocos, slug, lang, ollama_host="http://127.0.0.1:11434",
     if os.path.exists(script):
         # `unity-translate.py` escreve um mapa {origem: tradução} (`--map`) e filtra
         # por `--types`; `--types ""` aceita os registros de vídeo (sem `type`).
-        run([sys.executable, script, entrada.name, "--map", saida, "--source-lang", lang,
+        run([sys.executable, script, entrada.name, "--map", saida, "--source-lang", idioma,
              "--tone", "souls", "--batch", "8", "--types", ""], timeout=7200,
             check=False)
         try:
@@ -1643,6 +1771,8 @@ def pipeline(video, slug, roi_ratio=0.35, subvideo=48, font_size=None,
         progress.tick(current=len(frames), total=len(frames))
 
         relatorio = os.path.join(trabalho, "subtitles_extracted.json")
+        segundos_ocr = 0.0
+        segundos_traducao = 0.0
         if reuse_ass:
             # Tradução/tempos já validados: pula OCR e tradução, mantém o texto.
             cues_ass = parse_ass(reuse_ass)
@@ -1669,7 +1799,19 @@ def pipeline(video, slug, roi_ratio=0.35, subvideo=48, font_size=None,
                           ensure_ascii=False, indent=1)
         else:
             progress.stage(STEPS[1], model="PaddleOCR", total=len(frames))
-            deteccoes = ocr_frames(frames_dir, frames, roi_ratio, ocr_step, lang, progress)
+            ocr_cache_path = os.path.join(trabalho, OCR_CACHE_NAME)
+            ocr_cache = load_band_detect_cache(ocr_cache_path)
+            largura_ocr = int(os.environ.get("AUTOLOCALIZE_OCR_WIDTH", "1280") or 1280)
+            ocr_scope = ocr_cache_scope(video, roi_ratio, lang, OCR_MIN_CONF, ocr_step, largura_ocr)
+            inicio_ocr = time.time()
+            deteccoes = ocr_frames(frames_dir, frames, roi_ratio, ocr_step, lang, progress,
+                                   cache=ocr_cache, scope=ocr_scope, cache_path=ocr_cache_path)
+            segundos_ocr = round(time.time() - inicio_ocr, 2)
+            save_band_detect_cache(ocr_cache_path, ocr_cache)
+            # Caixa fora do frame/alta demais é ruído do detector (ex.: forma
+            # do cenário na borda); não pode virar fala nem tarja.
+            deteccoes = [d for d in deteccoes
+                         if _ocr_bbox_ok(d.get("bbox"), info["width"], info["height"])]
             blocos = group_detections(merge_frame_detections(deteccoes))
             # Um único frame amostrado é 1/(fps/step) de segundo: legenda real aparece
             # em pelo menos dois; o resto é ruído de OCR ("Y", "2") que só sujaria a máscara.
@@ -1682,7 +1824,9 @@ def pipeline(video, slug, roi_ratio=0.35, subvideo=48, font_size=None,
                            "detections": len(deteccoes)}, fh, ensure_ascii=False, indent=1)
 
             progress.stage(STEPS[2], model="hy-mt1.5 → gemma3-12b", total=len(blocos))
+            inicio_traducao = time.time()
             blocos = translate_blocks(blocos, slug, lang, progress=progress)
+            segundos_traducao = round(time.time() - inicio_traducao, 2)
             with open(relatorio, "w", encoding="utf-8") as fh:
                 json.dump({"video": video, "fps": info["fps"], "width": info["width"],
                            "height": info["height"], "duration": info["duration"],
@@ -1708,31 +1852,31 @@ def pipeline(video, slug, roi_ratio=0.35, subvideo=48, font_size=None,
             det_stats = {"detectorCalls": 0, "cacheHits": 0}
             try:
                 inicio_runs = time.time()
-                if reuse_ass:
-                    # O `.ass` só dá o texto PT-BR e tempos aproximados; a janela de
-                    # cada tarja vem do run real do texto original no vídeo (template
-                    # de glifos rastreado frame a frame), então não depende do offset
-                    # do `.ass` nem de BAND_PAD e não aparece em frames vazios.
-                    novos = []
-                    for b in blocos:
-                        run = detect_source_run(frames_dir, frames, b["start_frame"],
-                                                b["end_frame"], info["width"], info["height"],
-                                                roi_ratio, cache=det_cache, scope=det_scope,
-                                                stats=det_stats)
-                        nb = dict(b)
-                        if run:
-                            nb["start_frame"] = run["start_frame"]
-                            nb["end_frame"] = run["end_frame"]
-                            nb["bbox"] = run["bbox"]
-                            nb["frames"] = run["end_frame"] - run["start_frame"] + 1
-                            alinhados += 1
-                        else:
-                            nb["bbox"] = detect_source_bbox(frames_dir, frames, b["start_frame"],
-                                                            b["end_frame"], info["width"],
-                                                            info["height"], roi_ratio)
-                            pad_band = BAND_PAD  # fallback só sem run detectado
-                        novos.append(nb)
-                    blocos = novos
+                # A janela e a bbox da tarja vêm do run real do texto original no
+                # vídeo (template de glifos rastreado frame a frame): no
+                # `--reuse-ass` isso corrige o offset do `.ass`; no OCR a caixa do
+                # reconhecimento é folgada/variável entre frames, e o detector dá a
+                # bbox justa sem a tarja depender de BAND_PAD.
+                novos = []
+                for b in blocos:
+                    run = detect_source_run(frames_dir, frames, b["start_frame"],
+                                            b["end_frame"], info["width"], info["height"],
+                                            roi_ratio, cache=det_cache, scope=det_scope,
+                                            stats=det_stats)
+                    nb = dict(b)
+                    if run:
+                        nb["start_frame"] = run["start_frame"]
+                        nb["end_frame"] = run["end_frame"]
+                        nb["bbox"] = run["bbox"]
+                        nb["frames"] = run["end_frame"] - run["start_frame"] + 1
+                        alinhados += 1
+                    elif reuse_ass:
+                        nb["bbox"] = detect_source_bbox(frames_dir, frames, b["start_frame"],
+                                                        b["end_frame"], info["width"],
+                                                        info["height"], roi_ratio)
+                        pad_band = BAND_PAD  # fallback só sem run detectado
+                    novos.append(nb)
+                blocos = novos
                 segundos_runs = round(time.time() - inicio_runs, 2)
                 cues = band_cues(blocos, len(frames), info["fps"], info["width"], info["height"],
                                  font_size=font_size, pad=pad_band)
@@ -1767,8 +1911,10 @@ def pipeline(video, slug, roi_ratio=0.35, subvideo=48, font_size=None,
                 "seconds": segundos_band, "originalCovered": True,
                 "residualChecked": len(frames_resid), "residualHits": 0,
                 "timing": ("source_runs" if reuse_ass and alinhados else
-                           ("fallback" if reuse_ass else "ocr_runs")),
+                           ("fallback" if reuse_ass else
+                            ("ocr_source_runs" if alinhados else "ocr_runs"))),
                 "alignedBlocks": alinhados,
+                "secondsOcr": segundos_ocr, "secondsTranslation": segundos_traducao,
                 "secondsSourceRuns": segundos_runs, "secondsResidual": segundos_resid,
                 "secondsRender": segundos_render,
                 "detectorCalls": det_stats["detectorCalls"],
@@ -1804,6 +1950,7 @@ def pipeline(video, slug, roi_ratio=0.35, subvideo=48, font_size=None,
             return {"ok": True, "engine": "band", "output": destino, "report": relatorio,
                     "blocks": len(cues), "cues": len(cues), "frames": len(frames),
                     "framesBand": frames_band, "secondsBand": segundos_band,
+                    "secondsOcr": segundos_ocr, "secondsTranslation": segundos_traducao,
                     "secondsSourceRuns": segundos_runs, "secondsResidual": segundos_resid,
                     "secondsRender": segundos_render,
                     "detectorCalls": det_stats["detectorCalls"],
@@ -2064,7 +2211,17 @@ def self_test():
         assert px3 == (200, 200, 200), px3
     finally:
         shutil.rmtree(temp_band, ignore_errors=True)
-    return {"ok": True, "checks": 16, "blocks": len(blocos), "engine": DEFAULT_INPAINT_ENGINE}
+    # idioma do tradutor: OCR `ch` vira `zh`; sem isso o tradutor falhava e a
+    # legenda automática ficava no idioma original.
+    assert source_lang_of("ch") == "zh" and source_lang_of("zh") == "zh", source_lang_of("ch")
+    assert source_lang_of("en") == "en" and source_lang_of("ja") == "ja" and source_lang_of("") == "en"
+    # filtro de caixa do OCR: rejeita fora do frame e caixa alta demais (forma do cenário)
+    assert _ocr_bbox_ok([100, 900, 800, 960], 1920, 1080)
+    assert not _ocr_bbox_ok([-40, 900, 400, 960], 1920, 1080)
+    assert not _ocr_bbox_ok([100, 700, 200, 900], 1920, 1080)
+    assert not _ocr_bbox_ok([100, 900, 100, 960], 1920, 1080)
+    assert not _ocr_bbox_ok([0, 900, 1910, 960], 1920, 1080)
+    return {"ok": True, "checks": 17, "blocks": len(blocos), "engine": DEFAULT_INPAINT_ENGINE}
 
 
 def main(argv=None):

@@ -4,7 +4,7 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-**Versão:** v0.33.5 · **30 tools MCP** · **109 testes** — os mesmos valores de
+**Versão:** v0.33.6 · **30 tools MCP** · **109 testes** — os mesmos valores de
 `package.json` e `STATUS.md`.
 
 - **30 tools MCP** (stdio) e **109 testes** locais que rodam **sem GPU**.
@@ -668,7 +668,7 @@ fundo limpo do render (`degenerate_accepted: true`). Em qualquer outro caso
 (fundo claro/colorido, `ui_clean` ou texto residual de verdade) o bloqueio
 continua e a textura vai para `05_review/`.
 
-### Vídeo com legenda queimada — `translate_video` (v0.33.5, validada)
+### Vídeo com legenda queimada — `translate_video` (v0.33.6, validada)
 
 `translate_video(videoPath, projectSlug?, sourceLang?, roiBottomRatio?, subvideoLength?, inpaintEngine?, videoMode?, fontSize?, dryRun?)`
 tira a legenda queimada de `.mp4/.webm/.mkv/.bik/.unt` e coloca a nova em PT-BR
@@ -698,6 +698,18 @@ bloco seguinte; o vão entre falas fica sem tarja. Com `--reuse-ass`,
 rastreia o mesmo padrão de glifos (top-hat + `matchTemplate`) para trás e para
 frente, parando quando o texto some; a janela e a bbox da tarja saem desse run
 real (`timing: "source_runs"` no relatório), sem depender do offset do `.ass`.
+No caminho automático (sem `--reuse-ass`), o OCR roda em processos paralelos
+(`AUTOLOCALIZE_OCR_WORKERS`/`AUTOLOCALIZE_OCR_CHUNK`) e guarda checkpoint por
+frame em `ocr_detect_cache.json` (por vídeo/tamanho/mtime, ROI, idioma,
+confiança, passo e largura; rerun sai do cache). `_ocr_bbox_ok` descarta caixas
+fora do frame ou altas demais (>12% da altura); o modo band refina tempos e
+bbox dos blocos do OCR com `detect_source_run` (`timing: "ocr_source_runs"`).
+O idioma do OCR é convertido para o código do tradutor por `source_lang_of`
+(`ch`→`zh`; `en`/`es`/`ja` iguais) antes de `unity-translate.py`; o relatório
+grava `secondsOcr` e `secondsTranslation`. Rodada completa sem `--reuse-ass` no
+vídeo de 35 s: OCR frio 1751,5 s (~29 min), tradução 19,3 s, band 216,4 s
+(0 chamadas ao detector, 49 acertos, 0 resquícios em 39 frames); os 10 cues
+têm os mesmos frames do caminho `--reuse-ass` validado.
 Se o run não puder ser medido, cai para `detect_source_bbox` + `BAND_PAD`.
 As caixas do detector são cacheadas em `band_detect_cache.json` por vídeo/dimensões/ROI
 (`band_detect_scope`); `detect_source_run` e `find_band_residuals` reaproveitam o

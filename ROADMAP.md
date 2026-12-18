@@ -5,7 +5,24 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.33.5 · 30 tools · 109/109 testes**.
+> Atual: **v0.33.6 · 30 tools · 109/109 testes**.
+
+## ✅ OCR paralelo com cache e tradução automática do vídeo (v0.33.6, 30 tools, 109 testes)
+
+No caminho automático (sem `--reuse-ass`), o OCR roda em processos paralelos
+(`AUTOLOCALIZE_OCR_WORKERS`, `AUTOLOCALIZE_OCR_CHUNK`) com o mesmo PaddleOCR e
+checkpoint por frame em `ocr_detect_cache.json` (escopo por vídeo/tamanho/mtime,
+ROI, idioma, confiança, passo e largura; rerun sai do cache). `_ocr_bbox_ok`
+descarta caixas fora do frame ou altas demais (>12% da altura) que viravam
+falso positivo; o modo band refina tempos e bbox dos blocos do OCR com
+`detect_source_run` (`timing: "ocr_source_runs"`). A tradução automática estava
+quebrada: o `--lang ch` do OCR ia direto para `unity-translate.py
+--source-lang ch`, que só aceita `en|zh|es|ja` e saía sem traduzir; novo
+`source_lang_of` converte o código (`ch`→`zh`, `en`→`en`). Relatório grava
+`secondsOcr` e `secondsTranslation`. Rodada completa sem `--reuse-ass` no vídeo
+de 35 s: OCR frio 1751,5 s (~29 min), tradução 19,3 s, band 216,4 s (37,4 s +
+0,0 s + 178,8 s, 0 chamadas, 49 acertos); 10/10 cues com frames iguais ao
+validado, 0 resquícios em 39 frames. Self-test do pipeline com 17 checks.
 
 ## ✅ Cache das detecções da tarja e medida do tempo extra (v0.33.5, 30 tools, 109 testes)
 

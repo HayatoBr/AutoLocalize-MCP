@@ -3485,7 +3485,7 @@ makeNsisFixture();
   assert(/inpaintEngine: z\.enum\(\["band", "lama", "propainter"\]\)/.test(fonte),
     "schema de translate_video sem band/lama/propainter");
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  assert.strictEqual(pkg.version, "0.33.5", pkg.version);
+  assert.strictEqual(pkg.version, "0.33.6", pkg.version);
   assert(/block_start/.test(pyVideo) && /block_end/.test(pyVideo),
     "band_cues sem corte no fim real do bloco (fade antecipado sobre texto antigo)");
   assert(/def validate_band_coverage\(/.test(pyVideo)
@@ -3523,8 +3523,16 @@ makeNsisFixture();
   assert(/band_detect_cache/.test(pyVideo) && /detectionCacheHits/.test(pyVideo)
     && /secondsResidual/.test(pyVideo) && /cache=det_cache/.test(pyVideo),
     "pipeline sem cache das deteccoes ou medicao de tempo da verificacao");
+  // v0.33.6: OCR paralelo por processos + checkpoint por frame, filtro de caixa
+  // do OCR, refinamento da bbox/tempos do OCR pelo run real e idioma do tradutor.
+  assert(/AUTOLOCALIZE_OCR_WORKERS/.test(pyVideo) && /ocr_detect_cache/.test(pyVideo)
+    && /def _ocr_bbox_ok\(/.test(pyVideo) && /ocr_source_runs/.test(pyVideo)
+    && /secondsOcr/.test(pyVideo) && /secondsTranslation/.test(pyVideo),
+    "pipeline sem OCR paralelo/cache, filtro de caixa, ocr_source_runs ou tempos de OCR/traducao");
+  assert(/def source_lang_of\(/.test(pyVideo) && /--source-lang", idioma/.test(pyVideo),
+    "traducao do video sem conversao do idioma do OCR (ch -> zh): legenda automatica ficaria no original");
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  assert.strictEqual(pkg.version, "0.33.5", pkg.version);
+  assert.strictEqual(pkg.version, "0.33.6", pkg.version);
   ok("translate_video: zero resquício da legenda original fora da tarja nos frames de transição/fade");
 }
 
