@@ -2,7 +2,7 @@
 
 O usuário **não** fará revisão manual de glossário nem edição de strings: ele só
 roda o teste final dentro do jogo. Execute o pipeline abaixo do início ao fim,
-**sem pausas**, usando as 30 tools estruturadas do `AutoLocalize-MCP`.
+**sem pausas**, usando as 31 tools estruturadas do `AutoLocalize-MCP`.
 
 > **Regra permanente de Git (v0.14.7+):** ao concluir qualquer correção, melhoria
 > ou integração e confirmar `npm test` **100%**, rode `git status`, faça `git add`
@@ -845,6 +845,45 @@ e apagava os originais, v0.23.3). Jogo já traduzido: com backup anterior o
     `scripts/video/setup_propainter.py` (`tools/propainter/`, fora do git).
     Telemetria: `I_VIDEO_TRANSLATED` (build) e `E_VIDEO_FAILED`.
 
+19g. **Auditoria visual automática — `visual_qa_capture` (v0.34.0, 31ª tool; `launchGame: false` padrão).**
+    A tool chama `scripts/qa/visual_qa_capture.py` e nunca abre o jogo sem pedido:
+    `mode` `folder` (padrão seguro; lê PNG/JPG de `inputDir` ou
+    `05_review/screenshots/`), `window` (acha o HWND do jogo já aberto pelo título
+    ou basename do `exePath` e captura sem roubar foco) ou `background` (**só**
+    com `launchGame: true` explícito; `validateVisualQaOptions` e o script
+    recusam o contrário). No `background` o exe roda num **Desktop virtual
+    oculto** (`CreateDesktopW`, `AutoLocalizeQA`) em modo janela
+    (`-screen-fullscreen 0 -popupwindow` para Unity); se o Desktop falhar ou a
+    engine pausar fora do foco (captura preta ou idêntica após tecla), cai para
+    janela fora da área visível (`x=-32000, y=-32000`) com foco apenas no
+    instante da captura. Captura via `PrintWindow` com `PW_RENDERFULLCONTENT`
+    (0x2), salva PNG; teclas (`keys: string[]`, ex.: `["Enter","Down"]`) vão por
+    `PostMessageW` (`WM_KEYDOWN`/`WM_KEYUP`) direto no HWND, sem `SendInput` nem
+    cursor físico. Processo e Desktop são fechados em `finally` (nunca deixa
+    zumbi). Parâmetros: `mode`, `projectSlug`, `inputDir`, `exePath`, `lang`
+    (OCR, padrão `ch`), `maxFrames` (1–200, padrão 10), `intervalSec` (0–120,
+    padrão 2.0), `keys`, `fallbackVision` (sem OCR segue só com heurísticas de
+    imagem), `dryRun` (só valida, não executa nem emite evento).
+    **Inspeção:** PaddleOCR (`enable_mkldnn=False`, 3.x) + heurísticas locais
+    classificam cada frame em `E_VISUAL_BLACK_SCREEN` (média de luminância
+    ≤10 e desvio ≤6), `E_VISUAL_CJK_RESIDUAL` (CJK com conf ≥0,5),
+    `E_VISUAL_MISSING_GLYPH` (`□ ☐ ☒ ▯ ⬜ ⬛`/U+FFFD), `W_VISUAL_EN_LEAK` (termos
+    Play/Options/Settings/Workshop/Quit/Back/Continue/Confirm/Cancel/Press/Hold
+    down fora do glossário `translate:false`), `W_VISUAL_EDGE_CLIP` (bbox a
+    ≤4 px da borda lateral), `W_VISUAL_GLYPH_GAP` (acento solto em palavra:
+    `atr á s`, `Ess ê ncia`) e `W_VISUAL_LOW_CONTRAST` (info; razão WCAG <3:1).
+    Saída: PNGs anotados (Pillow; caixas vermelhas=erro, laranja=aviso, azul=info)
+    e `visual_qa_report.json` em `05_review/visual_qa/<timestamp>/`. Sem
+    `dryRun`, emite eventos (`stage: "05_review"`; erros espelhados em
+    `logs/errors.jsonl`), grava achados error/warning em `needs_review.json`
+    (`type: "visual"`, idempotente por frame+texto+código), emite
+    `I_VISUAL_QA_CAPTURED`/`E_VISUAL_QA_FAILED` e regenera o `STATUS.md`.
+    `--selftest` (teste 110) é 100% offline (frames/dados sintéticos; sem abrir
+    jogo nem carregar modelo) e testa as 7 regras, anotação, relatório,
+    glossário `translate:false`, teclas VK, args de janela e a trava de
+    `background` sem `--launch-game`. Validação de parâmetro em
+    `validateVisualQaOptions` (`src/visual-qa.js`).
+
 ## 8. Telemetria e códigos
 
 Todo evento tem `{ts, project, engine, stage, severity, code, target, message,
@@ -866,6 +905,8 @@ auto_fixed, suggested_action}` e `stage` ∈ `01_extract | 02_glossary |
 | `I_FIX_PROMOTED` | correção promovida para glossary/patch/qa_rule/adapter |
 | `I_FONT_PATCHED` | `patch_font` injetou glifos nas fontes (com `stillMissing` vazio) |
 | `I_UI_TEXTURE_OVERRIDE` | `04_textures/ui/*.png` substituiu `Texture2D` de prompt (`uiTextures`) |
+| `E_VISUAL_*` / `W_VISUAL_*` | achados da auditoria visual (`visual_qa_capture`): tela preta, CJK residual, glifo ausente, vazamento EN, corte na borda, vão em acento, contraste baixo |
+| `I_VISUAL_QA_CAPTURED` / `E_VISUAL_QA_FAILED` | auditoria visual concluída / falhou (captura ou relatório) |
 
 ### HUD de progresso (v0.29.0)
 

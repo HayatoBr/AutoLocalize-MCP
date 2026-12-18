@@ -5,7 +5,27 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.33.6 · 30 tools · 109/109 testes**.
+> Atual: **v0.34.0 · 31 tools · 110/110 testes**.
+
+## ✅ Auditoria visual automática em segundo plano — `visual_qa_capture` (v0.34.0, 31 tools, 110 testes)
+
+Nova 31ª tool (`scripts/qa/visual_qa_capture.py` + `src/visual-qa.js`):
+`mode: "folder"` (padrão seguro, lê PNG/JPG de `05_review/screenshots/`),
+`window` (HWND do jogo já aberto, `PrintWindow(PW_RENDERFULLCONTENT)` sem roubar
+foco) ou `background` (só com `launchGame: true`: Desktop virtual oculto via
+`CreateDesktopW`, modo janela para Unity `-screen-fullscreen 0 -popupwindow`,
+fallback fora da tela `x=-32000, y=-32000` com foco só na captura, teclas por
+`PostMessageW`; processo/Desktop fechados em `finally`). `launchGame: false` é o
+padrão e `validateVisualQaOptions` recusa `background` sem ele. PaddleOCR
+(`enable_mkldnn=False`) + heurísticas classificam `E_VISUAL_BLACK_SCREEN`,
+`E_VISUAL_CJK_RESIDUAL`, `E_VISUAL_MISSING_GLYPH`, `W_VISUAL_EN_LEAK` (fora do
+glossário `translate:false`), `W_VISUAL_EDGE_CLIP`, `W_VISUAL_GLYPH_GAP` e
+`W_VISUAL_LOW_CONTRAST` (info); saída em `05_review/visual_qa/<timestamp>/`
+(anotados + `visual_qa_report.json`); error/warning em `needs_review.json`
+(`type: "visual"`, idempotente), eventos `stage: "05_review"` e `STATUS.md`
+regenerado. `--selftest` offline (10 checks, sem carregar modelo) e teste 110
+(`npm test` 110/110). Rodado em `folder` no projeto Bloody Spell com imagens
+sintéticas (3 frames, 6 achados: 1 erro + 5 avisos).
 
 ## ✅ OCR paralelo com cache e tradução automática do vídeo (v0.33.6, 30 tools, 109 testes)
 

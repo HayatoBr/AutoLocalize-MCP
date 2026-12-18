@@ -1,6 +1,6 @@
 # AutoLocalize-MCP — STATUS
 
-**Versão:** 0.33.6 · **Tools MCP:** 30 · **Testes:** 109/109 (`npm test`, sem GPU)
+**Versão:** 0.34.0 · **Tools MCP:** 31 · **Testes:** 110/110 (`npm test`, sem GPU)
 
 > Histórico detalhado por versão/validação: `CHANGELOG.md`.
 > Capacidades vigentes: `core/CAPABILITIES.md` + `engines/<engine>/CAPABILITIES.md`.
@@ -89,9 +89,10 @@
 | Texturas | `texture_glossary_build`, `translate_texture`, `translate_textures_batch`, `import_canva_texture` |
 | Build/entrega | `build_translation_patch`, `build_offset_patch`, `patch_font`, `validate_patch`, `smoke_test_game`, `build_nsis_installer` |
 | Vídeo | `translate_video` |
+| Revisão visual | `visual_qa_capture` |
 
-Somatório: 4 + 8 + 3 + 4 + 4 + 6 + 1 = **30 tools**, as mesmas registradas em
-`src/index.js` (22 de pipeline + 8 de apoio, ver `core/CAPABILITIES.md` §4).
+Somatório: 4 + 8 + 3 + 4 + 4 + 6 + 1 + 1 = **31 tools**, as mesmas registradas em
+`src/index.js` (23 de pipeline + 8 de apoio, ver `core/CAPABILITIES.md` §4).
 `translate_video` troca a legenda queimada por tarja opaca (`band`, padrão,
 sem GPU, **validada** no vídeo de 35 s sem nenhum resquício da legenda original)
 ou por inpainting LaMa/ProPainter legado. Regra fundamental do `band`: zero

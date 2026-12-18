@@ -4,10 +4,10 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-**Versão:** v0.33.6 · **30 tools MCP** · **109 testes** — os mesmos valores de
+**Versão:** v0.34.0 · **31 tools MCP** · **110 testes** — os mesmos valores de
 `package.json` e `STATUS.md`.
 
-- **30 tools MCP** (stdio) e **109 testes** locais que rodam **sem GPU**.
+- **31 tools MCP** (stdio) e **110 testes** locais que rodam **sem GPU**.
 - **Slot medido por chave na tabela de UI** (v0.31.4): `05_review/ui_width_allow.json`
   dá o `columns` medido na tela para o rótulo cujo original en é mais curto que a
   caixa real (`Hard` → `Difícil` no menu de dificuldade); o scanner
@@ -237,7 +237,7 @@ reaproveita essas traduções e só manda ao Ollama o que ainda não existe.
 npm install
 # dependências Python do pipeline (PIL, OCR, download de modelos)
 tools\env\Scripts\python.exe -m pip install -r requirements.txt
-npm test      # 109 testes, sem GPU e sem ComfyUI ativo
+npm test      # 110 testes, sem GPU e sem ComfyUI ativo
 npm start     # sobe o servidor MCP (stdio: Claude Desktop / app MCP)
 ```
 
@@ -249,7 +249,7 @@ em `tools/propainter/`, fora do git). `.bik` usa `radvideo64.exe` quando existir
 Pré-requisitos: Node ≥ 18, Ollama com `qwen3.5:9b` (e `qwen3-vl:8b` opcional
 para o fallback de OCR) e ComfyUI em `C:\ComfyUI` com `main.py`.
 
-## As 30 tools
+## As 31 tools
 
 ### Texto e engine
 - `detect_engine(gameDir, projectSlug?)` — Unreal / Unity / Godot / RPG Maker /
@@ -316,6 +316,25 @@ para o fallback de OCR) e ComfyUI em `C:\ComfyUI` com `main.py`.
 - `apply_glossary(text)` / `clean_map(map)`.
 - `smoke_test_game(exePath, ..., projectSlug?)` — sobe o jogo, lê o `Player.log` e
   salva log + `smoke_result.json` em `06_build/`.
+- `visual_qa_capture(mode?, projectSlug?, inputDir?, exePath?, lang?, launchGame?,
+  maxFrames?, intervalSec?, keys?, fallbackVision?, dryRun?)` — **31ª tool**: auditoria
+  visual automática em segundo plano (`scripts/qa/visual_qa_capture.py`). `mode`
+  `folder` (padrão seguro: PNG/JPG em `05_review/screenshots/`), `window` (HWND do
+  jogo já aberto pelo título ou basename do `exePath`, captura com
+  `PrintWindow(PW_RENDERFULLCONTENT)` sem roubar foco) ou `background` (**só** com
+  `launchGame: true`; Desktop virtual oculto via `CreateDesktopW`, modo janela para
+  Unity `-screen-fullscreen 0 -popupwindow`, fallback fora da tela com foco só no
+  instante da captura, teclas por `PostMessageW`, sem `SendInput`; processo e Desktop
+  fechados em `finally`). `launchGame: false` é o padrão. PaddleOCR
+  (`enable_mkldnn=False`) + heurísticas classificam `E_VISUAL_BLACK_SCREEN`,
+  `E_VISUAL_CJK_RESIDUAL` (conf ≥0,5), `E_VISUAL_MISSING_GLYPH`, `W_VISUAL_EN_LEAK`
+  (fora do glossário `translate:false`), `W_VISUAL_EDGE_CLIP` (≤4 px da borda),
+  `W_VISUAL_GLYPH_GAP` (`atr á s`, `Ess ê ncia`) e `W_VISUAL_LOW_CONTRAST` (info).
+  Saída: PNGs anotados + `visual_qa_report.json` em `05_review/visual_qa/<timestamp>/`;
+  sem `dryRun`, emite eventos (`stage: "05_review"`), grava error/warning em
+  `needs_review.json` (`type: "visual"`, idempotente), emite
+  `I_VISUAL_QA_CAPTURED`/`E_VISUAL_QA_FAILED` e atualiza o `STATUS.md`.
+  `--selftest` é offline (frames/dados sintéticos).
 - `build_nsis_installer(projectSlug?, mode?, version?, translator?, reviewer?,
   extraTools?, force?)` — **só no release**: script `.nsi` em `utf-8-sig`
   (`Unicode true`) com créditos, backup dinâmico e desinstalador, compilado
@@ -776,6 +795,25 @@ Sem o pacote `ComfyUI-Inpaint-CropAndStitch`, use
 `TEXTURE_DISABLE_CROP_STITCH=1` para cair no LaMa puro
 (`comfy_inpaint_workflow_direct.json`).
 
+### Revisão visual automática — `visual_qa_capture` (v0.34.0)
+
+`visual_qa_capture` audita telas do jogo (depois do patch) em três modos: `folder`
+(padrão; lê PNG/JPG de `05_review/screenshots/` ou `inputDir`), `window` (captura
+um jogo já aberto pelo HWND, sem roubar foco) e `background` (só com
+`launchGame: true`: lança o exe num Desktop virtual oculto via `CreateDesktopW`; se
+falhar ou a engine pausar fora do foco, cai para janela em `x=-32000, y=-32000`
+com foco só no instante da captura). Captura com `PrintWindow`
+(`PW_RENDERFULLCONTENT`, 0x2) e teclas com `PostMessageW` (`WM_KEYDOWN`/
+`WM_KEYUP`) direto no HWND. O PaddleOCR (`enable_mkldnn=False`) lê cada frame e as
+heurísticas apontam tela preta, CJK residual, glifo ausente (`□`), vazamento de
+termos de UI em inglês (fora do glossário `translate:false`), corte na borda
+(≤4 px), vão em acento (`atr á s`, `Ess ê ncia`) e contraste baixo (info). O
+relatório e os PNGs anotados ficam em `05_review/visual_qa/<timestamp>/`;
+`error`/`warning` entram em `needs_review.json` (`type: "visual"`). Validado no
+projeto **Bloody Spell** em modo `folder` com imagens sintéticas (3 frames, 6
+achados: 1 erro de tela preta, 5 avisos) e pelo teste 110; o modo `background`
+não foi aberto (regra: nunca abrir o jogo sem pedido).
+
 ### Texto que é a própria arte (glow/chama)
 
 Quando as letras são a arte (fundo preto aditivo), inpaint não resolve: não há
@@ -937,7 +975,7 @@ sair. Sem `tools/env`, cai para `pythonw` do PATH.
 
 ## Testes
 
-`npm test` roda **109 testes** sem GPU, sem ComfyUI ativo e sem rede. Cobrem:
+`npm test` roda **110 testes** sem GPU, sem ComfyUI ativo e sem rede. Cobrem:
 estrutura/metadados de projeto, `init_project`/`select_project`/`list_projects`,
 isolamento total entre dois projetos, `detect_engine` registrando `project.json`,
 `validate_patch` alimentando `05_review/`, memória de tradução (sha1 e chave

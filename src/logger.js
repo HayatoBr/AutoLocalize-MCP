@@ -58,6 +58,8 @@ export const CODES = {
   INSTALLER_BUILD_FAILED: "E_INSTALLER_BUILD_FAILED",
   VIDEO_TRANSLATED: "I_VIDEO_TRANSLATED",
   VIDEO_FAILED: "E_VIDEO_FAILED",
+  VISUAL_QA_CAPTURED: "I_VISUAL_QA_CAPTURED",
+  VISUAL_QA_FAILED: "E_VISUAL_QA_FAILED",
 };
 
 /** kind do QA -> código de telemetria (mantém os nomes estáveis entre versões). */

@@ -6,6 +6,30 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.34.0:** **31ª tool `visual_qa_capture` — auditoria visual automática em
+segundo plano.** `scripts/qa/visual_qa_capture.py` + `src/visual-qa.js`. Modos
+`folder` (padrão seguro; PNG/JPG de `05_review/screenshots/`), `window` (HWND do
+jogo já aberto, captura com `PrintWindow(PW_RENDERFULLCONTENT)` sem roubar foco)
+e `background` (só com `launchGame: true`: Desktop virtual oculto via
+`CreateDesktopW`, modo janela para Unity `-screen-fullscreen 0 -popupwindow`,
+fallback em `x=-32000, y=-32000` com foco só no instante da captura, teclas por
+`PostMessageW(WM_KEYDOWN/WM_KEYUP)` sem `SendInput`, processo/Desktop fechados
+em `finally`). `launchGame: false` é o padrão e `mode: "background"` sem
+`launchGame: true` é recusado. PaddleOCR (`enable_mkldnn=False`) + heurísticas
+classificam `E_VISUAL_BLACK_SCREEN`, `E_VISUAL_CJK_RESIDUAL` (conf ≥0,5),
+`E_VISUAL_MISSING_GLYPH`, `W_VISUAL_EN_LEAK` (fora do glossário
+`translate:false`), `W_VISUAL_EDGE_CLIP` (≤4 px da borda), `W_VISUAL_GLYPH_GAP`
+(`atr á s`, `Ess ê ncia`) e `W_VISUAL_LOW_CONTRAST` (info; WCAG <3:1). Saída:
+PNGs anotados + `visual_qa_report.json` em `05_review/visual_qa/<timestamp>/`;
+eventos em `logs/events.jsonl` (`stage: "05_review"`, `I_VISUAL_QA_CAPTURED`/
+`E_VISUAL_QA_FAILED`, erros em `logs/errors.jsonl`), achados error/warning em
+`needs_review.json` (`type: "visual"`, idempotente) e `STATUS.md` regenerado.
+`--selftest` 100% offline (10 checks: 7 regras, anotação/relatório, glossário,
+teclas VK e trava do background). Teste 110 cobre validação, registro das 31
+tools e `--selftest` (`npm test` 110/110). Rodado em `folder` no projeto Bloody
+Spell com imagens sintéticas (3 frames, 6 achados: 1 erro + 5 avisos); os modos
+`window`/`background` não abriram o jogo.
+
 **v0.33.6:** **OCR paralelo com cache por frame e tradução automática de volta.**
 No caminho sem `--reuse-ass`, o OCR roda com `AUTOLOCALIZE_OCR_WORKERS`
 (`>1`: processos paralelos com o mesmo PaddleOCR/config) e grava checkpoint por

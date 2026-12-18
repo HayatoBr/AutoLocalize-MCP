@@ -3480,12 +3480,12 @@ makeNsisFixture();
 
   const fonte = fs.readFileSync(path.join(root, "src", "index.js"), "utf8");
   const registradas = (fonte.match(/server\.tool\(/g) || []).length;
-  assert.strictEqual(registradas, 30, `esperava 30 tools, achei ${registradas}`);
+  assert.strictEqual(registradas, 31, `esperava 31 tools, achei ${registradas}`);
   assert(/server\.tool\("translate_video"/.test(fonte), "translate_video nao registrada");
   assert(/inpaintEngine: z\.enum\(\["band", "lama", "propainter"\]\)/.test(fonte),
     "schema de translate_video sem band/lama/propainter");
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  assert.strictEqual(pkg.version, "0.33.6", pkg.version);
+  assert.strictEqual(pkg.version, "0.34.0", pkg.version);
   assert(/block_start/.test(pyVideo) && /block_end/.test(pyVideo),
     "band_cues sem corte no fim real do bloco (fade antecipado sobre texto antigo)");
   assert(/def validate_band_coverage\(/.test(pyVideo)
@@ -3532,10 +3532,63 @@ makeNsisFixture();
   assert(/def source_lang_of\(/.test(pyVideo) && /--source-lang", idioma/.test(pyVideo),
     "traducao do video sem conversao do idioma do OCR (ch -> zh): legenda automatica ficaria no original");
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  assert.strictEqual(pkg.version, "0.33.6", pkg.version);
+  assert.strictEqual(pkg.version, "0.34.0", pkg.version);
   ok("translate_video: zero resquício da legenda original fora da tarja nos frames de transição/fade");
 }
 
-const TOTAL = 109;
+// 110. visual_qa_capture (31ª tool): validação das opções, registro das 31
+// tools, trava de launchGame: false e self-test offline das 7 regras de
+// detecção (tela preta, CJK residual, glifo ausente, vazamento EN, corte na
+// borda, vão em acento e contraste baixo).
+{
+  const vq = await import("../src/visual-qa.js");
+  const d = vq.validateVisualQaOptions({});
+  assert(d.mode === "folder" && d.launchGame === false && d.maxFrames === 10
+    && d.intervalSec === 2.0 && d.fallbackVision === false && d.dryRun === false, JSON.stringify(d));
+  assert.deepStrictEqual(vq.validateVisualQaOptions({ mode: "window" }).keys, []);
+  assert.throws(() => vq.validateVisualQaOptions({ mode: "background" }), /launchGame/);
+  assert.throws(() => vq.validateVisualQaOptions({ mode: "background", launchGame: false }), /launchGame/);
+  const bg = vq.validateVisualQaOptions({ mode: "background", launchGame: true, maxFrames: 3,
+    intervalSec: 0.5, keys: ["Enter", "Esc"], fallbackVision: true });
+  assert(bg.launchGame === true && bg.keys.length === 2 && bg.maxFrames === 3
+    && bg.intervalSec === 0.5 && bg.fallbackVision === true, JSON.stringify(bg));
+  assert.throws(() => vq.validateVisualQaOptions({ mode: "fullscreen" }), /mode/);
+  assert.throws(() => vq.validateVisualQaOptions({ maxFrames: 0 }), /maxFrames/);
+  assert.throws(() => vq.validateVisualQaOptions({ intervalSec: -1 }), /intervalSec/);
+  assert.throws(() => vq.validateVisualQaOptions({ keys: [1] }), /keys/);
+  const dry = vq.toolVisualQaCapture({ projectSlug: "bloodyspell", dryRun: true, mode: "window" });
+  assert(dry.ok === true && dry.dryRun === true && dry.mode === "window", JSON.stringify(dry));
+  const fonte = fs.readFileSync(path.join(root, "src", "index.js"), "utf8");
+  const registradas = (fonte.match(/server\.tool\(/g) || []).length;
+  assert.strictEqual(registradas, 31, `esperava 31 tools, achei ${registradas}`);
+  assert(/server\.tool\("visual_qa_capture"/.test(fonte), "visual_qa_capture nao registrada");
+  assert(/launchGame: z\.boolean\(\)\.optional\(\)/.test(fonte), "schema de visual_qa_capture sem launchGame");
+  const pyQa = fs.readFileSync(path.join(root, "scripts", "qa", "visual_qa_capture.py"), "utf8");
+  for (const marcador of ["E_VISUAL_BLACK_SCREEN", "E_VISUAL_CJK_RESIDUAL", "E_VISUAL_MISSING_GLYPH",
+    "W_VISUAL_EN_LEAK", "W_VISUAL_EDGE_CLIP", "W_VISUAL_GLYPH_GAP", "W_VISUAL_LOW_CONTRAST",
+    "CreateDesktopW", "PrintWindow", "PW_RENDERFULLCONTENT", "PostMessageW", "WM_KEYDOWN",
+    "WM_KEYUP", "enable_mkldnn", "finally:"]) {
+    assert(pyQa.includes(marcador), `visual_qa_capture.py sem ${marcador}`);
+  }
+  const py = pythonBin();
+  assert(py, "python necessario para o selftest do visual_qa_capture");
+  const r = spawnSyncCore(py, [...(py === "py" ? ["-3"] : []),
+    path.join(root, "scripts", "qa", "visual_qa_capture.py"), "--selftest"], { encoding: "utf8", cwd: root });
+  assert.strictEqual(r.status, 0, (r.stderr || r.stdout || "").slice(0, 800));
+  const st = JSON.parse((r.stdout || "").trim().split("\n").pop());
+  assert(st.ok === true && st.checks >= 10, JSON.stringify(st));
+  // trava de segurança: background sem --launch-game é recusado pelo script
+  const r2 = spawnSyncCore(py, [...(py === "py" ? ["-3"] : []),
+    path.join(root, "scripts", "qa", "visual_qa_capture.py"), "--mode", "background"],
+  { encoding: "utf8", cwd: root });
+  assert.strictEqual(r2.status, 2, `esperava exit 2 sem --launch-game, veio ${r2.status}`);
+  const out = JSON.parse((r2.stdout || "").trim().split("\n").pop());
+  assert(out.ok === false && /launch-game/.test(out.error), JSON.stringify(out));
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+  assert.strictEqual(pkg.version, "0.34.0", pkg.version);
+  ok("visual_qa_capture: 31ª tool registrada, validação/segurança e self-test offline das 7 regras");
+}
+
+const TOTAL = 110;
 assert.strictEqual(pass, TOTAL, `esperava ${TOTAL} testes, rodei ${pass}`);
 console.log(`\n${pass}/${TOTAL} testes passaram.`);

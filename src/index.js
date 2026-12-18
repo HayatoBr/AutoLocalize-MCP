@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** AutoLocalize-MCP v0.32.0 — 30 tools (pipeline estruturado + telemetria events.jsonl, patches declarativos, promote_fix, patch_font, project_journal e o gate de release build_nsis_installer). */
+/** AutoLocalize-MCP v0.34.0 — 31 tools (pipeline estruturado + telemetria events.jsonl, patches declarativos, promote_fix, patch_font, project_journal, o gate de release build_nsis_installer, translate_video e a auditoria visual visual_qa_capture). */
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -28,6 +28,7 @@ import { toolSmokeTestGame, parsePlayerLog } from "./smoke.js";
 import { ensureProjectsRoot, toolProjectJournal } from "./project-manager.js";
 import { toolBuildNsisInstaller } from "./installer.js";
 import { toolTranslateVideo } from "./video.js";
+import { toolVisualQaCapture } from "./visual-qa.js";
 
 // coverageCheck/parsePlayerLog sustentam as tools acima via imports re-exportados
 // para agentes que leem o codigo-fonte como referencia.
@@ -38,7 +39,7 @@ ensureProjectsRoot();
 fs.mkdirSync(CONFIG.workspaceDir, { recursive: true });
 fs.mkdirSync(CONFIG.translatedDir, { recursive: true });
 
-const server = new McpServer({ name: "AutoLocalize-MCP",   version: "0.32.0" });
+const server = new McpServer({ name: "AutoLocalize-MCP", version: "0.34.0" });
 const asText = (r) => ({ content: [{ type: "text", text: JSON.stringify(r, null, 2) }] });
 
 // ---- Projetos isolados (3 tools) ----
@@ -118,6 +119,20 @@ server.tool("translate_video", {
   fontSize: z.number().optional(),
   dryRun: z.boolean().optional(),
 }, async (a) => asText(toolTranslateVideo(a)));
+// ---- 31ª tool: auditoria visual automática em segundo plano (visual_qa_capture) ----
+server.tool("visual_qa_capture", {
+  mode: z.enum(["folder", "window", "background"]).optional(),
+  projectSlug: z.string().optional(),
+  inputDir: z.string().optional(),
+  exePath: z.string().optional(),
+  lang: z.string().optional(),
+  launchGame: z.boolean().optional(),
+  maxFrames: z.number().optional(),
+  intervalSec: z.number().optional(),
+  keys: z.array(z.string()).optional(),
+  fallbackVision: z.boolean().optional(),
+  dryRun: z.boolean().optional(),
+}, async (a) => asText(toolVisualQaCapture(a)));
 // ---- Gate final de release: instalador NSIS (29ª tool) ----
 server.tool("build_nsis_installer", {
   projectSlug: z.string().optional(),
@@ -234,4 +249,4 @@ server.tool("smoke_test_game", { exePath: z.string(), company: z.string().option
 
 const transport = new StdioServerTransport();
 await server.connect(transport);
-console.error("AutoLocalize-MCP online (stdio). 29 tools registradas (pipeline estruturado + telemetria events.jsonl + patches declarativos + promote_fix + patch_font + project_journal).");
+console.error("AutoLocalize-MCP online (stdio). 31 tools registradas (pipeline estruturado + telemetria events.jsonl + patches declarativos + promote_fix + patch_font + project_journal + translate_video + visual_qa_capture).");
