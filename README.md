@@ -4,7 +4,7 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-**Versão:** v0.35.0 · **31 tools MCP** · **110 testes** — os mesmos valores de
+**Versão:** v0.36.0 · **31 tools MCP** · **110 testes** — os mesmos valores de
 `package.json` e `STATUS.md`.
 
 - **31 tools MCP** (stdio) e **110 testes** locais que rodam **sem GPU**.
@@ -48,9 +48,9 @@ mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta exter
 - **Arquitetura híbrida de tradução** (v0.28.0): Fase 1 de rascunho fiel com
   `ali6parmak/hy-mt1.5:latest` (4,6 GB), descarga de VRAM (`keep_alive: 0`) e
   Fase 2 **roteada por tipo de texto** — `MHKetbi/Unsloth_gemma3-12b-it:q3_K_M`
-  para diálogo/lore/`en -> pt-BR` e o modelo único `qwen3-vl-30b-cpu` (perfil de
-  `qwen3-vl:30b-a3b-instruct`, texto + visão; `LLM_MODE=hibrido` usa
-  `qwen3-vl-30b-hibrido`) para UI curta, controles, `MsgTips`, `UITable`,
+  para diálogo/lore/`en -> pt-BR` e o modelo único `qwen3-vl-8b-cpu` (perfil de
+  `qwen3-vl:8b-instruct-q4_K_M`, texto + visão; `LLM_MODE=hibrido` usa
+  `qwen3-vl-8b-gpu`, que cabe inteiro nos 8 GB) para UI curta, controles, `MsgTips`, `UITable`,
   `build_glossary` e fallback de leitura de imagem. Cabe nos 8 GB da RTX 2060
   Super porque nunca há dois modelos grandes residentes ao mesmo tempo.
 - **Eco de prompt não vira tradução** (v0.28.1): saída do modelo que repete os
@@ -168,9 +168,9 @@ mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta exter
   traduções, texturas e checkpoints de jogos diferentes nunca se misturam.
 - Texturas: `scripts/textures/` + ComfyUI local (`C:\ComfyUI`), LaMa para
   inpainting, otimizado para 8 GB de VRAM (RTX 2060 Super).
-- Tradução de texto e visão: Ollama `qwen3-vl-30b-cpu` (perfil padrão de
-  `qwen3-vl:30b-a3b-instruct`, 100% CPU/RAM; `LLM_MODE=hibrido` → `qwen3-vl-30b-hibrido`,
-  offload parcial na GPU). O mesmo modelo faz o fallback de leitura quando o
+- Tradução de texto e visão: Ollama `qwen3-vl-8b-cpu` (perfil padrão de
+  `qwen3-vl:8b-instruct-q4_K_M`, 100% CPU/RAM; `LLM_MODE=hibrido` → `qwen3-vl-8b-gpu`,
+  GPU inteira, ~5,6 GB de VRAM). O mesmo modelo faz o fallback de leitura quando o
   OCR falha. Perfis em `config/ollama/`, alternância em `config/llm.json`.
 
 ## Projetos isolados
@@ -249,8 +249,8 @@ Vídeo: `ffmpeg` no PATH (ou `C:\ffmpeg\bin`) e, para legenda queimada,
 em `tools/propainter/`, fora do git). `.bik` usa `radvideo64.exe` quando existir;
 `.unt` (ASF do jogo), `.asf` e `.wmv` são lidos pelo ffmpeg e saem em `.mp4`.
 
-Pré-requisitos: Node ≥ 18, Ollama com `qwen3-vl:30b-a3b-instruct` e os perfis
-`qwen3-vl-30b-cpu`/`qwen3-vl-30b-hibrido` (`ollama create ... -f config/ollama/Modelfile.*`)
+Pré-requisitos: Node ≥ 18, Ollama com `qwen3-vl:8b-instruct-q4_K_M` e os perfis
+`qwen3-vl-8b-cpu`/`qwen3-vl-8b-gpu` (`ollama create ... -f config/ollama/Modelfile.*`)
 e ComfyUI em `C:\ComfyUI` com `main.py`.
 
 ## As 31 tools
@@ -371,8 +371,8 @@ e ComfyUI em `C:\ComfyUI` com `main.py`.
    polimenta em janelas de até 6 falas do **mesmo `table/id`** (`temperature
    0.3`, `num_ctx 3072`). **Roteamento por tipo de texto**: diálogo/lore/itens →
    `MHKetbi/Unsloth_gemma3-12b-it:q3_K_M`; UI curta, controles, `MsgTips`,
-   `UITable` e `build_glossary` → `qwen3-vl-30b-cpu` (modelo único texto+visão;
-   `LLM_MODE=hibrido` → `qwen3-vl-30b-hibrido`).
+   `UITable` e `build_glossary` → `qwen3-vl-8b-cpu` (modelo único texto+visão;
+   `LLM_MODE=hibrido` → `qwen3-vl-8b-gpu`).
    `classifyTranslationTask` decide pelo `table`/`field` de cada lote (string
    solta e curta conta como UI), e `draftModel`/`polishModel` explícitos vencem.
    Placeholders/tags viram `__PH_n__` e são restaurados/validados; `\n` perdido
@@ -621,7 +621,7 @@ tipografia estilizada (gradiente, contorno, halo, sombra, grão); `ui_clean` usa
 `dilate 6` e fonte única. O perfil aplicado volta no JSON (`style_mode`) e em
 `checkpoints/summary.json`.
 - `texture_glossary_build(manifestPath, limit?, apply?, projectSlug?)` — OCR interno +
-  candidatos + rascunho via `qwen3-vl-30b-cpu`; funde no glossário só com `apply:true`.
+  candidatos + rascunho via `qwen3-vl-8b-cpu`; funde no glossário só com `apply:true`.
 - `import_canva_texture(exportPath, originalTexturePath, fit?, projectSlug?)` — converte
   export do Canva (PIL interno; `liquid`/`stretch`); com projeto grava em `04_textures/pt/`.
 
@@ -638,7 +638,7 @@ Os scripts de textura aceitam `--project-slug`/`--project-dir` e resolvem
    preenchimento **interno** dos glifos (erosão), o gradiente `fill_light→fill_dark`,
    o contorno quantizado saturado, a sombra e o grão; `classify()` define
    `ui_clean` × `art_phrase` × `art_title` por luminância/desvio/contraste do fundo;
-   fallback `qwen3-vl-30b-cpu` na região recortada.
+   fallback `qwen3-vl-8b-cpu` na região recortada.
 3. **Máscara + inpainting** — máscara dos **traços** com AND na máscara poligonal
    exata do OCR (margem 5% nas laterais/topo e 20% na base, para sombra/extrusão
    3D) e dilatação (`13` em arte, `6` em UI), no ComfyUI
@@ -965,9 +965,9 @@ sair. Sem `tools/env`, cai para `pythonw` do PATH.
 | `AUTOLOCALIZE_WORKSPACE` | `temp/workspace` | fallback legado (sem projeto) |
 | `AUTOLOCALIZE_TRANSLATED` | `temp/translated` | fallback legado (traduções) |
 | `AUTOLOCALIZE_NO_HUD` | vazio | `1` não abre a janela do HUD (`progress.json` continua) |
-| `LLM_MODE` | `cpu` | `cpu` = `qwen3-vl-30b-cpu` (RTX livre) · `hibrido` = `qwen3-vl-30b-hibrido` (tem prioridade sobre `config/llm.json`) |
+| `LLM_MODE` | `cpu` | `cpu` = `qwen3-vl-8b-cpu` (RTX livre) · `hibrido` = `qwen3-vl-8b-gpu` (GPU inteira; tem prioridade sobre `config/llm.json`) |
 | `LLM_MODEL` | vazio | força um modelo/perfil Ollama direto (vence `LLM_MODE`) |
-| `TRANSLATE_MODEL` | `qwen3-vl-30b-cpu` | override do modelo de tradução de texto (Ollama) |
+| `TRANSLATE_MODEL` | `qwen3-vl-8b-cpu` | override do modelo de tradução de texto (Ollama) |
 | `OLLAMA_HOST` | `http://127.0.0.1:11434` | servidor Ollama |
 | `COMFYUI_DIR` | `C:\ComfyUI` | instalação do ComfyUI (`main.py`) |
 | `COMFYUI_URL` | `http://127.0.0.1:8188` | API do ComfyUI |

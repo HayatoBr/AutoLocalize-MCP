@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "Glossário PT-BR do AutoLocalize-MCP. Termos aqui têm tradução FIXA (consistência entre milhares de linhas). Nomes próprios: traduzir NUNCA (translate: false). Fluxo: build_glossary -> revisar este arquivo -> translate_texts (modelo único qwen3-vl-30b-cpu).",
+  "description": "Glossário PT-BR do AutoLocalize-MCP. Termos aqui têm tradução FIXA (consistência entre milhares de linhas). Nomes próprios: traduzir NUNCA (translate: false). Fluxo: build_glossary -> revisar este arquivo -> translate_texts (modelo único qwen3-vl-8b-cpu).",
   "entries": [
     { "source": "Potion", "target": "Poção", "translate": true, "note": "Item consumível" },
     { "source": "Save Game", "target": "Salvar jogo", "translate": true, "note": "Cuidado: 9 -> 11 chars, validar largura da UI" },

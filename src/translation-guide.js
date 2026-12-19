@@ -4,9 +4,9 @@
  * Arquitetura híbrida (v0.28.0), todos locais no Ollama:
  *   - Fase 1 (rascunho fiel ZH->PT): `ali6parmak/hy-mt1.5:latest` (4,6 GB).
  *   - Fase 2 (polimento literário): `MHKetbi/Unsloth_gemma3-12b-it:q3_K_M` (6,0 GB).
- *   - UI curta / glossário / visão (v0.35.0): modelo único `qwen3-vl-30b-cpu`
- *     (ou `qwen3-vl-30b-hibrido` com LLM_MODE=hibrido), perfil Ollama de
- *     `qwen3-vl:30b-a3b-instruct` (Q4_K_M, MoE 30B/3B ativos, multimodal).
+ *   - UI curta / glossário / visão (v0.36.0): modelo único `qwen3-vl-8b-cpu`
+ *     (ou `qwen3-vl-8b-gpu` com LLM_MODE=hibrido), perfil Ollama de
+ *     `qwen3-vl:8b-instruct-q4_K_M` (multimodal, 6,2 GB).
  * O motor de rascunho é descarregado da VRAM (`keep_alive: 0`) entre as fases:
  * a RTX 2060 Super tem 8 GB e não cabe o 4,6 GB + o 6,0 GB ao mesmo tempo.
  * O mesmo modelo de texto atende o fallback de leitura de imagem (OCR).

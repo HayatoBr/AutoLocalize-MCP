@@ -13,7 +13,7 @@ from collections import Counter
 # Alternar: LLM_MODE=cpu|hibrido (env, tem prioridade) ou "mode" em config/llm.json.
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LLM_CONFIG_FILE = os.environ.get("AUTOLOCALIZE_LLM_CONFIG") or os.path.join(_ROOT, "config", "llm.json")
-DEFAULT_LLM_MODELS = {"cpu": "qwen3-vl-30b-cpu", "hibrido": "qwen3-vl-30b-hibrido"}
+DEFAULT_LLM_MODELS = {"cpu": "qwen3-vl-8b-cpu", "hibrido": "qwen3-vl-8b-gpu"}
 
 
 def normalize_llm_mode(value):

@@ -8,14 +8,15 @@ export const PROJECT_ROOT = path.resolve(here, "..");
 
 // ---- Modelo de LLM local unico (texto + visao) ----
 // Perfis Ollama criados por config/ollama/Modelfile.{cpu,hibrido} (base
-// qwen3-vl:30b-a3b-instruct). O modo padrao e `cpu` (num_gpu 0: RTX livre).
+// qwen3-vl:8b-instruct-q4_K_M). O modo padrao e `cpu` (num_gpu 0: RTX livre);
+// `hibrido` usa o perfil GPU (8B cabe inteiro nos 8 GB).
 // Alternar sem editar codigo: variavel LLM_MODE=cpu|hibrido (tem prioridade)
 // ou a chave "mode" em config/llm.json.
 export const LLM_CONFIG_FILE = process.env.AUTOLOCALIZE_LLM_CONFIG
   || path.join(PROJECT_ROOT, "config", "llm.json");
 export const DEFAULT_LLM_MODELS = {
-  cpu: "qwen3-vl-30b-cpu",
-  hibrido: "qwen3-vl-30b-hibrido",
+  cpu: "qwen3-vl-8b-cpu",
+  hibrido: "qwen3-vl-8b-gpu",
 };
 
 function readLlmConfig() {
@@ -71,8 +72,8 @@ export const CONFIG = {
   textureDefaultLanguage: process.env.TEXTURE_DEFAULT_LANGUAGE || "Portuguese (Brazil)",
 
   // ---- Tradução de texto (Ollama local, arquitetura híbrida v0.28.0) ----
-  // Modelo único texto+visão (v0.35.0): qwen3-vl:30b-a3b-instruct via perfil
-  // Ollama `qwen3-vl-30b-cpu` (padrão) ou `qwen3-vl-30b-hibrido` (LLM_MODE).
+  // Modelo único texto+visão (v0.36.0): qwen3-vl:8b-instruct-q4_K_M via perfil
+  // Ollama `qwen3-vl-8b-cpu` (padrão) ou `qwen3-vl-8b-gpu` (LLM_MODE).
   llmMode: LLM_MODE,
   llmModel: LLM_MODEL,
   translateModel: process.env.TRANSLATE_MODEL || LLM_MODEL,

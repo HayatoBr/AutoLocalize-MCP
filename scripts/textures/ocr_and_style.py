@@ -3,7 +3,7 @@
 
 Sem dependencias obrigatorias: funciona com stdlib+PIL; se PaddleOCR/OpenCV
 estiverem instalados usa eles, senao cai para deteccao heuristica documentada.
-Ollama (modelo unico qwen3-vl-30b-cpu / qwen3-vl-30b-hibrido, ver
+Ollama (modelo unico qwen3-vl-8b-cpu / qwen3-vl-8b-gpu, ver
 scripts/translation_prompt.py) e usado SOMENTE como fallback de leitura
 (regiao recortada), nunca para traduzir.
 
@@ -42,7 +42,7 @@ try:
         sys.path.insert(0, _SCRIPTS_DIR)
     from translation_prompt import resolve_llm_model as _resolve_llm_model
 except Exception:  # noqa: BLE001
-    _resolve_llm_model = lambda env=None: "qwen3-vl-30b-cpu"  # noqa: E731
+    _resolve_llm_model = lambda env=None: "qwen3-vl-8b-cpu"  # noqa: E731
 VISION_MODEL = os.environ.get("OLLAMA_VISION_MODEL") or _resolve_llm_model()
 # Foco em GPU: PaddleOCR em CUDA quando disponivel (COMFYUI_GPU=0 desliga).
 USE_GPU = os.environ.get("COMFYUI_GPU", "1") != "0"

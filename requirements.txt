@@ -17,5 +17,5 @@ huggingface_hub>=0.20
 requests>=2.31
 
 # Modelo único local (texto + fallback de LEITURA de imagem, nunca tradução):
-# Ollama qwen3-vl:30b-a3b-instruct via perfis qwen3-vl-30b-cpu (padrão, CPU/RAM)
-# ou qwen3-vl-30b-hibrido (LLM_MODE=hibrido); fora deste requirements — servidor local.
+# Ollama qwen3-vl:8b-instruct-q4_K_M via perfis qwen3-vl-8b-cpu (padrão, CPU/RAM)
+# ou qwen3-vl-8b-gpu (LLM_MODE=hibrido); fora deste requirements — servidor local.

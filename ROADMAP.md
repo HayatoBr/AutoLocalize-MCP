@@ -5,9 +5,26 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.35.0 · 31 tools · 110/110 testes**.
+> Atual: **v0.36.0 · 31 tools · 110/110 testes**.
+
+## ✅ Modelo padrão passa a ser Qwen3-VL-8B-Instruct (v0.36.0, 31 tools, 110 testes)
+
+`qwen3-vl:8b-instruct-q4_K_M` (6,2 GB) substitui o `qwen3-vl:30b-a3b-instruct`
+como modelo único de texto e visão do MCP. Escolha medida no benchmark de 100
+textos e 12 imagens: 89/100 textos exatos contra 87/100 do 30B, 0,96 s/str
+contra 5,83 s/str, 59,4 tok/s contra 13,2 tok/s, 5,62 GB de VRAM (o 30B rodava
+em CPU com 0 MB); na visão, 11/12 imagens exatas contra 12/12, 3,59 s/img
+contra 30,98 s/img. Perfis em `config/ollama/`: `qwen3-vl-8b-cpu` (padrão,
+`num_gpu 0`, RTX livre) e `qwen3-vl-8b-gpu` (`num_gpu 99`, modo
+`LLM_MODE=hibrido`: o 8B cabe inteiro nos 8 GB). `config/llm.json`,
+`src/config.js`, `scripts/translation_prompt.py` e as referências de
+`ocr_and_style.py`, `unity-translate.py` e `video_pipeline.py` atualizados;
+testes 14 confere os nomes novos e a alternância por `LLM_MODE`.
 
 ## ✅ Modelo único Qwen3-VL-30B-A3B-Instruct — `qwen3-vl-30b-cpu` / `hibrido` (v0.35.0, 31 tools, 110 testes)
+
+> Substituído na v0.36.0 pelo `qwen3-vl:8b-instruct-q4_K_M` (perfis
+> `qwen3-vl-8b-cpu`/`qwen3-vl-8b-gpu`) — ver entrada acima.
 
 `qwen3.5:9b` e `qwen3-vl:8b` saíram: texto e visão usam o mesmo modelo
 multimodal MoE `qwen3-vl:30b-a3b-instruct` (Q4_K_M, 18 GB, Ollama). Perfis em

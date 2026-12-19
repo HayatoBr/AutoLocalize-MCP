@@ -6,6 +6,17 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.36.0:** **Modelo padrão passa a ser `qwen3-vl:8b-instruct-q4_K_M` no lugar do
+`qwen3-vl:30b-a3b-instruct`.** Benchmark nos mesmos 100 textos e 12 imagens:
+8B 89/100 (30B 87/100), 0,96 s/str (30B 5,83 s/str), 59,4 tok/s (30B 13,2
+tok/s), 5,62 GB de VRAM (30B 0 MB, rodava em CPU); visão 11/12 (30B 12/12) a
+3,59 s/img (30B 30,98 s/img). Perfis Ollama em `config/ollama/`:
+`qwen3-vl-8b-cpu` (`num_gpu 0`, padrão — RTX livre) e `qwen3-vl-8b-gpu`
+(`num_gpu 99`, modo `LLM_MODE=hibrido` — o 8B cabe inteiro nos 8 GB).
+`config/llm.json`, `src/config.js`, `scripts/translation_prompt.py`,
+`ocr_and_style.py`, `unity-translate.py` e `video_pipeline.py` apontam para os
+perfis novos; teste 14 atualizado.
+
 **v0.35.0:** **Modelo único `qwen3-vl-30b-cpu` (Qwen3-VL-30B-A3B-Instruct) no lugar
 de `qwen3.5:9b` e `qwen3-vl:8b`.** Perfis Ollama em `config/ollama/Modelfile.cpu`
 (`num_gpu 0`, `num_thread 12`, `num_ctx 8192`, `temperature 0.3` — RTX 2060
