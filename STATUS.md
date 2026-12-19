@@ -1,6 +1,6 @@
 # AutoLocalize-MCP — STATUS
 
-**Versão:** 0.34.0 · **Tools MCP:** 31 · **Testes:** 110/110 (`npm test`, sem GPU)
+**Versão:** 0.35.0 · **Tools MCP:** 31 · **Testes:** 110/110 (`npm test`, sem GPU)
 
 > Histórico detalhado por versão/validação: `CHANGELOG.md`.
 > Capacidades vigentes: `core/CAPABILITIES.md` + `engines/<engine>/CAPABILITIES.md`.
@@ -36,8 +36,9 @@
 - **Tradução híbrida em 2 fases**: rascunho fiel (`hy-mt1.5`, temp 0.1) →
   descarga de VRAM (`keep_alive: 0`) → polimento contextual (temp 0.3) em janelas
   do mesmo `table/id` **roteado por tipo de texto**: diálogo/lore/itens com
-  `gemma3-12b-it:q3_K_M`, UI curta/controles/`MsgTips`/`UITable`/glossário com
-  `qwen3.5:9b`; falante fora do texto, irmãos no mesmo lote, retomada automática
+  `gemma3-12b-it:q3_K_M`, UI curta/controles/`MsgTips`/`UITable`/glossário com o
+  modelo único `qwen3-vl-30b-cpu` (`LLM_MODE=hibrido` → `qwen3-vl-30b-hibrido`,
+  ver §0.2 do `AGENTS.md`); falante fora do texto, irmãos no mesmo lote, retomada automática
   (`translate_resume.json`), retradução seletiva por `tableFilter`/`ids`/
   `forceRetranslate` e pareamento `pairTables` (ZH origem + EN pivô).
 - **Trava de glossário**: `E_GLOSSARY_MISS` (determinístico) quando termo

@@ -1,0 +1,10 @@
+# Perfil HIBRIDO (opcional, lotes pesados): offload parcial e conservador na
+# RTX 2060 Super (8 GB). num_gpu 8 = ~3,5 GB de camadas na GPU + KV cache de
+# 8192 tokens; o resto fica na RAM (nao estoura os 8 GB).
+# Criar/atualizar:  ollama create qwen3-vl-30b-hibrido -f config/ollama/Modelfile.hibrido
+FROM qwen3-vl:30b-a3b-instruct
+
+PARAMETER num_gpu 8
+PARAMETER num_thread 12
+PARAMETER num_ctx 8192
+PARAMETER temperature 0.3

@@ -1,9 +1,47 @@
+import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const PROJECT_ROOT = path.resolve(here, "..");
+
+// ---- Modelo de LLM local unico (texto + visao) ----
+// Perfis Ollama criados por config/ollama/Modelfile.{cpu,hibrido} (base
+// qwen3-vl:30b-a3b-instruct). O modo padrao e `cpu` (num_gpu 0: RTX livre).
+// Alternar sem editar codigo: variavel LLM_MODE=cpu|hibrido (tem prioridade)
+// ou a chave "mode" em config/llm.json.
+export const LLM_CONFIG_FILE = process.env.AUTOLOCALIZE_LLM_CONFIG
+  || path.join(PROJECT_ROOT, "config", "llm.json");
+export const DEFAULT_LLM_MODELS = {
+  cpu: "qwen3-vl-30b-cpu",
+  hibrido: "qwen3-vl-30b-hibrido",
+};
+
+function readLlmConfig() {
+  try { return JSON.parse(fs.readFileSync(LLM_CONFIG_FILE, "utf8")); } catch { return {}; }
+}
+
+export function normalizeLlmMode(value) {
+  const m = String(value ?? "").trim().toLowerCase();
+  return (m === "hibrido" || m === "híbrido" || m === "hybrid" || m === "gpu") ? "hibrido" : "cpu";
+}
+
+export function resolveLlmMode(env = process.env) {
+  const file = readLlmConfig();
+  return normalizeLlmMode(env.LLM_MODE ?? file.mode ?? "cpu");
+}
+
+export function resolveLlmModel(env = process.env) {
+  if (env.LLM_MODEL && String(env.LLM_MODEL).trim()) return String(env.LLM_MODEL).trim();
+  const file = readLlmConfig();
+  const mode = normalizeLlmMode(env.LLM_MODE ?? file.mode ?? "cpu");
+  const models = { ...DEFAULT_LLM_MODELS, ...(file.models || {}) };
+  return models[mode] || DEFAULT_LLM_MODELS[mode];
+}
+
+export const LLM_MODE = resolveLlmMode();
+export const LLM_MODEL = resolveLlmModel();
 
 const projectsDir = process.env.AUTOLOCALIZE_PROJECTS || path.join(PROJECT_ROOT, "projects");
 
@@ -33,10 +71,13 @@ export const CONFIG = {
   textureDefaultLanguage: process.env.TEXTURE_DEFAULT_LANGUAGE || "Portuguese (Brazil)",
 
   // ---- Tradução de texto (Ollama local, arquitetura híbrida v0.28.0) ----
-  // UI curta/controles/glossário: qwen3.5:9b (concisão + teto de largura).
-  translateModel: process.env.TRANSLATE_MODEL || "qwen3.5:9b",
-  translateUiModel: process.env.TRANSLATE_UI_MODEL || "qwen3.5:9b",
-  translateGlossaryModel: process.env.TRANSLATE_GLOSSARY_MODEL || "qwen3.5:9b",
+  // Modelo único texto+visão (v0.35.0): qwen3-vl:30b-a3b-instruct via perfil
+  // Ollama `qwen3-vl-30b-cpu` (padrão) ou `qwen3-vl-30b-hibrido` (LLM_MODE).
+  llmMode: LLM_MODE,
+  llmModel: LLM_MODEL,
+  translateModel: process.env.TRANSLATE_MODEL || LLM_MODEL,
+  translateUiModel: process.env.TRANSLATE_UI_MODEL || LLM_MODEL,
+  translateGlossaryModel: process.env.TRANSLATE_GLOSSARY_MODEL || LLM_MODEL,
   // Fase 1 do pipeline (rascunho fiel ZH -> PT).
   translateDraftModel: process.env.TRANSLATE_DRAFT_MODEL || "ali6parmak/hy-mt1.5:latest",
   // Fase 2 (polimento literário de diálogo/lore); descarrega a Fase 1 antes (8 GB de VRAM).

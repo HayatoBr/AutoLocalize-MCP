@@ -5,7 +5,21 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.34.0 · 31 tools · 110/110 testes**.
+> Atual: **v0.35.0 · 31 tools · 110/110 testes**.
+
+## ✅ Modelo único Qwen3-VL-30B-A3B-Instruct — `qwen3-vl-30b-cpu` / `hibrido` (v0.35.0, 31 tools, 110 testes)
+
+`qwen3.5:9b` e `qwen3-vl:8b` saíram: texto e visão usam o mesmo modelo
+multimodal MoE `qwen3-vl:30b-a3b-instruct` (Q4_K_M, 18 GB, Ollama). Perfis em
+`config/ollama/`: `qwen3-vl-30b-cpu` (padrão: `num_gpu 0`, `num_thread 12`,
+`num_ctx 8192`, `temperature 0.3` — RTX 2060 Super fica com 0 MB) e
+`qwen3-vl-30b-hibrido` (`num_gpu 8`: offload parcial conservador). Alternar sem
+editar código: `LLM_MODE=cpu|hibrido` (env, prioridade) ou `"mode"` em
+`config/llm.json` (padrão `cpu`). `think: false` segue em todas as chamadas de
+lote. Resolvido em `src/config.js` (`resolveLlmMode`/`resolveLlmModel`,
+`CONFIG.llmMode`/`llmModel`) e no espelho `scripts/translation_prompt.py`;
+`TRANSLATE_MODEL`/`VISION_MODEL`/`UI_MODEL`/`GLOSSARY_MODEL` valem o mesmo
+perfil.
 
 ## ✅ Auditoria visual automática em segundo plano — `visual_qa_capture` (v0.34.0, 31 tools, 110 testes)
 

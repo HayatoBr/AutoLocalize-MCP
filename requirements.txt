@@ -16,5 +16,6 @@ paddlepaddle>=2.6
 huggingface_hub>=0.20
 requests>=2.31
 
-# Visão local (fallback de LEITURA, nunca tradução): Ollama qwen3-vl:8b
-# Tradução de texto: Ollama qwen3.5:9b (fora deste requirements — servidor local).
+# Modelo único local (texto + fallback de LEITURA de imagem, nunca tradução):
+# Ollama qwen3-vl:30b-a3b-instruct via perfis qwen3-vl-30b-cpu (padrão, CPU/RAM)
+# ou qwen3-vl-30b-hibrido (LLM_MODE=hibrido); fora deste requirements — servidor local.

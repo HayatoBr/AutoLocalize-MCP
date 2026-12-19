@@ -1,5 +1,5 @@
 /**
- * Tradução de texto via Ollama local (qwen3.5:9b) com fluxo glossário-primeiro.
+ * Tradução de texto via Ollama local (modelo único qwen3-vl-30b-cpu/hibrido) com fluxo glossário-primeiro.
  * Prompts e regras vêm de translation-guide.js (fonte única de verdade).
  */
 import fs from "node:fs";
@@ -303,7 +303,7 @@ export async function toolBuildGlossary(texts, opts = {}) {
   if (!candidates.length) {
     return { ok: true, model: TRANSLATE_MODEL, sourceLang, candidates: [], entries: [], message: "Nenhum candidato (textos curtos/dispersos)." };
   }
-  // Glossário é tarefa curta e estruturada: qwen3.5:9b (não precisa do 12B).
+  // Glossário é tarefa curta e estruturada: modelo único (CONFIG.llmModel).
   const model = opts.model || CONFIG.translateGlossaryModel || GLOSSARY_MODEL;
   const host = opts.host || CONFIG.ollamaHost;
   const generate = opts.generate || ollamaGenerate;
@@ -974,7 +974,7 @@ export async function toolTranslateTexts(texts, opts = {}) {
     : opts.pipelineMode === "single" ? "single"
       : (customGenerate ? "single" : "2phase");
   const draftModel = opts.draftModel || CONFIG.translateDraftModel || DRAFT_MODEL;
-  // Roteamento híbrido: UI curta/controles pedem concisão (qwen3.5:9b);
+  // Roteamento: UI curta/controles usam o modelo único (qwen3-vl-30b);
   // diálogo, lore e itens pedem voz (gemma3 12B quantizado).
   const task = opts.task === "ui" || opts.task === "literary" ? opts.task : classifyTranslationTask(records);
   const polishDefault = task === "ui"

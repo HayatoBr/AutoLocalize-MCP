@@ -67,7 +67,7 @@ function runPython(args, opts = {}) {
       COMFYUI_TIMEOUT_SEC: String(CONFIG.comfyTimeoutSec),
       COMFYUI_MANAGE_SERVER: CONFIG.comfyManageServer ? "1" : "0",
       COMFYUI_SHUTDOWN: CONFIG.comfyShutdown,
-      OLLAMA_TRANSLATE_MODEL: process.env.OLLAMA_TRANSLATE_MODEL || "qwen3.5:9b",
+      OLLAMA_TRANSLATE_MODEL: process.env.OLLAMA_TRANSLATE_MODEL || CONFIG.llmModel || CONFIG.translateModel,
       PYTHONIOSENCODING: "utf-8",
     },
   });
@@ -363,7 +363,7 @@ export function textureGlossaryCandidates(texts, opts = {}) {
 /**
  * Glossário das TEXTURAS antes do lote (espelha o fluxo de texto).
  * 1) OCR interno (ocr_and_style.py) na amostra; 2) candidatos; 3) rascunho +
- * proposta via qwen3.5:9b; 4) funde SOMENTE com apply:true. Glossário mora em
+ * proposta via CONFIG.llmModel; 4) funde SOMENTE com apply:true. Glossário mora em
  * temp/workspace/texture_glossary.json (interno, versionável).
  */
 export async function toolTextureGlossaryBuild(manifestPath, opts = {}) {
@@ -411,7 +411,7 @@ export async function toolTextureGlossaryBuild(manifestPath, opts = {}) {
   const res = await fetch(`${host}/api/generate`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ model: "qwen3.5:9b", prompt: buildGlossaryPrompt(terms, {}), stream: false, think: false }),
+    body: JSON.stringify({ model: CONFIG.translateGlossaryModel || CONFIG.llmModel, prompt: buildGlossaryPrompt(terms, {}), stream: false, think: false }),
   });
   if (!res.ok) throw new Error(`Ollama ${res.status} na proposta do glossário de texturas.`);
   const raw = (await res.json()).response || "";

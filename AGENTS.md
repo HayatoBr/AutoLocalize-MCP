@@ -107,6 +107,28 @@ O diário é append-only e nunca é apagado por rebuild, `project_status` ou
 `resolve_review` — é a fonte da verdade contra "perdemos tudo que foi
 corrigido".
 
+### 0.2 Modelo de LLM local (v0.35.0)
+
+Texto e visão usam **um único modelo** multimodal: `qwen3-vl:30b-a3b-instruct`
+(Q4_K_M) via Ollama, com dois perfis criados de `config/ollama/Modelfile.{cpu,hibrido}`:
+
+- `qwen3-vl-30b-cpu` (**padrão**): `num_gpu 0`, `num_thread 12`, `num_ctx 8192`,
+  `temperature 0.3` — 100% CPU/RAM, RTX 2060 Super fica livre (0 MB).
+- `qwen3-vl-30b-hibrido` (opcional, lotes pesados): `num_gpu 8` (offload parcial
+  conservador), `num_thread 12`, `num_ctx 8192`, `temperature 0.3`.
+
+Recriar os perfis depois de atualizar o modelo base:
+`ollama create qwen3-vl-30b-cpu -f config/ollama/Modelfile.cpu` e
+`ollama create qwen3-vl-30b-hibrido -f config/ollama/Modelfile.hibrido`.
+
+Alternar o modo **sem editar código**: variável `LLM_MODE=cpu|hibrido` (tem
+prioridade) ou a chave `"mode"` em `config/llm.json` (padrão `cpu`;
+`"models"` mapeia cada modo ao nome do perfil, e `LLM_MODEL=<nome>` força um
+modelo direto). `src/config.js` (`resolveLlmMode`/`resolveLlmModel`,
+`CONFIG.llmMode`/`llmModel`) e `scripts/translation_prompt.py` (espelho) são a
+fonte única; `TRANSLATE_MODEL`, `VISION_MODEL`, `UI_MODEL` e `GLOSSARY_MODEL`
+valem o mesmo perfil. Todas as chamadas de lote enviam `think: false`.
+
 ## 1. Inicialização e Mapeamento de Superfícies
 
 1. `init_project(gameDir, projectName, sourceLang, tone)` — cria a estrutura
@@ -188,8 +210,10 @@ corrigido".
          até `windowSize` (6) falas **do mesmo `table/id`**, com **roteamento
          híbrido** (`classifyTranslationTask`, pelo `table`/`field` do lote):
          diálogo/lore/itens → `MHKetbi/Unsloth_gemma3-12b-it:q3_K_M`;
-         UI curta/controles/`MsgTips`/`UITable` → `qwen3.5:9b` (concisão e teto
-         de largura). `draftModel`/`polishModel` explícitos vencem; string solta
+         UI curta/controles/`MsgTips`/`UITable` → modelo único `qwen3-vl-30b-cpu`
+         (perfil de `qwen3-vl:30b-a3b-instruct`; `LLM_MODE=hibrido` usa
+         `qwen3-vl-30b-hibrido`, ver §0.2). `draftModel`/`polishModel` explícitos
+         vencem; string solta
          e curta conta como UI. Nunca carregue os dois modelos grandes juntos:
          a Fase 1 é descarregada antes da Fase 2;
     - `pipelineMode: "single"` faz um passe único; também é o fallback

@@ -1277,10 +1277,20 @@ def translate_blocks(blocos, slug, lang, ollama_host="http://127.0.0.1:11434",
         if progress:
             progress.tick(current=i + 1, total=len(blocos))
     # VRAM livre para a GPU do ProPainter: descarrega todo modelo do Ollama.
+    modelos_ollama = ["ali6parmak/hy-mt1.5:latest",
+                      "MHKetbi/Unsloth_gemma3-12b-it:q3_K_M",
+                      "qwen3-vl-30b-cpu", "qwen3-vl-30b-hibrido"]
+    try:
+        sys.path.insert(0, os.path.join(ROOT, "scripts"))
+        from translation_prompt import resolve_llm_model  # noqa: PLC0415
+        atual = resolve_llm_model()
+        if atual not in modelos_ollama:
+            modelos_ollama.append(atual)
+    except Exception:  # noqa: BLE001
+        pass
     try:
         import urllib.request
-        for modelo in ("ali6parmak/hy-mt1.5:latest",
-                       "MHKetbi/Unsloth_gemma3-12b-it:q3_K_M", "qwen3.5:9b"):
+        for modelo in modelos_ollama:
             req = urllib.request.Request(
                 ollama_host + "/api/generate",
                 data=json.dumps({"model": modelo, "prompt": "", "keep_alive": 0}).encode("utf-8"),

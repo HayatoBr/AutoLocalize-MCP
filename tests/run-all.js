@@ -176,13 +176,21 @@ for (const base of ["engines", path.join("tests", "fixtures")]) {
     ok("detect_engine Unity + unityCoverage");
   }
 }
-// 14. modelo de tradução é qwen3.5:9b (texto); visão só no fallback de leitura
+// 14. modelo único texto+visão qwen3-vl-30b-cpu (LLM_MODE=hibrido troca o perfil)
 {
   const guide = await import("../src/translation-guide.js");
-  assert(guide.TRANSLATE_MODEL === "qwen3.5:9b", `modelo errado: ${guide.TRANSLATE_MODEL}`);
-  assert(CONFIG.translateModel === "qwen3.5:9b", `config fora: ${CONFIG.translateModel}`);
-  assert(guide.VISION_MODEL === "qwen3-vl:8b");
-  ok("modelo de texto qwen3.5:9b (config + guia)");
+  const cfg = await import("../src/config.js");
+  const llmFile = JSON.parse(fs.readFileSync(path.join(root, "config", "llm.json"), "utf8"));
+  const expected = cfg.normalizeLlmMode(llmFile.mode || "cpu") === "hibrido" ? "qwen3-vl-30b-hibrido" : "qwen3-vl-30b-cpu";
+  assert(guide.TRANSLATE_MODEL === expected, `modelo errado: ${guide.TRANSLATE_MODEL}`);
+  assert(CONFIG.translateModel === expected, `config fora: ${CONFIG.translateModel}`);
+  assert(CONFIG.llmModel === expected && guide.VISION_MODEL === expected, `${CONFIG.llmModel}/${guide.VISION_MODEL}`);
+  assert(guide.UI_MODEL === expected && guide.GLOSSARY_MODEL === expected, `${guide.UI_MODEL}/${guide.GLOSSARY_MODEL}`);
+  assert(cfg.resolveLlmMode({ LLM_MODE: "cpu" }) === "cpu" && cfg.resolveLlmMode({ LLM_MODE: "hibrido" }) === "hibrido");
+  assert(cfg.resolveLlmModel({ LLM_MODE: "cpu" }) === "qwen3-vl-30b-cpu", cfg.resolveLlmModel({ LLM_MODE: "cpu" }));
+  assert(cfg.resolveLlmModel({ LLM_MODE: "hibrido" }) === "qwen3-vl-30b-hibrido" && cfg.resolveLlmModel({ LLM_MODE: "HÍBRIDO" }) === "qwen3-vl-30b-hibrido");
+  assert(cfg.resolveLlmModel({ LLM_MODEL: "outro-modelo" }) === "outro-modelo");
+  ok("modelo único qwen3-vl-30b-cpu (config + guia; LLM_MODE=hibrido alterna)");
 }
 // 15. prompt anti-literal com regras PT-BR + notas por idioma
 {
@@ -2913,7 +2921,7 @@ makeNsisFixture();
   const pm = await import("../src/project-manager.js");
   assert(guide.DRAFT_MODEL === "ali6parmak/hy-mt1.5:latest", guide.DRAFT_MODEL);
   assert(guide.POLISH_MODEL === "MHKetbi/Unsloth_gemma3-12b-it:q3_K_M", guide.POLISH_MODEL);
-  assert(guide.UI_MODEL === "qwen3.5:9b" && guide.GLOSSARY_MODEL === "qwen3.5:9b", `${guide.UI_MODEL}/${guide.GLOSSARY_MODEL}`);
+  assert(guide.UI_MODEL === guide.TRANSLATE_MODEL && guide.GLOSSARY_MODEL === guide.TRANSLATE_MODEL, `${guide.UI_MODEL}/${guide.GLOSSARY_MODEL}`);
   assert(CONFIG.translatePolishModel === guide.POLISH_MODEL && CONFIG.translateUiModel === guide.UI_MODEL, JSON.stringify(CONFIG.translateUiModel));
   assert(guide.classifyTranslationTask([{ table: "Dialog", id: "1", field: "content", source: "这是一段很长的对白，需要文学化的处理。" }]) === "literary");
   assert(guide.classifyTranslationTask([{ table: "UITable", id: "1", field: "ui_en", source: "Start" }, { table: "MsgTips", id: "2", field: "text", source: "Pause" }]) === "ui");
@@ -2974,7 +2982,7 @@ makeNsisFixture();
   assert(repaired.records[0].translation === "Passe pela barreira, rápido.", JSON.stringify(repaired.records[0]));
   assert(repairCalls === 1 && repaired.pipeline.glossaryRepairs.fixed === 1, JSON.stringify(repaired.pipeline));
   fs.unlinkSync(glPath);
-  ok("roteamento híbrido (hy-mt1.5 rascunho -> gemma 12B diálogo | qwen3.5 UI curta; eco de prompt rejeitado; termo perdido reparado)");
+  ok("roteamento híbrido (hy-mt1.5 rascunho -> gemma 12B diálogo | qwen3-vl-30b UI curta; eco de prompt rejeitado; termo perdido reparado)");
 }
 // 100. E_GLOSSARY_MISS: termo obrigatório omitido/trocado bloqueia o QA
 {
@@ -3183,7 +3191,7 @@ makeNsisFixture();
   const file = path.join(dir, "progress.json");
   const state = {
     active: false, taskType: "text_batch", projectSlug: "hud-test", title: "Tradução de Textos",
-    stage: "Concluído", activeModel: "qwen3.5:9b", current: 145, total: 1200, percent: 12.1,
+    stage: "Concluído", activeModel: "qwen3-vl-30b-cpu", current: 145, total: 1200, percent: 12.1,
     itemsPerMin: 38.4, etaSeconds: 1648, previewSource: "重伤弟子：…", previewTarget: "Discípulo…",
     previewImagePath: "", warnings: 0, errors: 0,
     startedAt: "2026-12-03T21:00:00.000Z", updatedAt: "2026-12-03T21:03:45.000Z", status: "completed",
@@ -3485,7 +3493,7 @@ makeNsisFixture();
   assert(/inpaintEngine: z\.enum\(\["band", "lama", "propainter"\]\)/.test(fonte),
     "schema de translate_video sem band/lama/propainter");
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  assert.strictEqual(pkg.version, "0.34.0", pkg.version);
+  assert.strictEqual(pkg.version, "0.35.0", pkg.version);
   assert(/block_start/.test(pyVideo) && /block_end/.test(pyVideo),
     "band_cues sem corte no fim real do bloco (fade antecipado sobre texto antigo)");
   assert(/def validate_band_coverage\(/.test(pyVideo)
@@ -3532,7 +3540,7 @@ makeNsisFixture();
   assert(/def source_lang_of\(/.test(pyVideo) && /--source-lang", idioma/.test(pyVideo),
     "traducao do video sem conversao do idioma do OCR (ch -> zh): legenda automatica ficaria no original");
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  assert.strictEqual(pkg.version, "0.34.0", pkg.version);
+  assert.strictEqual(pkg.version, "0.35.0", pkg.version);
   ok("translate_video: zero resquício da legenda original fora da tarja nos frames de transição/fade");
 }
 
@@ -3585,7 +3593,7 @@ makeNsisFixture();
   const out = JSON.parse((r2.stdout || "").trim().split("\n").pop());
   assert(out.ok === false && /launch-game/.test(out.error), JSON.stringify(out));
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  assert.strictEqual(pkg.version, "0.34.0", pkg.version);
+  assert.strictEqual(pkg.version, "0.35.0", pkg.version);
   ok("visual_qa_capture: 31ª tool registrada, validação/segurança e self-test offline das 7 regras");
 }
 

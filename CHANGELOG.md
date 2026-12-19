@@ -6,6 +6,18 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.35.0:** **Modelo único `qwen3-vl-30b-cpu` (Qwen3-VL-30B-A3B-Instruct) no lugar
+de `qwen3.5:9b` e `qwen3-vl:8b`.** Perfis Ollama em `config/ollama/Modelfile.cpu`
+(`num_gpu 0`, `num_thread 12`, `num_ctx 8192`, `temperature 0.3` — RTX 2060
+Super com 0 MB) e `Modelfile.hibrido` (`num_gpu 8`, offload parcial
+conservador). Alternância por `LLM_MODE=cpu|hibrido` (env) ou chave `"mode"` em
+`config/llm.json` (padrão `cpu`), resolvida em `src/config.js`
+(`resolveLlmMode`/`resolveLlmModel`, `CONFIG.llmMode`/`llmModel`) e no espelho
+`scripts/translation_prompt.py`. Texto, UI, glossário e fallback de visão
+(`ocr_and_style.py`, `textures.js`, `unity-translate.py`, `video_pipeline.py`)
+usam o mesmo perfil; `think: false` nas chamadas em lote. Modelos antigos
+removidos do Ollama depois do smoke test (tradução + visão).
+
 **v0.34.0:** **31ª tool `visual_qa_capture` — auditoria visual automática em
 segundo plano.** `scripts/qa/visual_qa_capture.py` + `src/visual-qa.js`. Modos
 `folder` (padrão seguro; PNG/JPG de `05_review/screenshots/`), `window` (HWND do
