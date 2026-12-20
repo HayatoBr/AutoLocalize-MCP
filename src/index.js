@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** AutoLocalize-MCP v0.37.0 — 31 tools (pipeline estruturado + telemetria events.jsonl, patches declarativos, promote_fix, patch_font, project_journal, o gate de release build_nsis_installer, translate_video e a auditoria visual visual_qa_capture). */
+/** AutoLocalize-MCP v0.38.0 — 31 tools (pipeline estruturado + telemetria events.jsonl, patches declarativos, promote_fix, patch_font, project_journal, o gate de release build_nsis_installer, translate_video e a auditoria visual visual_qa_capture). */
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -39,7 +39,7 @@ ensureProjectsRoot();
 fs.mkdirSync(CONFIG.workspaceDir, { recursive: true });
 fs.mkdirSync(CONFIG.translatedDir, { recursive: true });
 
-const server = new McpServer({ name: "AutoLocalize-MCP", version: "0.37.0" });
+const server = new McpServer({ name: "AutoLocalize-MCP", version: "0.38.0" });
 const asText = (r) => ({ content: [{ type: "text", text: JSON.stringify(r, null, 2) }] });
 
 // ---- Projetos isolados (3 tools) ----

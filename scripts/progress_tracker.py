@@ -16,11 +16,13 @@ import atexit
 import json
 import math
 import os
+import subprocess
 import sys
 from datetime import datetime, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LEGACY_FILE = os.path.join(ROOT, "temp", "workspace", "progress.json")
+HUD_SCRIPT = os.path.join(ROOT, "scripts", "progress_hud.py")
 
 
 def now_iso():
@@ -36,6 +38,123 @@ def progress_path(slug=None):
 
 def hud_disabled():
     return str(os.environ.get("AUTOLOCALIZE_NO_HUD", "")).strip() == "1"
+
+
+def pid_alive(pid):
+    """O PID existe? (Windows: OpenProcess + GetExitCodeProcess; POSIX: sinal 0)."""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        try:
+            import ctypes
+            k32 = ctypes.windll.kernel32
+            handle = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+            if not handle:
+                return False
+            try:
+                code = ctypes.c_ulong(0)
+                ok = k32.GetExitCodeProcess(handle, ctypes.byref(code))
+                return bool(ok) and code.value == 259  # STILL_ACTIVE
+            finally:
+                k32.CloseHandle(handle)
+        except Exception:
+            return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except Exception:
+        return False
+
+
+def hud_python():
+    """Mesmo fallback do JS: pythonw do venv, depois python, depois PATH."""
+    candidates = ([os.path.join(ROOT, "tools", "env", "Scripts", "pythonw.exe"),
+                   os.path.join(ROOT, "tools", "env", "Scripts", "python.exe")]
+                  if os.name == "nt" else
+                  [os.path.join(ROOT, "tools", "env", "bin", "python3"),
+                   os.path.join(ROOT, "tools", "env", "bin", "python")])
+    for candidate in candidates:
+        if os.path.exists(candidate):
+            return candidate
+    return "pythonw" if os.name == "nt" else "python3"
+
+
+def _hud_log(progress_path, message):
+    """Falha do spawn/da janela não pode ser silenciosa: grava ao lado do arquivo."""
+    try:
+        with open(progress_path + ".hud.log", "a", encoding="utf-8") as fh:
+            fh.write("[%s] %s\n" % (now_iso(), message))
+    except Exception:
+        pass
+
+
+def ensure_hud(progress_path, spawn=None):
+    """Abre a janela do HUD se ainda não houver uma viva para este arquivo.
+
+    Espelho do `ensureHud` do JS: lock `<progress>.hud.pid`; lock com PID morto
+    é órfão e sai do caminho; o processo sobe destacado com stdio fechado.
+    `spawn` é injetável no selftest (não abre janela).
+    """
+    if hud_disabled():
+        return {"started": False, "reason": "disabled"}
+    if not progress_path:
+        return {"started": False, "reason": "sem-arquivo-de-progresso"}
+    lock_file = progress_path + ".hud.pid"
+    lock = read_progress(lock_file)
+    if lock and pid_alive(lock.get("pid")):
+        return {"started": False, "reason": "running", "pid": int(lock.get("pid"))}
+    if lock:
+        try:
+            os.remove(lock_file)
+        except OSError:
+            pass
+    python = hud_python()
+    cmd = [python, HUD_SCRIPT, "--progress-file", progress_path, "--lock-file", lock_file]
+    env = dict(os.environ)
+    env["PYTHONIOENCODING"] = "utf-8"
+    try:
+        if spawn is not None:
+            proc = spawn(cmd)
+        else:
+            os.makedirs(os.path.dirname(os.path.abspath(progress_path)), exist_ok=True)
+            log_fh = open(progress_path + ".hud.log", "a", encoding="utf-8")
+            kwargs = dict(cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                          stderr=log_fh, close_fds=True)
+            if os.name == "nt":
+                kwargs["creationflags"] = (getattr(subprocess, "DETACHED_PROCESS", 0)
+                                           | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+            else:
+                kwargs["start_new_session"] = True
+            proc = subprocess.Popen(cmd, **kwargs)
+            log_fh.close()
+    except Exception as exc:
+        _hud_log(progress_path, "spawn falhou: %s" % exc)
+        return {"started": False, "reason": str(exc)}
+    pid = int(getattr(proc, "pid", 0) or 0)
+    if not pid:
+        _hud_log(progress_path, "spawn sem pid")
+        return {"started": False, "reason": "spawn-sem-pid"}
+    try:
+        os.makedirs(os.path.dirname(os.path.abspath(lock_file)), exist_ok=True)
+        with open(lock_file, "w", encoding="utf-8") as fh:
+            json.dump({"pid": pid, "startedAt": now_iso()}, fh)
+    except Exception as exc:
+        _hud_log(progress_path, "lock nao gravado: %s" % exc)
+    return {"started": True, "pid": pid, "python": python}
+
+
+def release_hud_lock(progress_path):
+    """Remove o lock quando a janela não chegou a subir."""
+    if not progress_path:
+        return
+    try:
+        os.remove(progress_path + ".hud.pid")
+    except OSError:
+        pass
 
 
 def atomic_write(path, doc):
@@ -119,6 +238,7 @@ class Progress:
             "status": "running",
         }
         self._flush()
+        self.hud = ensure_hud(self.path) if self.path else {"started": False, "reason": "sem-arquivo-de-progresso"}
         if self.path:
             atexit.register(self._finalize_on_exit)
 
@@ -195,6 +315,8 @@ class Progress:
 def selftest():
     """Prova percentual/ETA/escrita atômica de um arquivo temporário."""
     import tempfile
+    saved_hud = os.environ.get("AUTOLOCALIZE_NO_HUD")
+    os.environ["AUTOLOCALIZE_NO_HUD"] = "1"  # o Progress(tmp) do teste nunca abre janela
     checks = []
     checks.append(("percent 145/1200", percent(145, 1200) == 12.1))
     checks.append(("percent total zero", percent(5, 0) == 0.0))
@@ -214,10 +336,46 @@ def selftest():
         p.complete()
         doc = read_progress(tmp)
         checks.append(("complete 100", doc and doc["percent"] == 100.0 and doc["active"] is False))
+        # ensure_hud com spawn falso: abre uma vez, grava o lock, respeita lock vivo
+        # e remove lock de PID morto. Sem janela de verdade.
+        class _Fake:
+            def __init__(self, pid):
+                self.pid = pid
+        saved_env = os.environ.get("AUTOLOCALIZE_NO_HUD")
+        os.environ.pop("AUTOLOCALIZE_NO_HUD", None)
+        try:
+            calls = []
+            def fake_spawn(cmd):
+                calls.append(cmd)
+                return _Fake(os.getpid())
+            first = ensure_hud(tmp, spawn=fake_spawn)
+            checks.append(("ensure_hud abre", first.get("started") is True and len(calls) == 1))
+            lock_doc = read_progress(tmp + ".hud.pid")
+            checks.append(("ensure_hud grava lock", bool(lock_doc and lock_doc.get("pid") == os.getpid())))
+            again = ensure_hud(tmp, spawn=fake_spawn)
+            checks.append(("ensure_hud respeita lock vivo", again.get("reason") == "running" and len(calls) == 1))
+            atomic_write(tmp + ".hud.pid", {"pid": 999999, "startedAt": now_iso()})
+            orphan = ensure_hud(tmp, spawn=fake_spawn)
+            checks.append(("ensure_hud troca lock orfao", orphan.get("started") is True and len(calls) == 2))
+            os.environ["AUTOLOCALIZE_NO_HUD"] = "1"
+            off = ensure_hud(tmp, spawn=fake_spawn)
+            checks.append(("ensure_hud respeita AUTOLOCALIZE_NO_HUD", off.get("reason") == "disabled" and len(calls) == 2))
+        finally:
+            if saved_env is None:
+                os.environ.pop("AUTOLOCALIZE_NO_HUD", None)
+            else:
+                os.environ["AUTOLOCALIZE_NO_HUD"] = saved_env
+            for f in (tmp + ".hud.pid",):
+                if os.path.exists(f):
+                    os.remove(f)
     finally:
         for f in (tmp, tmp + ".tmp"):
             if os.path.exists(f):
                 os.remove(f)
+        if saved_hud is None:
+            os.environ.pop("AUTOLOCALIZE_NO_HUD", None)
+        else:
+            os.environ["AUTOLOCALIZE_NO_HUD"] = saved_hud
     failed = [name for name, good in checks if not good]
     print(json.dumps({"ok": not failed, "checks": len(checks), "failed": failed,
                       "hudDisabled": hud_disabled()}, ensure_ascii=False))

@@ -5,7 +5,22 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.37.0 · 31 tools · 110/110 testes**.
+> Atual: **v0.38.0 · 31 tools · 111/111 testes**.
+
+## ✅ HUD também em fluxo Python — `progress_tracker.py` abre a janela (v0.38.0, 31 tools, 111 testes)
+
+O lote em massa `hy-mt1.5` roda por script direto (`temp/gujian/mt_hy.py`), fora
+do MCP, e por isso não abria o HUD. `scripts/progress_tracker.py` agora tem
+`ensure_hud(progress_path)` (espelho do `ensureHud` do JS): chamado no
+`Progress.__init__`, dispensa a janela se já houver lock vivo, remove lock
+órfão (PID morto), dispara `scripts/progress_hud.py` destacado com stdio
+fechado (`pythonw.exe` do venv → `python.exe` → PATH) e grava falha de spawn em
+`<progress>.hud.log`. `AUTOLOCALIZE_NO_HUD=1` continua desligando só a janela.
+O `mt_hy.py` passou a usar `Progress` em `projects/gujian-1/logs/progress.json`,
+então o HUD aparece em todos os lotes de MT (e nos fluxos de textura, que já
+usavam o tracker Python). Locks órfãos de `bloodyspell`/`xuan-yuan` removidos.
+Teste 111 cobre `ensure_hud` (abre, lock vivo, lock órfão, erro de spawn);
+`npm test` 111/111.
 
 ## ✅ Modo CPU retirado — `qwen3-vl-8b-gpu` é o único perfil (v0.37.0, 31 tools, 110 testes)
 

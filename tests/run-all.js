@@ -3494,7 +3494,7 @@ makeNsisFixture();
   assert(/inpaintEngine: z\.enum\(\["band", "lama", "propainter"\]\)/.test(fonte),
     "schema de translate_video sem band/lama/propainter");
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  assert.strictEqual(pkg.version, "0.37.0", pkg.version);
+  assert.strictEqual(pkg.version, "0.38.0", pkg.version);
   assert(/block_start/.test(pyVideo) && /block_end/.test(pyVideo),
     "band_cues sem corte no fim real do bloco (fade antecipado sobre texto antigo)");
   assert(/def validate_band_coverage\(/.test(pyVideo)
@@ -3541,7 +3541,7 @@ makeNsisFixture();
   assert(/def source_lang_of\(/.test(pyVideo) && /--source-lang", idioma/.test(pyVideo),
     "traducao do video sem conversao do idioma do OCR (ch -> zh): legenda automatica ficaria no original");
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  assert.strictEqual(pkg.version, "0.37.0", pkg.version);
+  assert.strictEqual(pkg.version, "0.38.0", pkg.version);
   ok("translate_video: zero resquício da legenda original fora da tarja nos frames de transição/fade");
 }
 
@@ -3594,10 +3594,54 @@ makeNsisFixture();
   const out = JSON.parse((r2.stdout || "").trim().split("\n").pop());
   assert(out.ok === false && /launch-game/.test(out.error), JSON.stringify(out));
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  assert.strictEqual(pkg.version, "0.37.0", pkg.version);
+  assert.strictEqual(pkg.version, "0.38.0", pkg.version);
   ok("visual_qa_capture: 31ª tool registrada, validação/segurança e self-test offline das 7 regras");
 }
 
-const TOTAL = 110;
+// 111. HUD nos fluxos Python: `progress_tracker.py` abre `progress_hud.py`
+// (ensure_hud), limpa lock órfão e registra falha de spawn em `.hud.log`.
+{
+  const { spawnSync } = await import("node:child_process");
+  const tracker = path.join(root, "scripts", "progress_tracker.py");
+  const src = fs.readFileSync(tracker, "utf8");
+  for (const marker of ["def ensure_hud", "HUD_SCRIPT", "ensure_hud(self.path)", "DETACHED_PROCESS", ".hud.log"]) {
+    assert(src.includes(marker), `progress_tracker.py sem ${marker}`);
+  }
+  const py = [path.join(root, "tools", "env", "Scripts", "python.exe"),
+    path.join(root, "tools", "env", "bin", "python")].find((c) => fs.existsSync(c))
+    || (process.platform === "win32" ? "python" : "python3");
+  const env = { ...process.env, AUTOLOCALIZE_NO_HUD: "1", PYTHONIOENCODING: "utf-8" };
+  const st = spawnSync(py, [tracker, "--selftest"], { encoding: "utf8", env });
+  assert.strictEqual(st.status, 0, `${st.stderr || st.stdout}`);
+  const doc = JSON.parse((st.stdout || "").trim().split("\n").pop());
+  assert(doc.ok === true && doc.checks >= 13, JSON.stringify(doc));
+  // Spawn que falha (sem pythonw): não derruba o lote, grava o motivo no .hud.log
+  // e não deixa lock. Nenhuma janela abre neste teste.
+  const dir = path.join(root, "temp", "test-hud-py");
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, "progress.json");
+  const marker = path.join(dir, "hud_spawn.py");
+  fs.writeFileSync(marker, [
+    "import json, os, sys",
+    `sys.path.insert(0, ${JSON.stringify(path.join(root, "scripts"))})`,
+    "import progress_tracker as pt",
+    "os.environ.pop('AUTOLOCALIZE_NO_HUD', None)",
+    "def boom(cmd):",
+    "    raise OSError('pythonw ausente')",
+    `r = pt.ensure_hud(${JSON.stringify(file)}, spawn=boom)`,
+    `log = open(${JSON.stringify(file + ".hud.log")}, encoding='utf-8').read() if os.path.exists(${JSON.stringify(file + ".hud.log")}) else ''`,
+    `print(json.dumps({'r': r, 'log': log, 'lock': os.path.exists(${JSON.stringify(file + ".hud.pid")})}))`,
+  ].join("\n"), "utf8");
+  const r = spawnSync(py, [marker], { encoding: "utf8", env: { ...process.env, PYTHONIOENCODING: "utf-8" } });
+  assert.strictEqual(r.status, 0, `${r.stderr || r.stdout}`);
+  const out = JSON.parse((r.stdout || "").trim().split("\n").pop());
+  assert(out.r && out.r.started === false && out.r.reason === "pythonw ausente", JSON.stringify(out));
+  assert(/spawn falhou: pythonw ausente/.test(out.log || ""), JSON.stringify(out));
+  assert(out.lock === false, JSON.stringify(out));
+  ok("HUD nos fluxos Python: progress_tracker dispara progress_hud.py, limpa lock órfão e grava erro de spawn");
+}
+
+const TOTAL = 111;
 assert.strictEqual(pass, TOTAL, `esperava ${TOTAL} testes, rodei ${pass}`);
 console.log(`\n${pass}/${TOTAL} testes passaram.`);

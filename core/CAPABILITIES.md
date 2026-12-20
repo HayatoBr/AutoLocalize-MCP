@@ -48,10 +48,13 @@ o gate `build_nsis_installer` roda sem `force` depois da revalidação.
 auditoria memória x `03_translated/tables/*.xml` (o pacote levaria texto
 pré-revisão).
 
-**HUD de progresso (v0.29.0).** `translate_texts`, `translate_texture` e
-`translate_textures_batch` mantêm `projects/<slug>/logs/progress.json` (atômico,
-`.tmp` + rename) e abrem uma janela nativa única (`scripts/progress_hud.py`)
-fora do stdio do MCP; `AUTOLOCALIZE_NO_HUD=1` desliga a janela sem parar a
+**HUD de progresso (v0.29.0; fluxo Python v0.38.0).** `translate_texts`,
+`translate_texture` e `translate_textures_batch` mantêm
+`projects/<slug>/logs/progress.json` (atômico, `.tmp` + rename) e abrem uma
+janela nativa única (`scripts/progress_hud.py`) fora do stdio do MCP. Fluxo
+Python que usa `scripts/progress_tracker.py` (`Progress`) abre a mesma janela
+via `ensure_hud` (lock órfão de PID morto é removido; erro de spawn vai para
+`<progress>.hud.log`). `AUTOLOCALIZE_NO_HUD=1` desliga a janela sem parar a
 telemetria. O arquivo é acessório: erro nele nunca derruba o lote.
 
 ## 4. Apoio (fora da linha principal)

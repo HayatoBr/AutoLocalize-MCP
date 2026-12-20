@@ -959,6 +959,16 @@ warnings, errors, startedAt, updatedAt, status`. Atualize o arquivo a cada fase
 evita duas janelas no mesmo projeto. `AUTOLOCALIZE_NO_HUD=1` (ou `npm test`) desliga **só a janela**: o arquivo continua sendo escrito, e nenhum teste abre
 Tk. Diagnóstico sem GUI: `--dry-run`/`--selftest`.
 
+**HUD em fluxo Python (v0.38.0).** Quem abre a janela é o JS (`ensureHud`) **e**
+o Python: `ensure_hud(progress_path)` em `scripts/progress_tracker.py` (espelho
+do JS) roda no `Progress.__init__`, então qualquer script Python que use o
+tracker (texturas e lotes diretos, ex.: a MT `hy-mt1.5` em `temp/gujian/mt_hy.py`)
+também abre `scripts/progress_hud.py` destacado, com o mesmo lock
+`progress.json.hud.pid`. Lock com PID morto é órfão e é removido antes de abrir;
+`pythonw.exe` do venv → `python.exe` → PATH; falha de spawn não é silenciosa
+(grava em `<progress>.hud.log`). `AUTOLOCALIZE_NO_HUD=1` continua desligando só a
+janela.
+
 **Lote vivo (v0.31.0).** O `progress.json` leva `pid` (quem escreve) e a janela
 não depende de o lote terminar para fechar:
 

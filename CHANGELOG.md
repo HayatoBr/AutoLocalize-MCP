@@ -6,6 +6,19 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.38.0:** **HUD também em fluxo Python — `progress_tracker.py` abre a janela.**
+O lote em massa `hy-mt1.5` (`temp/gujian/mt_hy.py`) roda por script direto, sem
+passar pelas tools do MCP, e por isso não abria o HUD (não havia
+`progress.json` nem `.hud.pid` no projeto). `scripts/progress_tracker.py` ganhou
+`ensure_hud(progress_path)` (espelho do `ensureHud` do JS, chamado no
+`Progress.__init__`): respeita lock vivo, remove lock órfão de PID morto,
+localiza `pythonw.exe`/`python.exe` e dispara `scripts/progress_hud.py`
+destacado (`DETACHED_PROCESS`, stdio fechado, `PYTHONIOENCODING=utf-8`); falha de
+spawn grava em `<progress>.hud.log`. `AUTOLOCALIZE_NO_HUD=1` segue desligando só
+a janela. `mt_hy.py` passou a usar `Progress` em
+`projects/gujian-1/logs/progress.json`. Locks órfãos de `bloodyspell` (PID 23072)
+e `xuan-yuan` (PID 28336) removidos. Teste 111 novo; `npm test` 111/111.
+
 **v0.37.0:** **Modo CPU retirado; `qwen3-vl-8b-gpu` é o único perfil (texto e visão).**
 O 8B Q4_K_M (~5,6 GB de VRAM) cabe inteiro nos 8 GB da RTX 2060 Super, então o
 perfil `qwen3-vl-8b-cpu` (`num_gpu 0`) e a alternância `LLM_MODE=cpu|hibrido`

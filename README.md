@@ -4,10 +4,10 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-**Versão:** v0.37.0 · **31 tools MCP** · **110 testes** — os mesmos valores de
+**Versão:** v0.38.0 · **31 tools MCP** · **111 testes** — os mesmos valores de
 `package.json` e `STATUS.md`.
 
-- **31 tools MCP** (stdio) e **110 testes** locais que rodam **sem GPU**.
+- **31 tools MCP** (stdio) e **111 testes** locais que rodam **sem GPU**.
 - **Slot medido por chave na tabela de UI** (v0.31.4): `05_review/ui_width_allow.json`
   dá o `columns` medido na tela para o rótulo cujo original en é mais curto que a
   caixa real (`Hard` → `Difícil` no menu de dificuldade); o scanner
@@ -240,7 +240,7 @@ reaproveita essas traduções e só manda ao Ollama o que ainda não existe.
 npm install
 # dependências Python do pipeline (PIL, OCR, download de modelos)
 tools\env\Scripts\python.exe -m pip install -r requirements.txt
-npm test      # 110 testes, sem GPU e sem ComfyUI ativo
+npm test      # 111 testes, sem GPU e sem ComfyUI ativo
 npm start     # sobe o servidor MCP (stdio: Claude Desktop / app MCP)
 ```
 
@@ -945,6 +945,12 @@ texturas) e `scripts/progress_tracker.py` (`texture_pipeline.py` /
 `batch_processor.py`, etapas `OCR` → `Inpaint LaMa` → `Gate anti-sobreposição` →
 `Render PT-BR`, com `previewImagePath` na última `*_clean.png`/`*_pt.png`).
 Sempre `.tmp` + `rename`: o HUD nunca lê JSON pela metade.
+- **Quem abre a janela (v0.38.0)**: o JS (`ensureHud`) e o Python
+(`ensure_hud` em `scripts/progress_tracker.py`, chamado no `Progress.__init__`):
+qualquer fluxo Python que use o tracker (texturas e scripts de lote, como a MT
+`hy-mt1.5`) abre `scripts/progress_hud.py` destacado, com o mesmo lock
+`progress.json.hud.pid`; lock com PID morto é órfão e sai do caminho; falha de
+spawn vai para `<progress>.hud.log` em vez de sumir.
 - **Quem lê**: `scripts/progress_hud.py` (tkinter + ttk, 540×360, canto
 inferior direito, tema escuro, `Sempre no topo` e `Manter aberto`), a cada
 300 ms. Ao ver `status: completed|error` mostra o resumo e fecha em 8 s.
@@ -980,7 +986,7 @@ sair. Sem `tools/env`, cai para `pythonw` do PATH.
 
 ## Testes
 
-`npm test` roda **110 testes** sem GPU, sem ComfyUI ativo e sem rede. Cobrem:
+`npm test` roda **111 testes** sem GPU, sem ComfyUI ativo e sem rede. Cobrem:
 estrutura/metadados de projeto, `init_project`/`select_project`/`list_projects`,
 isolamento total entre dois projetos, `detect_engine` registrando `project.json`,
 `validate_patch` alimentando `05_review/`, memória de tradução (sha1 e chave
@@ -1072,6 +1078,12 @@ atômica), `percentOf`/`ratePerMinute`/`etaSecondsFor` conferidos, estado final
 nenhuma janela nem lock `*.hud.pid` sob `AUTOLOCALIZE_NO_HUD=1`; e
 `scripts/progress_hud.py` em modo headless (`--selftest`, `--dry-run` e a env
 desligando o Tk). Nenhum teste abre janela gráfica.
+
+**v0.38.0** adiciona (111): HUD nos fluxos Python — `scripts/progress_tracker.py`
+chama `ensure_hud` no `Progress.__init__` (lock vivo respeitado, lock órfão de
+PID morto removido, `pythonw.exe`/`python.exe` do venv, spawn destacado com
+stdio fechado) e grava falha de spawn em `<progress>.hud.log`. Nenhum teste abre
+janela: o selftest usa `spawn` falso.
 
 ## Manutenção da documentação
 
