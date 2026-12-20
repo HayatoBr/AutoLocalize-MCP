@@ -7,41 +7,25 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 export const PROJECT_ROOT = path.resolve(here, "..");
 
 // ---- Modelo de LLM local unico (texto + visao) ----
-// Perfis Ollama criados por config/ollama/Modelfile.{cpu,hibrido} (base
-// qwen3-vl:8b-instruct-q4_K_M). O modo padrao e `cpu` (num_gpu 0: RTX livre);
-// `hibrido` usa o perfil GPU (8B cabe inteiro nos 8 GB).
-// Alternar sem editar codigo: variavel LLM_MODE=cpu|hibrido (tem prioridade)
-// ou a chave "mode" em config/llm.json.
+// Perfil Ollama criado por config/ollama/Modelfile.gpu (base
+// qwen3-vl:8b-instruct-q4_K_M). O 8B ocupa ~5,6 GB de VRAM e cabe inteiro nos
+// 8 GB da RTX 2060 Super: nao ha modo CPU (v0.37.0).
+// Override opcional sem editar codigo: variavel LLM_MODEL (tem prioridade) ou
+// a chave "model" em config/llm.json.
 export const LLM_CONFIG_FILE = process.env.AUTOLOCALIZE_LLM_CONFIG
   || path.join(PROJECT_ROOT, "config", "llm.json");
-export const DEFAULT_LLM_MODELS = {
-  cpu: "qwen3-vl-8b-cpu",
-  hibrido: "qwen3-vl-8b-gpu",
-};
+export const DEFAULT_LLM_MODEL = "qwen3-vl-8b-gpu";
 
 function readLlmConfig() {
   try { return JSON.parse(fs.readFileSync(LLM_CONFIG_FILE, "utf8")); } catch { return {}; }
 }
 
-export function normalizeLlmMode(value) {
-  const m = String(value ?? "").trim().toLowerCase();
-  return (m === "hibrido" || m === "híbrido" || m === "hybrid" || m === "gpu") ? "hibrido" : "cpu";
-}
-
-export function resolveLlmMode(env = process.env) {
-  const file = readLlmConfig();
-  return normalizeLlmMode(env.LLM_MODE ?? file.mode ?? "cpu");
-}
-
 export function resolveLlmModel(env = process.env) {
   if (env.LLM_MODEL && String(env.LLM_MODEL).trim()) return String(env.LLM_MODEL).trim();
   const file = readLlmConfig();
-  const mode = normalizeLlmMode(env.LLM_MODE ?? file.mode ?? "cpu");
-  const models = { ...DEFAULT_LLM_MODELS, ...(file.models || {}) };
-  return models[mode] || DEFAULT_LLM_MODELS[mode];
+  return String(file.model ?? "").trim() || DEFAULT_LLM_MODEL;
 }
 
-export const LLM_MODE = resolveLlmMode();
 export const LLM_MODEL = resolveLlmModel();
 
 const projectsDir = process.env.AUTOLOCALIZE_PROJECTS || path.join(PROJECT_ROOT, "projects");
@@ -72,9 +56,8 @@ export const CONFIG = {
   textureDefaultLanguage: process.env.TEXTURE_DEFAULT_LANGUAGE || "Portuguese (Brazil)",
 
   // ---- Tradução de texto (Ollama local, arquitetura híbrida v0.28.0) ----
-  // Modelo único texto+visão (v0.36.0): qwen3-vl:8b-instruct-q4_K_M via perfil
-  // Ollama `qwen3-vl-8b-cpu` (padrão) ou `qwen3-vl-8b-gpu` (LLM_MODE).
-  llmMode: LLM_MODE,
+  // Modelo único texto+visão (v0.37.0): qwen3-vl:8b-instruct-q4_K_M via perfil
+  // Ollama `qwen3-vl-8b-gpu` (GPU, sem modo CPU).
   llmModel: LLM_MODEL,
   translateModel: process.env.TRANSLATE_MODEL || LLM_MODEL,
   translateUiModel: process.env.TRANSLATE_UI_MODEL || LLM_MODEL,

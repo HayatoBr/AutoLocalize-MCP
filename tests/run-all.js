@@ -176,21 +176,22 @@ for (const base of ["engines", path.join("tests", "fixtures")]) {
     ok("detect_engine Unity + unityCoverage");
   }
 }
-// 14. modelo único texto+visão qwen3-vl-8b-cpu (LLM_MODE=hibrido troca o perfil)
+// 14. modelo único texto+visão qwen3-vl-8b-gpu (sem modo CPU; LLM_MODEL força override)
 {
   const guide = await import("../src/translation-guide.js");
   const cfg = await import("../src/config.js");
   const llmFile = JSON.parse(fs.readFileSync(path.join(root, "config", "llm.json"), "utf8"));
-  const expected = cfg.normalizeLlmMode(llmFile.mode || "cpu") === "hibrido" ? "qwen3-vl-8b-gpu" : "qwen3-vl-8b-cpu";
+  assert.strictEqual(llmFile.model, "qwen3-vl-8b-gpu", `config/llm.json: ${JSON.stringify(llmFile)}`);
+  assert(!("mode" in llmFile) && !("models" in llmFile), "config/llm.json ainda tem modo CPU");
+  assert(!("resolveLlmMode" in cfg) && !("normalizeLlmMode" in cfg) && !("LLM_MODE" in cfg) && !("LLM_MODE" in guide), "modo CPU ainda exportado");
+  const expected = "qwen3-vl-8b-gpu";
   assert(guide.TRANSLATE_MODEL === expected, `modelo errado: ${guide.TRANSLATE_MODEL}`);
   assert(CONFIG.translateModel === expected, `config fora: ${CONFIG.translateModel}`);
   assert(CONFIG.llmModel === expected && guide.VISION_MODEL === expected, `${CONFIG.llmModel}/${guide.VISION_MODEL}`);
   assert(guide.UI_MODEL === expected && guide.GLOSSARY_MODEL === expected, `${guide.UI_MODEL}/${guide.GLOSSARY_MODEL}`);
-  assert(cfg.resolveLlmMode({ LLM_MODE: "cpu" }) === "cpu" && cfg.resolveLlmMode({ LLM_MODE: "hibrido" }) === "hibrido");
-  assert(cfg.resolveLlmModel({ LLM_MODE: "cpu" }) === "qwen3-vl-8b-cpu", cfg.resolveLlmModel({ LLM_MODE: "cpu" }));
-  assert(cfg.resolveLlmModel({ LLM_MODE: "hibrido" }) === "qwen3-vl-8b-gpu" && cfg.resolveLlmModel({ LLM_MODE: "HÍBRIDO" }) === "qwen3-vl-8b-gpu");
+  assert(cfg.resolveLlmModel({}) === expected && cfg.resolveLlmModel({ LLM_MODE: "cpu" }) === expected, "modo CPU ainda aceito");
   assert(cfg.resolveLlmModel({ LLM_MODEL: "outro-modelo" }) === "outro-modelo");
-  ok("modelo único qwen3-vl-8b-cpu (config + guia; LLM_MODE=hibrido alterna para qwen3-vl-8b-gpu)");
+  ok("modelo único qwen3-vl-8b-gpu (config + guia; sem modo CPU; LLM_MODEL força override)");
 }
 // 15. prompt anti-literal com regras PT-BR + notas por idioma
 {
@@ -3191,7 +3192,7 @@ makeNsisFixture();
   const file = path.join(dir, "progress.json");
   const state = {
     active: false, taskType: "text_batch", projectSlug: "hud-test", title: "Tradução de Textos",
-    stage: "Concluído", activeModel: "qwen3-vl-8b-cpu", current: 145, total: 1200, percent: 12.1,
+    stage: "Concluído", activeModel: "qwen3-vl-8b-gpu", current: 145, total: 1200, percent: 12.1,
     itemsPerMin: 38.4, etaSeconds: 1648, previewSource: "重伤弟子：…", previewTarget: "Discípulo…",
     previewImagePath: "", warnings: 0, errors: 0,
     startedAt: "2026-12-03T21:00:00.000Z", updatedAt: "2026-12-03T21:03:45.000Z", status: "completed",
@@ -3493,7 +3494,7 @@ makeNsisFixture();
   assert(/inpaintEngine: z\.enum\(\["band", "lama", "propainter"\]\)/.test(fonte),
     "schema de translate_video sem band/lama/propainter");
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  assert.strictEqual(pkg.version, "0.36.0", pkg.version);
+  assert.strictEqual(pkg.version, "0.37.0", pkg.version);
   assert(/block_start/.test(pyVideo) && /block_end/.test(pyVideo),
     "band_cues sem corte no fim real do bloco (fade antecipado sobre texto antigo)");
   assert(/def validate_band_coverage\(/.test(pyVideo)
@@ -3540,7 +3541,7 @@ makeNsisFixture();
   assert(/def source_lang_of\(/.test(pyVideo) && /--source-lang", idioma/.test(pyVideo),
     "traducao do video sem conversao do idioma do OCR (ch -> zh): legenda automatica ficaria no original");
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  assert.strictEqual(pkg.version, "0.36.0", pkg.version);
+  assert.strictEqual(pkg.version, "0.37.0", pkg.version);
   ok("translate_video: zero resquício da legenda original fora da tarja nos frames de transição/fade");
 }
 
@@ -3593,7 +3594,7 @@ makeNsisFixture();
   const out = JSON.parse((r2.stdout || "").trim().split("\n").pop());
   assert(out.ok === false && /launch-game/.test(out.error), JSON.stringify(out));
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  assert.strictEqual(pkg.version, "0.36.0", pkg.version);
+  assert.strictEqual(pkg.version, "0.37.0", pkg.version);
   ok("visual_qa_capture: 31ª tool registrada, validação/segurança e self-test offline das 7 regras");
 }
 

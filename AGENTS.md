@@ -107,33 +107,38 @@ O diário é append-only e nunca é apagado por rebuild, `project_status` ou
 `resolve_review` — é a fonte da verdade contra "perdemos tudo que foi
 corrigido".
 
-### 0.2 Modelo de LLM local (v0.36.0)
+### 0.2 Modelo de LLM local (v0.37.0)
 
 Texto e visão usam **um único modelo** multimodal: `qwen3-vl:8b-instruct-q4_K_M`
-(6,2 GB) via Ollama, com dois perfis criados de `config/ollama/Modelfile.{cpu,hibrido}`:
+(6,2 GB) via Ollama, com um só perfil criado de `config/ollama/Modelfile.gpu`:
 
-- `qwen3-vl-8b-cpu` (**padrão**): `num_gpu 0`, `num_thread 12`, `num_ctx 8192`,
-  `temperature 0.3` — 100% CPU/RAM, RTX 2060 Super fica livre (0 MB).
-- `qwen3-vl-8b-gpu` (opcional, modo `LLM_MODE=hibrido`): `num_gpu 99` — o 8B Q4_K_M
-  cabe inteiro nos 8 GB da RTX 2060 Super (~5,6 GB de VRAM), sem offload parcial;
-  `num_thread 12`, `num_ctx 8192`, `temperature 0.3`.
+- `qwen3-vl-8b-gpu` (**padrão e único**): `num_gpu 99` — o 8B Q4_K_M ocupa
+  ~5,6 GB de VRAM e cabe inteiro nos 8 GB da RTX 2060 Super, sem offload
+  parcial; `num_thread 12`, `num_ctx 8192`, `temperature 0.3`.
+
+O modo CPU foi retirado (v0.37.0): o perfil `qwen3-vl-8b-cpu` (`num_gpu 0`) e a
+alternância `LLM_MODE` saíram da config, do código e dos testes. `LLM_MODE` é
+ignorado se ainda estiver no ambiente.
 
 O 8B substituiu o `qwen3-vl:30b-a3b-instruct` (v0.36.0): no benchmark de 100
 textos ele fez 89/100 (30B: 87/100) em 0,96 s/str (30B: 5,83 s/str), 59,4 tok/s
 (30B: 13,2 tok/s) e 5,62 GB de VRAM; na visão, 11/12 imagens exatas (30B: 12/12)
 em 3,59 s/img (30B: 30,98 s/img).
 
-Recriar os perfis depois de atualizar o modelo base:
-`ollama create qwen3-vl-8b-cpu -f config/ollama/Modelfile.cpu` e
-`ollama create qwen3-vl-8b-gpu -f config/ollama/Modelfile.hibrido`.
+Recriar o perfil depois de atualizar o modelo base:
+`ollama create qwen3-vl-8b-gpu -f config/ollama/Modelfile.gpu`.
 
-Alternar o modo **sem editar código**: variável `LLM_MODE=cpu|hibrido` (tem
-prioridade) ou a chave `"mode"` em `config/llm.json` (padrão `cpu`;
-`"models"` mapeia cada modo ao nome do perfil, e `LLM_MODEL=<nome>` força um
-modelo direto). `src/config.js` (`resolveLlmMode`/`resolveLlmModel`,
-`CONFIG.llmMode`/`llmModel`) e `scripts/translation_prompt.py` (espelho) são a
-fonte única; `TRANSLATE_MODEL`, `VISION_MODEL`, `UI_MODEL` e `GLOSSARY_MODEL`
-valem o mesmo perfil. Todas as chamadas de lote enviam `think: false`.
+Sem alternância de modo: a chave `"model"` em `config/llm.json` (padrão
+`qwen3-vl-8b-gpu`) ou `LLM_MODEL=<nome>` (env, tem prioridade) força outro
+modelo. `src/config.js` (`resolveLlmModel`, `CONFIG.llmModel`) e
+`scripts/translation_prompt.py` (`resolve_llm_model`, espelho) são a fonte
+única; `TRANSLATE_MODEL`, `VISION_MODEL`, `UI_MODEL` e `GLOSSARY_MODEL` valem o
+mesmo perfil. Todas as chamadas de lote enviam `think: false`.
+
+**Revisão é manual (regra do agente):** o `qwen3-vl-8b-gpu` é o padrão da
+ferramenta para imagem e texto, mas toda saída de tradução — inclusive a MT em
+massa e os rascunhos `hy-mt1.5` — é revisada à mão pelo agente antes de entrar
+no build; nenhuma saída de modelo entra no jogo sem essa revisão.
 
 ## 1. Inicialização e Mapeamento de Superfícies
 
@@ -216,10 +221,8 @@ valem o mesmo perfil. Todas as chamadas de lote enviam `think: false`.
          até `windowSize` (6) falas **do mesmo `table/id`**, com **roteamento
          híbrido** (`classifyTranslationTask`, pelo `table`/`field` do lote):
          diálogo/lore/itens → `MHKetbi/Unsloth_gemma3-12b-it:q3_K_M`;
-         UI curta/controles/`MsgTips`/`UITable` → modelo único `qwen3-vl-8b-cpu`
-         (perfil de `qwen3-vl:8b-instruct-q4_K_M`; `LLM_MODE=hibrido` usa
-         `qwen3-vl-8b-gpu`, ver §0.2). `draftModel`/`polishModel` explícitos
-         vencem; string solta
+                  UI curta/controles/`MsgTips`/`UITable` → modelo único `qwen3-vl-8b-gpu`
+         (perfil de `qwen3-vl:8b-instruct-q4_K_M`, ver §0.2). `draftModel`/`polishModel` explícitos vencem; string solta
          e curta conta como UI. Nunca carregue os dois modelos grandes juntos:
          a Fase 1 é descarregada antes da Fase 2;
     - `pipelineMode: "single"` faz um passe único; também é o fallback

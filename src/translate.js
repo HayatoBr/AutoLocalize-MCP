@@ -1,5 +1,5 @@
 /**
- * Tradução de texto via Ollama local (modelo único qwen3-vl-8b-cpu/gpu) com fluxo glossário-primeiro.
+ * Tradução de texto via Ollama local (modelo único qwen3-vl-8b-gpu) com fluxo glossário-primeiro.
  * Prompts e regras vêm de translation-guide.js (fonte única de verdade).
  */
 import fs from "node:fs";

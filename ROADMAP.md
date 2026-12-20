@@ -5,7 +5,20 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.36.0 · 31 tools · 110/110 testes**.
+> Atual: **v0.37.0 · 31 tools · 110/110 testes**.
+
+## ✅ Modo CPU retirado — `qwen3-vl-8b-gpu` é o único perfil (v0.37.0, 31 tools, 110 testes)
+
+O 8B Q4_K_M ocupa ~5,6 GB de VRAM e cabe inteiro nos 8 GB da RTX 2060 Super,
+então o perfil `qwen3-vl-8b-cpu` (`num_gpu 0`) e a alternância `LLM_MODE`
+saíram: `config/llm.json` agora tem só `{"model": "qwen3-vl-8b-gpu"}`,
+`config/ollama/Modelfile.gpu` é o único Modelfile e `resolveLlmMode`/
+`normalizeLlmMode`/`LLM_MODE`/`CONFIG.llmMode` foram removidos de
+`src/config.js`, `src/translation-guide.js` e `scripts/translation_prompt.py`.
+`LLM_MODEL` (env) ou `"model"` em `config/llm.json` ainda forçam outro perfil;
+`LLM_MODE` é ignorado. O modelo segue padrão para texto e imagem, mas toda
+revisão de tradução é manual pelo agente (§0.2 do `AGENTS.md`). Teste 14 confere
+o perfil único e que `LLM_MODE` não muda mais o modelo; `npm test` 110/110.
 
 ## ✅ Modelo padrão passa a ser Qwen3-VL-8B-Instruct (v0.36.0, 31 tools, 110 testes)
 

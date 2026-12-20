@@ -9,16 +9,11 @@ import os
 import re
 from collections import Counter
 
-# Modelo unico texto+visao (perfis Ollama config/ollama/Modelfile.{cpu,hibrido}).
-# Alternar: LLM_MODE=cpu|hibrido (env, tem prioridade) ou "mode" em config/llm.json.
+# Modelo unico texto+visao (perfil Ollama config/ollama/Modelfile.gpu; sem modo CPU).
+# Override: LLM_MODEL (env, tem prioridade) ou a chave "model" em config/llm.json.
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LLM_CONFIG_FILE = os.environ.get("AUTOLOCALIZE_LLM_CONFIG") or os.path.join(_ROOT, "config", "llm.json")
-DEFAULT_LLM_MODELS = {"cpu": "qwen3-vl-8b-cpu", "hibrido": "qwen3-vl-8b-gpu"}
-
-
-def normalize_llm_mode(value):
-    m = str(value or "").strip().lower()
-    return "hibrido" if m in ("hibrido", "híbrido", "hybrid", "gpu") else "cpu"
+DEFAULT_LLM_MODEL = "qwen3-vl-8b-gpu"
 
 
 def _llm_config_file():
@@ -29,20 +24,12 @@ def _llm_config_file():
         return {}
 
 
-def resolve_llm_mode(env=None):
-    env = os.environ if env is None else env
-    doc = _llm_config_file()
-    return normalize_llm_mode(env.get("LLM_MODE") or doc.get("mode") or "cpu")
-
-
 def resolve_llm_model(env=None):
     env = os.environ if env is None else env
     if str(env.get("LLM_MODEL") or "").strip():
         return str(env["LLM_MODEL"]).strip()
     doc = _llm_config_file()
-    mode = normalize_llm_mode(env.get("LLM_MODE") or doc.get("mode") or "cpu")
-    models = {**DEFAULT_LLM_MODELS, **(doc.get("models") or {})}
-    return models.get(mode) or DEFAULT_LLM_MODELS[mode]
+    return str(doc.get("model") or "").strip() or DEFAULT_LLM_MODEL
 
 
 TRANSLATE_MODEL = resolve_llm_model()

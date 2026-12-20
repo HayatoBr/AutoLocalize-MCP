@@ -1279,7 +1279,7 @@ def translate_blocks(blocos, slug, lang, ollama_host="http://127.0.0.1:11434",
     # VRAM livre para a GPU do ProPainter: descarrega todo modelo do Ollama.
     modelos_ollama = ["ali6parmak/hy-mt1.5:latest",
                       "MHKetbi/Unsloth_gemma3-12b-it:q3_K_M",
-                      "qwen3-vl-8b-cpu", "qwen3-vl-8b-gpu"]
+                      "qwen3-vl-8b-gpu"]
     try:
         sys.path.insert(0, os.path.join(ROOT, "scripts"))
         from translation_prompt import resolve_llm_model  # noqa: PLC0415

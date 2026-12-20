@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Traduz strings EN/ZH/ES/JA -> PT-BR via Ollama local, com glossario-primeiro e resume.
 
-Uso: tools/env/Scripts/python.exe scripts/unity-translate.py <in1.jsonl> [...] --map out-map.json [--model qwen3-vl-8b-cpu] [--source-lang en] [--glossary-out glossary-draft.json]
+Uso: tools/env/Scripts/python.exe scripts/unity-translate.py <in1.jsonl> [...] --map out-map.json [--model qwen3-vl-8b-gpu] [--source-lang en] [--glossary-out glossary-draft.json]
 
-O modelo padrao vem de translation_prompt.TRANSLATE_MODEL (LLM_MODE=cpu|hibrido
-ou config/llm.json; perfis Ollama qwen3-vl-8b-cpu / qwen3-vl-8b-gpu).
+O modelo padrao vem de translation_prompt.TRANSLATE_MODEL (config/llm.json ou
+LLM_MODEL; perfil Ollama qwen3-vl-8b-gpu).
 
 Fluxo glossário-primeiro: com --glossary-out, o script propõe termos fixos via
 Ollama ANTES de traduzir, salva o rascunho e já aplica os translate:true nesta run.

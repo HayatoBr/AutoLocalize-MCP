@@ -1,7 +1,3 @@
 {
-  "mode": "cpu",
-  "models": {
-    "cpu": "qwen3-vl-8b-cpu",
-    "hibrido": "qwen3-vl-8b-gpu"
-  }
+  "model": "qwen3-vl-8b-gpu"
 }

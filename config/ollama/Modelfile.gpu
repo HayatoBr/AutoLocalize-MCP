@@ -1,0 +1,9 @@
+# Perfil UNICO (GPU): o 8B Q4_K_M (6,2 GB, ~5,6 GB de VRAM) cabe inteiro na
+# RTX 2060 Super (8 GB), sem offload parcial. Nao ha modo CPU (v0.37.0).
+# Criar/atualizar:  ollama create qwen3-vl-8b-gpu -f config/ollama/Modelfile.gpu
+FROM qwen3-vl:8b-instruct-q4_K_M
+
+PARAMETER num_gpu 99
+PARAMETER num_thread 12
+PARAMETER num_ctx 8192
+PARAMETER temperature 0.3

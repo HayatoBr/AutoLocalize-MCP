@@ -6,6 +6,20 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.37.0:** **Modo CPU retirado; `qwen3-vl-8b-gpu` é o único perfil (texto e visão).**
+O 8B Q4_K_M (~5,6 GB de VRAM) cabe inteiro nos 8 GB da RTX 2060 Super, então o
+perfil `qwen3-vl-8b-cpu` (`num_gpu 0`) e a alternância `LLM_MODE=cpu|hibrido`
+saíram de `config/llm.json` (agora só `{"model": "qwen3-vl-8b-gpu"}`),
+`config/ollama/` (só `Modelfile.gpu`; `Modelfile.cpu` e `Modelfile.hibrido`
+removidos) e do código: `src/config.js` (`resolveLlmModel`, `DEFAULT_LLM_MODEL`,
+sem `resolveLlmMode`/`normalizeLlmMode`/`LLM_MODE`/`CONFIG.llmMode`),
+`src/translation-guide.js`, `scripts/translation_prompt.py` (espelho),
+`ocr_and_style.py`, `unity-translate.py` e `video_pipeline.py`. `LLM_MODEL` (env)
+ou `"model"` em `config/llm.json` ainda forçam outro perfil; `LLM_MODE` é
+ignorado. O modelo é o padrão da ferramenta para texto e imagem; a revisão de
+toda tradução é manual, pelo agente (`AGENTS.md` §0.2). Teste 14 atualizado;
+`npm test` 110/110.
+
 **v0.36.0:** **Modelo padrão passa a ser `qwen3-vl:8b-instruct-q4_K_M` no lugar do
 `qwen3-vl:30b-a3b-instruct`.** Benchmark nos mesmos 100 textos e 12 imagens:
 8B 89/100 (30B 87/100), 0,96 s/str (30B 5,83 s/str), 59,4 tok/s (30B 13,2
