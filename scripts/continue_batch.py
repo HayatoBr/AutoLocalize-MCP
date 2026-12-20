@@ -69,7 +69,7 @@ def prepare(slug, project_dir, progress_file):
                 continue
             if f.endswith(".hud.pid"):
                 lock = pt.read_progress(f)
-                if lock and pt.pid_alive(lock.get("pid")):
+                if lock and pt.pid_alive(lock.get("pid")) and pt.pid_is_python(lock.get("pid")):
                     continue
             os.remove(f)
         except OSError:

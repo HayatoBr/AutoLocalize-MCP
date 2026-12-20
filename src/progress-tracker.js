@@ -17,7 +17,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 import { CONFIG, PROJECT_ROOT } from "./config.js";
 
 export const HUD_SCRIPT = path.join(PROJECT_ROOT, "scripts", "progress_hud.py");
@@ -127,6 +127,26 @@ function pidAlive(pid) {
   }
 }
 
+/** O PID ainda é um interpretador Python? Lock cujo PID o Windows reciclou por
+ * outro .exe (ex.: conhost) é órfão; sem isso o HUD nunca mais abriria. */
+export function pidIsPython(pid) {
+  if (!pidAlive(pid)) return false;
+  try {
+    if (process.platform === "win32") {
+      const out = String(execFileSync("tasklist", ["/FI", `PID eq ${pid}`, "/FO", "CSV", "/NH"],
+        { encoding: "utf8", timeout: 5000, windowsHide: true }) || "");
+      const m = out.match(/^"([^"]+)"/m);
+      if (!m) return true;
+      return /^(python|pypy)/i.test(m[1]);
+    }
+    const out = String(execFileSync("ps", ["-p", String(pid), "-o", "comm="],
+      { encoding: "utf8", timeout: 5000 }) || "").trim();
+    return !out || /^(python|pypy)/i.test(out);
+  } catch {
+    return true; // sem como conferir: respeita o lock
+  }
+}
+
 /** Lock do HUD: um processo por arquivo de progresso (evita 3 janelas). */
 function readHudLock(lockFile) {
   try {
@@ -158,7 +178,7 @@ export function ensureHud(progressFile) {
   if (!progressFile) return { started: false, reason: "sem-arquivo-de-progresso" };
   const lockFile = `${progressFile}.hud.pid`;
   const lock = readHudLock(lockFile);
-  if (lock && pidAlive(lock.pid)) return { started: false, reason: "running", pid: lock.pid };
+  if (lock && pidAlive(lock.pid) && pidIsPython(lock.pid)) return { started: false, reason: "running", pid: lock.pid };
   const python = pickHudPython();
   let child;
   try {

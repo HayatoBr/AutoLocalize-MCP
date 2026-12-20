@@ -140,6 +140,50 @@ def pid_alive(pid):
         return False
 
 
+def _process_image(pid):
+    """Nome (minúsculo) do executável do PID, ou "" se não der para ler."""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return ""
+    if pid <= 0:
+        return ""
+    if os.name == "nt":
+        try:
+            import ctypes
+            from ctypes import wintypes
+            k32 = ctypes.windll.kernel32
+            handle = k32.OpenProcess(0x1000, False, pid)
+            if not handle:
+                return ""
+            try:
+                buf = ctypes.create_unicode_buffer(260)
+                size = wintypes.DWORD(260)
+                if not k32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
+                    return ""
+                return os.path.basename(buf.value).lower()
+            finally:
+                k32.CloseHandle(handle)
+        except Exception:
+            return ""
+    try:
+        with open("/proc/%d/cmdline" % pid, "rb") as fh:
+            raw = fh.read().decode("utf-8", "replace").split("\0")
+        return os.path.basename(raw[0]).lower() if raw and raw[0] else ""
+    except Exception:
+        return ""
+
+
+def pid_is_python(pid):
+    """O PID é um interpretador Python? Lock de HUD cujo PID o Windows reciclou
+    (ex.: 9664 ontem era pythonw, hoje é conhost) é órfão, senão o HUD nunca abre."""
+    name = _process_image(pid)
+    if not name:
+        return False
+    stem = name[:-4] if name.endswith(".exe") else name
+    return stem.startswith("python") or stem.startswith("pypy")
+
+
 def hud_python():
     """Mesmo fallback do JS: pythonw do venv, depois python, depois PATH."""
     candidates = ([os.path.join(ROOT, "tools", "env", "Scripts", "pythonw.exe"),
@@ -175,7 +219,7 @@ def ensure_hud(progress_path, spawn=None):
         return {"started": False, "reason": "sem-arquivo-de-progresso"}
     lock_file = progress_path + ".hud.pid"
     lock = read_progress(lock_file)
-    if lock and pid_alive(lock.get("pid")):
+    if lock and pid_alive(lock.get("pid")) and pid_is_python(lock.get("pid")):
         return {"started": False, "reason": "running", "pid": int(lock.get("pid"))}
     if lock:
         try:
@@ -505,12 +549,20 @@ def selftest():
             checks.append(("ensure_hud grava lock", bool(lock_doc and lock_doc.get("pid") == os.getpid())))
             again = ensure_hud(tmp, spawn=fake_spawn)
             checks.append(("ensure_hud respeita lock vivo", again.get("reason") == "running" and len(calls) == 1))
+            checks.append(("pid_is_python self", pid_is_python(os.getpid()) is True))
+            checks.append(("pid_is_python morto", pid_is_python(999999) is False))
+            ppid = os.getppid()
+            if pid_alive(ppid) and not pid_is_python(ppid):
+                atomic_write(tmp + ".hud.pid", {"pid": ppid, "startedAt": now_iso()})
+                recycled = ensure_hud(tmp, spawn=fake_spawn)
+                checks.append(("ensure_hud ignora PID reciclado", recycled.get("started") is True and len(calls) == 2))
+            before = len(calls)
             atomic_write(tmp + ".hud.pid", {"pid": 999999, "startedAt": now_iso()})
             orphan = ensure_hud(tmp, spawn=fake_spawn)
-            checks.append(("ensure_hud troca lock orfao", orphan.get("started") is True and len(calls) == 2))
+            checks.append(("ensure_hud troca lock orfao", orphan.get("started") is True and len(calls) == before + 1))
             os.environ["AUTOLOCALIZE_NO_HUD"] = "1"
             off = ensure_hud(tmp, spawn=fake_spawn)
-            checks.append(("ensure_hud respeita AUTOLOCALIZE_NO_HUD", off.get("reason") == "disabled" and len(calls) == 2))
+            checks.append(("ensure_hud respeita AUTOLOCALIZE_NO_HUD", off.get("reason") == "disabled" and len(calls) == before + 1))
         finally:
             if saved_env is None:
                 os.environ.pop("AUTOLOCALIZE_NO_HUD", None)

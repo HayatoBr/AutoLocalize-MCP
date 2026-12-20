@@ -987,6 +987,9 @@ launcher lê `projects/<slug>/continue.json`
 `progress.json` (só garante o HUD), remove `control.json`/lock `.hud.pid`
 órfãos e executa o comando no console; `--dry` mostra o comando resolvido e
 `--selftest` não abre nada. No Gujian: `continue.json` → `temp/gujian/run_mt_hy_all.py`.
+(v0.39.1) O lock `.hud.pid` só conta como vivo se o PID ainda for um processo
+Python (`pid_is_python`/`pidIsPython`); PID reciclado pelo Windows para outro
+`.exe` é órfão e o HUD abre de novo (`ensure_hud`, `ensureHud`, `prepare`).
 
 **Lote vivo (v0.31.0).** O `progress.json` leva `pid` (quem escreve) e a janela
 não depende de o lote terminar para fechar:

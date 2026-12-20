@@ -4,7 +4,7 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-**Versão:** v0.39.0 · **31 tools MCP** · **112 testes** — os mesmos valores de
+**Versão:** v0.39.1 · **31 tools MCP** · **112 testes** — os mesmos valores de
 `package.json` e `STATUS.md`.
 
 - **31 tools MCP** (stdio) e **111 testes** locais que rodam **sem GPU**.
@@ -960,6 +960,9 @@ spawn vai para `<progress>.hud.log` em vez de sumir.
   e espera o `resume` (pausado não conta como parado e a janela não fecha). Para
   retomar depois de desligar o PC, execute `projects/<slug>/continuar_traducao.bat`
   (criado automaticamente em `createProject` e em todo lote com `projectSlug`):
+  (v0.39.1) o lock do HUD só vale se o PID ainda for um processo Python — PID
+  reciclado pelo Windows (ex.: conhost) é tratado como órfão e o HUD abre de
+  novo, em `ensure_hud`/`ensureHud` (`pid_is_python`/`pidIsPython`).
   ele chama `scripts/continue_batch.py <slug>`, que lê `projects/<slug>/continue.json`
   (`command`, `title`, `cwd`; tokens `{python}`, `{root}`, `{slug}`, `{project}`),
   recusa iniciar um segundo lote vivo no mesmo projeto, limpa pausa/lock órfãos

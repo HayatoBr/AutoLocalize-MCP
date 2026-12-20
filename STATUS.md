@@ -1,6 +1,6 @@
 # AutoLocalize-MCP — STATUS
 
-**Versão:** 0.39.0 · **Tools MCP:** 31 · **Testes:** 112/112 (`npm test`, sem GPU)
+**Versão:** 0.39.1 · **Tools MCP:** 31 · **Testes:** 112/112 (`npm test`, sem GPU)
 
 > Histórico detalhado por versão/validação: `CHANGELOG.md`.
 > Capacidades vigentes: `core/CAPABILITIES.md` + `engines/<engine>/CAPABILITIES.md`.
@@ -78,6 +78,10 @@
   `projects/<slug>/continue.json`, recusa segundo lote vivo, limpa pausa/lock
   órfãos e roda o comando no console. No Gujian: `continue.json` chama
   `temp/gujian/run_mt_hy_all.py`.
+- **Lock do HUD com PID reciclado (v0.39.1)**: `ensure_hud`/`ensureHud` (e o
+  `prepare` do launcher) só aceitam o lock se o PID vivo ainda for um processo
+  Python (`pid_is_python`/`pidIsPython`); PID reaproveitado por outro `.exe` é
+  órfão e a janela abre de novo.
 - **Telemetria** append-only (`logs/events.jsonl` → `STATUS.md` do projeto);
   `logs/errors.jsonl` espelha `severity=error`; `auto_fixed` fecha o erro.
 - **Memória**: `project_journal` grava cada correção com `scope`

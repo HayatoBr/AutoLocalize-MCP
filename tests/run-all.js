@@ -3494,7 +3494,7 @@ makeNsisFixture();
   assert(/inpaintEngine: z\.enum\(\["band", "lama", "propainter"\]\)/.test(fonte),
     "schema de translate_video sem band/lama/propainter");
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  assert.strictEqual(pkg.version, "0.39.0", pkg.version);
+  assert.strictEqual(pkg.version, "0.39.1", pkg.version);
   assert(/block_start/.test(pyVideo) && /block_end/.test(pyVideo),
     "band_cues sem corte no fim real do bloco (fade antecipado sobre texto antigo)");
   assert(/def validate_band_coverage\(/.test(pyVideo)
@@ -3541,7 +3541,7 @@ makeNsisFixture();
   assert(/def source_lang_of\(/.test(pyVideo) && /--source-lang", idioma/.test(pyVideo),
     "traducao do video sem conversao do idioma do OCR (ch -> zh): legenda automatica ficaria no original");
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  assert.strictEqual(pkg.version, "0.39.0", pkg.version);
+  assert.strictEqual(pkg.version, "0.39.1", pkg.version);
   ok("translate_video: zero resquício da legenda original fora da tarja nos frames de transição/fade");
 }
 
@@ -3594,7 +3594,7 @@ makeNsisFixture();
   const out = JSON.parse((r2.stdout || "").trim().split("\n").pop());
   assert(out.ok === false && /launch-game/.test(out.error), JSON.stringify(out));
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  assert.strictEqual(pkg.version, "0.39.0", pkg.version);
+  assert.strictEqual(pkg.version, "0.39.1", pkg.version);
   ok("visual_qa_capture: 31ª tool registrada, validação/segurança e self-test offline das 7 regras");
 }
 
@@ -3666,7 +3666,7 @@ makeNsisFixture();
   const dummy = path.join(dir, "progress.json");
   fs.writeFileSync(dummy, JSON.stringify({ status: "running", pid: process.pid, updatedAt: new Date().toISOString() }), "utf8");
   const pyChecks = [
-    [path.join(root, "scripts", "progress_tracker.py"), "--selftest", 17],
+    [path.join(root, "scripts", "progress_tracker.py"), "--selftest", 20],
     [path.join(root, "scripts", "continue_batch.py"), "--selftest", 7],
     [path.join(root, "scripts", "progress_hud.py"), "--progress-file", dummy, "--selftest", 15],
   ];
@@ -3700,6 +3700,13 @@ makeNsisFixture();
   assert.strictEqual(trackerMod.progressHealth({ status: "paused", pid: process.pid, updatedAt: new Date().toISOString() }).state, "paused");
   assert.strictEqual(trackerMod.progressHealth({ status: "paused", pid: 999999, updatedAt: new Date().toISOString() }).state, "dead");
   tr.finish();
+  // Lock de HUD com PID reciclado (processo vivo que não é Python) é órfão.
+  assert.strictEqual(trackerMod.pidIsPython(process.pid), false, "node não é python");
+  assert.strictEqual(trackerMod.pidIsPython(999999), false);
+  const sleeper = spawn(py, ["-c", "import time; time.sleep(30)"], { stdio: "ignore" });
+  await new Promise((res) => setTimeout(res, 300));
+  assert.strictEqual(trackerMod.pidIsPython(sleeper.pid), true, "python filho deveria parecer HUD");
+  try { sleeper.kill(); } catch { /* já morreu */ }
   // .bat criado automaticamente no projeto + launcher executa o continue.json.
   const slug = `test-continue-${process.pid}`;
   fs.rmSync(path.join(root, "projects", slug), { recursive: true, force: true });

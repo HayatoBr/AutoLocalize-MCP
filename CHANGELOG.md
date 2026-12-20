@@ -6,6 +6,15 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.39.1:** **Lock do HUD com PID reciclado.** Depois de reiniciar o PC, o
+Windows reaproveitou o PID do HUD antigo (9664: ontem `pythonw`, hoje
+`conhost`); `ensure_hud`/`ensureHud` viam "PID vivo" e o HUD não abria mais.
+Agora o lock só conta como vivo se o PID ainda for um processo Python
+(`pid_is_python` em `scripts/progress_tracker.py`, `pidIsPython` em
+`src/progress-tracker.js`, usado também no `prepare` de
+`scripts/continue_batch.py`); senão é órfão e a janela abre. Testes 112/112
+(selftest do tracker com 20 checks + asserts novos no teste 112).
+
 **v0.39.0:** **HUD com Pausar/Continuar + `continuar_traducao.bat` automático por
 projeto.** Lote longo pode ser pausado pelo botão do HUD e retomado depois de um
 imprevisto ou de desligar o PC sem pedir ao agente. `scripts/progress_hud.py`
