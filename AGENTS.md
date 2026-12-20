@@ -882,9 +882,14 @@ e apagava os originais, v0.23.3). Jogo já traduzido: com backup anterior o
     A tool chama `scripts/qa/visual_qa_capture.py` e nunca abre o jogo sem pedido:
     `mode` `folder` (padrão seguro; lê PNG/JPG de `inputDir` ou
     `05_review/screenshots/`), `window` (acha o HWND do jogo já aberto pelo título
-    ou basename do `exePath` e captura sem roubar foco) ou `background` (**só**
+    ou basename do `exePath` e captura sem roubar foco), `background` (**só**
     com `launchGame: true` explícito; `validateVisualQaOptions` e o script
-    recusam o contrário). No `background` o exe roda num **Desktop virtual
+    recusam o contrário) ou `rdp` (v0.39.2: sessão RDP paralela de QA — o script
+    fala com o runner em `127.0.0.1:<rdpPort>` (padrão 47731), que dentro da
+    sessão RDP captura a janela do jogo por recorte da tela da sessão
+    (`window_screen: true`; D3D não sai no `PrintWindow`), envia teclas reais
+    (`keybd_event`) e cliques; o console do usuário não é tocado; sem
+    `launchGame` só anexa a um jogo já aberto). No `background` o exe roda num **Desktop virtual
     oculto** (`CreateDesktopW`, `AutoLocalizeQA`) em modo janela
     (`-screen-fullscreen 0 -popupwindow` para Unity); se o Desktop falhar ou a
     engine pausar fora do foco (captura preta ou idêntica após tecla), cai para
@@ -893,7 +898,8 @@ e apagava os originais, v0.23.3). Jogo já traduzido: com backup anterior o
     (0x2), salva PNG; teclas (`keys: string[]`, ex.: `["Enter","Down"]`) vão por
     `PostMessageW` (`WM_KEYDOWN`/`WM_KEYUP`) direto no HWND, sem `SendInput` nem
     cursor físico. Processo e Desktop são fechados em `finally` (nunca deixa
-    zumbi). Parâmetros: `mode`, `projectSlug`, `inputDir`, `exePath`, `lang`
+    zumbi). Parâmetros: `mode`, `projectSlug`, `inputDir`, `exePath`, `rdpPort`
+    (1–65535, padrão 47731, só no `rdp`), `lang`
     (OCR, padrão `ch`), `maxFrames` (1–200, padrão 10), `intervalSec` (0–120,
     padrão 2.0), `keys`, `fallbackVision` (sem OCR segue só com heurísticas de
     imagem), `dryRun` (só valida, não executa nem emite evento).

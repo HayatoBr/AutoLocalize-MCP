@@ -1,6 +1,6 @@
 # AutoLocalize-MCP — STATUS
 
-**Versão:** 0.39.1 · **Tools MCP:** 31 · **Testes:** 112/112 (`npm test`, sem GPU)
+**Versão:** 0.39.2 · **Tools MCP:** 31 · **Testes:** 112/112 (`npm test`, sem GPU)
 
 > Histórico detalhado por versão/validação: `CHANGELOG.md`.
 > Capacidades vigentes: `core/CAPABILITIES.md` + `engines/<engine>/CAPABILITIES.md`.
@@ -82,6 +82,11 @@
   `prepare` do launcher) só aceitam o lock se o PID vivo ainda for um processo
   Python (`pid_is_python`/`pidIsPython`); PID reaproveitado por outro `.exe` é
   órfão e a janela abre de novo.
+- **QA visual em sessão RDP paralela (v0.39.2)**: `visual_qa_capture` ganha
+  `mode: "rdp"` + `rdpPort` (padrão 47731): o runner na sessão RDP do usuário de
+  QA captura a janela do jogo por recorte da tela da sessão, envia teclas reais
+  e cliques, sem tocar no console do usuário. Corrige `user32.ReleaseDC` sem
+  `argtypes` (`OverflowError` de HDC no `finally` do `capture_hwnd`).
 - **Telemetria** append-only (`logs/events.jsonl` → `STATUS.md` do projeto);
   `logs/errors.jsonl` espelha `severity=error`; `auto_fixed` fecha o erro.
 - **Memória**: `project_journal` grava cada correção com `scope`

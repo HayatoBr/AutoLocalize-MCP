@@ -6,6 +6,23 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.39.2:** **QA visual em sessão RDP paralela + correção do `ReleaseDC`.**
+`visual_qa_capture` ganha `mode: "rdp"` e `rdpPort` (padrão 47731): o script
+(`scripts/qa/visual_qa_capture.py`, `session_request`/`run_rdp`) conversa com um
+runner que roda dentro de uma sessão RDP paralela de QA (usuário local `qa`,
+tarefa interativa `AutoLocalizeQA`); a captura é o recorte da tela da sessão na
+janela do jogo (`window_screen: true`; Direct3D não sai no `PrintWindow`), as
+teclas são reais (`keybd_event`) e os cliques vão pelo runner — o console do
+usuário não é tocado. `launchGame: false` continua padrão (sem ele o modo só
+anexa a um jogo já aberto). Também corrige `capture_hwnd`: `user32.ReleaseDC`
+sem `argtypes` estourava `OverflowError: int too long to convert` no `finally`
+depois de algumas capturas. O modo `background` (Desktop virtual oculto) foi
+testado no Windows 11 23H2 e não serve para jogos: o desktop inativo devolve
+`ERROR_ACCESS_DENIED` em `SetCursorPos`/`SendInput`. Validado no Gujian 1
+(RDP Wrapper 1.6.2 + `rdpwrap.ini` da comunidade para 10.0.22621.6060): menu
+principal capturado na sessão paralela e clique em "novo jogo" funcionando.
+Testes 112/112 (asserts novos no teste 110 + check 11 do selftest).
+
 **v0.39.1:** **Lock do HUD com PID reciclado.** Depois de reiniciar o PC, o
 Windows reaproveitou o PID do HUD antigo (9664: ontem `pythonw`, hoje
 `conhost`); `ensure_hud`/`ensureHud` viam "PID vivo" e o HUD não abria mais.

@@ -1,6 +1,6 @@
 /** Tool `visual_qa_capture` (31ª): auditoria visual automática em segundo plano.
  *
- * Chama `scripts/qa/visual_qa_capture.py` em três modos:
+ * Chama `scripts/qa/visual_qa_capture.py` em quatro modos:
  *   - `folder` (padrão seguro): inspeciona PNG/JPG já existentes em
  *     `projects/<slug>/05_review/screenshots/` (ou `inputDir`);
  *   - `window`: acha o HWND de um jogo já aberto (título ou basename do exePath)
@@ -9,7 +9,13 @@
  *     virtual oculto (CreateDesktopW), em modo janela para Unity, e nunca usa
  *     SendInput/PostMessage fora do HWND do jogo; fallback para janela fora da
  *     área visível com foco só no instante da captura. O processo lançado é
- *     encerrado no `finally`.
+ *     encerrado no `finally`. (No Windows 11 o Desktop oculto não aceita
+ *     SetCursorPos/SendInput: devolve ERROR_ACCESS_DENIED.)
+ *   - `rdp` (v0.39.2): sessão RDP paralela de QA — conversa com o runner em
+ *     `127.0.0.1:<rdpPort>` (padrão 47731), que dentro da sessão RDP captura a
+ *     janela do jogo por recorte da tela da sessão, envia teclas reais
+ *     (`keybd_event`) e cliques; o console do usuário não é tocado. Sem
+ *     `launchGame` só anexa a um jogo já aberto.
  *
  * Regra de segurança: `launchGame: false` é o padrão e `mode: "background"`
  * sem `launchGame: true` é recusado — nunca abre o jogo sem pedido explícito.
@@ -23,7 +29,7 @@ import { projectContext, touchProject, addNeedsReview, writeProjectStatus } from
 import { logEvent } from "./logger.js";
 import { pickPythonVideo } from "./video.js";
 
-export const VISUAL_QA_MODES = ["folder", "window", "background"];
+export const VISUAL_QA_MODES = ["folder", "window", "background", "rdp"];
 
 /** Normaliza e valida os parâmetros da tool (puro: o teste chama direto). */
 export function validateVisualQaOptions(a = {}) {
@@ -43,6 +49,10 @@ export function validateVisualQaOptions(a = {}) {
   if (!Number.isFinite(intervalSec) || intervalSec < 0 || intervalSec > 120) {
     throw new Error(`intervalSec inválido: ${a.intervalSec} (0 a 120; padrão 2.0).`);
   }
+  const rdpPort = a.rdpPort == null ? 47731 : Number(a.rdpPort);
+  if (!Number.isInteger(rdpPort) || rdpPort < 1 || rdpPort > 65535) {
+    throw new Error(`rdpPort inválido: ${a.rdpPort} (1 a 65535; padrão 47731).`);
+  }
   let keys = [];
   if (a.keys != null) {
     if (typeof a.keys === "string") {
@@ -58,6 +68,7 @@ export function validateVisualQaOptions(a = {}) {
     projectSlug: a.projectSlug ? String(a.projectSlug) : "",
     inputDir: a.inputDir ? path.resolve(String(a.inputDir)) : "",
     exePath: a.exePath ? path.resolve(String(a.exePath)) : "",
+    rdpPort,
     lang: a.lang ? String(a.lang) : "ch",
     maxFrames,
     intervalSec,
@@ -84,11 +95,13 @@ export function toolVisualQaCapture(opts = {}) {
     "--lang", o.lang];
   if (o.inputDir) args.push("--input-dir", o.inputDir);
   if (o.exePath) args.push("--exe", o.exePath);
+  if (o.mode === "rdp") args.push("--rdp-port", String(o.rdpPort));
   if (o.keys.length) args.push("--keys", o.keys.join(","));
   if (o.launchGame) args.push("--launch-game");
   if (o.fallbackVision) args.push("--fallback-vision");
 
-  const timeoutMs = Math.max(180, Math.ceil(o.maxFrames * (o.intervalSec + 5) + 180)) * 1000;
+  const timeoutMs = (Math.max(180, Math.ceil(o.maxFrames * (o.intervalSec + 5) + 180))
+    + (o.launchGame ? 150 : 0)) * 1000;
   const r = spawnSync(pickPythonVideo(), args, {
     encoding: "utf8", cwd: PROJECT_ROOT, timeout: timeoutMs, env: { ...process.env },
   });

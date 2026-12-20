@@ -5,12 +5,16 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.39.1 · 31 tools · 112/112 testes**.
+> Atual: **v0.39.2 · 31 tools · 112/112 testes**.
 
 ## ✅ HUD com Pausar/Continuar + `continuar_traducao.bat` automático por projeto (v0.39.0, 31 tools, 112 testes)
 
 > v0.39.1: lock do HUD com PID reciclado pelo Windows (processo vivo que não é
 > Python) passa a ser tratado como órfão em `ensure_hud`/`ensureHud`/`prepare`.
+>
+> v0.39.2: `visual_qa_capture` com `mode: "rdp"` + `rdpPort` (sessão RDP
+> paralela de QA via runner em `127.0.0.1:47731`; o Desktop oculto do Windows 11
+> recusa `SetCursorPos`/`SendInput`) e correção do `ReleaseDC` sem `argtypes`.
 
 Lote longo agora pausa e retoma sem pedir ao agente. O botão **Pausar/Continuar**
 do HUD grava `{"action": "pause"|"resume"}` em `<progress>.control.json`; os

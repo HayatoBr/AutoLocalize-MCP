@@ -3494,7 +3494,7 @@ makeNsisFixture();
   assert(/inpaintEngine: z\.enum\(\["band", "lama", "propainter"\]\)/.test(fonte),
     "schema de translate_video sem band/lama/propainter");
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  assert.strictEqual(pkg.version, "0.39.1", pkg.version);
+  assert.strictEqual(pkg.version, "0.39.2", pkg.version);
   assert(/block_start/.test(pyVideo) && /block_end/.test(pyVideo),
     "band_cues sem corte no fim real do bloco (fade antecipado sobre texto antigo)");
   assert(/def validate_band_coverage\(/.test(pyVideo)
@@ -3541,7 +3541,7 @@ makeNsisFixture();
   assert(/def source_lang_of\(/.test(pyVideo) && /--source-lang", idioma/.test(pyVideo),
     "traducao do video sem conversao do idioma do OCR (ch -> zh): legenda automatica ficaria no original");
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  assert.strictEqual(pkg.version, "0.39.1", pkg.version);
+  assert.strictEqual(pkg.version, "0.39.2", pkg.version);
   ok("translate_video: zero resquício da legenda original fora da tarja nos frames de transição/fade");
 }
 
@@ -3562,6 +3562,11 @@ makeNsisFixture();
   assert(bg.launchGame === true && bg.keys.length === 2 && bg.maxFrames === 3
     && bg.intervalSec === 0.5 && bg.fallbackVision === true, JSON.stringify(bg));
   assert.throws(() => vq.validateVisualQaOptions({ mode: "fullscreen" }), /mode/);
+  const rdp = vq.validateVisualQaOptions({ mode: "rdp" });
+  assert(rdp.mode === "rdp" && rdp.rdpPort === 47731 && rdp.launchGame === false, JSON.stringify(rdp));
+  assert.strictEqual(vq.validateVisualQaOptions({ mode: "rdp", rdpPort: 50000 }).rdpPort, 50000);
+  assert.throws(() => vq.validateVisualQaOptions({ mode: "rdp", rdpPort: 0 }), /rdpPort/);
+  assert.throws(() => vq.validateVisualQaOptions({ mode: "rdp", rdpPort: 70000 }), /rdpPort/);
   assert.throws(() => vq.validateVisualQaOptions({ maxFrames: 0 }), /maxFrames/);
   assert.throws(() => vq.validateVisualQaOptions({ intervalSec: -1 }), /intervalSec/);
   assert.throws(() => vq.validateVisualQaOptions({ keys: [1] }), /keys/);
@@ -3572,11 +3577,12 @@ makeNsisFixture();
   assert.strictEqual(registradas, 31, `esperava 31 tools, achei ${registradas}`);
   assert(/server\.tool\("visual_qa_capture"/.test(fonte), "visual_qa_capture nao registrada");
   assert(/launchGame: z\.boolean\(\)\.optional\(\)/.test(fonte), "schema de visual_qa_capture sem launchGame");
+  assert(/rdpPort: z\.number\(\)\.int\(\)\.min\(1\)\.max\(65535\)\.optional\(\)/.test(fonte), "schema de visual_qa_capture sem rdpPort");
   const pyQa = fs.readFileSync(path.join(root, "scripts", "qa", "visual_qa_capture.py"), "utf8");
   for (const marcador of ["E_VISUAL_BLACK_SCREEN", "E_VISUAL_CJK_RESIDUAL", "E_VISUAL_MISSING_GLYPH",
     "W_VISUAL_EN_LEAK", "W_VISUAL_EDGE_CLIP", "W_VISUAL_GLYPH_GAP", "W_VISUAL_LOW_CONTRAST",
     "CreateDesktopW", "PrintWindow", "PW_RENDERFULLCONTENT", "PostMessageW", "WM_KEYDOWN",
-    "WM_KEYUP", "enable_mkldnn", "finally:"]) {
+    "WM_KEYUP", "enable_mkldnn", "finally:", "session_request", "run_rdp", "window_screen"]) {
     assert(pyQa.includes(marcador), `visual_qa_capture.py sem ${marcador}`);
   }
   const py = pythonBin();
@@ -3594,7 +3600,7 @@ makeNsisFixture();
   const out = JSON.parse((r2.stdout || "").trim().split("\n").pop());
   assert(out.ok === false && /launch-game/.test(out.error), JSON.stringify(out));
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  assert.strictEqual(pkg.version, "0.39.1", pkg.version);
+  assert.strictEqual(pkg.version, "0.39.2", pkg.version);
   ok("visual_qa_capture: 31ª tool registrada, validação/segurança e self-test offline das 7 regras");
 }
 

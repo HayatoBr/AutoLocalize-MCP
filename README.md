@@ -4,7 +4,7 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-**Versão:** v0.39.1 · **31 tools MCP** · **112 testes** — os mesmos valores de
+**Versão:** v0.39.2 · **31 tools MCP** · **112 testes** — os mesmos valores de
 `package.json` e `STATUS.md`.
 
 - **31 tools MCP** (stdio) e **111 testes** locais que rodam **sem GPU**.
@@ -321,7 +321,7 @@ e ComfyUI em `C:\ComfyUI` com `main.py`.
 - `smoke_test_game(exePath, ..., projectSlug?)` — sobe o jogo, lê o `Player.log` e
   salva log + `smoke_result.json` em `06_build/`.
 - `visual_qa_capture(mode?, projectSlug?, inputDir?, exePath?, lang?, launchGame?,
-  maxFrames?, intervalSec?, keys?, fallbackVision?, dryRun?)` — **31ª tool**: auditoria
+  rdpPort?, maxFrames?, intervalSec?, keys?, fallbackVision?, dryRun?)` — **31ª tool**: auditoria
   visual automática em segundo plano (`scripts/qa/visual_qa_capture.py`). `mode`
   `folder` (padrão seguro: PNG/JPG em `05_review/screenshots/`), `window` (HWND do
   jogo já aberto pelo título ou basename do `exePath`, captura com
@@ -329,7 +329,11 @@ e ComfyUI em `C:\ComfyUI` com `main.py`.
   `launchGame: true`; Desktop virtual oculto via `CreateDesktopW`, modo janela para
   Unity `-screen-fullscreen 0 -popupwindow`, fallback fora da tela com foco só no
   instante da captura, teclas por `PostMessageW`, sem `SendInput`; processo e Desktop
-  fechados em `finally`). `launchGame: false` é o padrão. PaddleOCR
+  fechados em `finally`). No Windows 11 o Desktop oculto recusa `SetCursorPos`/`SendInput`
+  (`ERROR_ACCESS_DENIED`); `rdp` (v0.39.2) resolve isso delegando a uma sessão RDP
+  paralela de QA: o runner em `127.0.0.1:<rdpPort>` (padrão 47731) captura a janela por
+  recorte da tela da sessão (`window_screen`), envia teclas reais e cliques; o console
+  do usuário não é tocado. `launchGame: false` é o padrão. PaddleOCR
   (`enable_mkldnn=False`) + heurísticas classificam `E_VISUAL_BLACK_SCREEN`,
   `E_VISUAL_CJK_RESIDUAL` (conf ≥0,5), `E_VISUAL_MISSING_GLYPH`, `W_VISUAL_EN_LEAK`
   (fora do glossário `translate:false`), `W_VISUAL_EDGE_CLIP` (≤4 px da borda),
@@ -801,7 +805,7 @@ Sem o pacote `ComfyUI-Inpaint-CropAndStitch`, use
 
 ### Revisão visual automática — `visual_qa_capture` (v0.34.0)
 
-`visual_qa_capture` audita telas do jogo (depois do patch) em três modos: `folder`
+`visual_qa_capture` audita telas do jogo (depois do patch) em quatro modos: `folder`
 (padrão; lê PNG/JPG de `05_review/screenshots/` ou `inputDir`), `window` (captura
 um jogo já aberto pelo HWND, sem roubar foco) e `background` (só com
 `launchGame: true`: lança o exe num Desktop virtual oculto via `CreateDesktopW`; se
@@ -817,6 +821,17 @@ relatório e os PNGs anotados ficam em `05_review/visual_qa/<timestamp>/`;
 projeto **Bloody Spell** em modo `folder` com imagens sintéticas (3 frames, 6
 achados: 1 erro de tela preta, 5 avisos) e pelo teste 110; o modo `background`
 não foi aberto (regra: nunca abrir o jogo sem pedido).
+
+O modo `rdp` (v0.39.2) delega a uma sessão RDP paralela de QA: o script fala com
+o runner em `127.0.0.1:<rdpPort>` (padrão 47731), que dentro da sessão RDP
+captura a janela do jogo por recorte da tela da sessão (`window_screen`, porque
+Direct3D não sai no `PrintWindow`), envia teclas reais (`keybd_event`) e cliques;
+o console do usuário não é tocado. Sem `launchGame` o modo só anexa a um jogo
+já aberto. Validado no Gujian 1 (Windows 11 23H2; RDP Wrapper 1.6.2 +
+`rdpwrap.ini` da comunidade para a build 10.0.22621.6060 + usuário local `qa` +
+tarefa interativa `AutoLocalizeQA`): menu principal capturado na sessão paralela e
+clique em "novo jogo" funcionando. Também corrige `ReleaseDC` sem `argtypes`
+(`OverflowError` de HDC no `finally` do `capture_hwnd`).
 
 ### Texto que é a própria arte (glow/chama)
 

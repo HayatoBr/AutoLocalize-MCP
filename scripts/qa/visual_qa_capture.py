@@ -27,6 +27,12 @@ Modos:
                                  (PW_RENDERFULLCONTENT) e teclas via PostMessageW
                                  (sem mouse físico nem SendInput).
                                  Processo e Desktop são fechados em `finally`.
+  --mode rdp                     sessão RDP paralela (usuário de QA): conversa com
+                                 o runner em 127.0.0.1:<--rdp-port> (default 47731)
+                                 que, dentro da sessão RDP, captura a janela do jogo
+                                 (recorte da tela da sessão), envia teclas e cliques
+                                 reais; o console do usuário não é tocado. Sem
+                                 --launch-game apenas anexa a um jogo já aberto.
 
 Uso:
   python scripts/qa/visual_qa_capture.py --slug bloodyspell --mode folder
@@ -40,9 +46,11 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from datetime import datetime
 
@@ -426,6 +434,8 @@ if os.name == "nt":
 
     user32.GetWindowDC.restype = wintypes.HDC
     user32.GetWindowDC.argtypes = [wintypes.HWND]
+    user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
+    user32.ReleaseDC.restype = ctypes.c_int
     user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
     user32.PrintWindow.argtypes = [wintypes.HWND, wintypes.HDC, wintypes.UINT]
     user32.PrintWindow.restype = wintypes.BOOL
@@ -865,6 +875,106 @@ def run_background(exe, engine, title="", keys=None, max_frames=10, interval_sec
         close_desktop(desktop_handle)
 
 
+def session_request(port, req, timeout=120.0):
+    """Envia um comando JSON ao runner da sessão RDP (127.0.0.1:<port>) e lê a resposta."""
+    with socket.create_connection(("127.0.0.1", int(port)), timeout=float(timeout)) as sk:
+        sk.settimeout(float(timeout))
+        sk.sendall((json.dumps(req) + "\n").encode("utf-8"))
+        buf = b""
+        while not buf.endswith(b"\n"):
+            chunk = sk.recv(65536)
+            if not chunk:
+                break
+            buf += chunk
+    if not buf:
+        raise RuntimeError("runner da sessão RDP fechou a conexão sem resposta")
+    return json.loads(buf.decode("utf-8", "replace"))
+
+
+def run_rdp(out_dir, exe_basename="", title="", keys=None, max_frames=10, interval_sec=2.0,
+            lang="ch", no_translate=None, fallback_vision=False, port=47731, launch_game=False):
+    """Sessão RDP paralela: o runner em 127.0.0.1:<port> captura e tecla dentro da
+    sessão do usuário de QA; o console do usuário não é tocado."""
+    if os.name != "nt":
+        return {"ok": False, "mode": "rdp", "error": "modo rdp só no Windows"}
+    try:
+        pong = session_request(port, {"cmd": "ping"}, timeout=10)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "mode": "rdp",
+                "error": f"runner da sessão RDP não responde em 127.0.0.1:{port} ({exc})"}
+    if not pong.get("ok"):
+        return {"ok": False, "mode": "rdp", "error": f"runner recusou o ping: {pong.get('error')}"}
+    want_exe = os.path.basename(str(exe_basename or "")).lower()
+    want_title = str(title or "").strip().lower()
+    if not want_exe and not want_title:
+        return {"ok": False, "mode": "rdp", "error": "exe do jogo obrigatório no modo rdp"}
+
+    def _game_windows():
+        wins = session_request(port, {"cmd": "windows"}, timeout=30).get("windows") or []
+        out = []
+        for w in wins:
+            exe = str(w.get("exe") or "").lower()
+            if want_exe:
+                if exe != want_exe:
+                    continue
+            elif want_title not in str(w.get("title") or "").lower():
+                continue
+            out.append(w)
+        # a janela do jogo é a maior (diálogos de erro são menores)
+        out.sort(key=lambda w: (w["rect"][2] - w["rect"][0]) * (w["rect"][3] - w["rect"][1]),
+                 reverse=True)
+        return out
+
+    if launch_game and not _game_windows():
+        mine = [p for p in (session_request(port, {"cmd": "procs"}, timeout=30).get("steam") or [])
+                if p.get("session") == pong.get("session")]
+        if not mine:
+            session_request(port, {"cmd": "launch", "what": "steam"}, timeout=30)
+            time.sleep(20)
+        session_request(port, {"cmd": "launch", "what": "game"}, timeout=30)
+    wins = _game_windows()
+    deadline = time.time() + (90 if launch_game else 1)
+    while not wins and time.time() < deadline:
+        time.sleep(1.0)
+        wins = _game_windows()
+    if not wins:
+        return {"ok": False, "mode": "rdp",
+                "error": f"janela do jogo não encontrada na sessão RDP (exe='{exe_basename}', título='{title}')"}
+    os.makedirs(out_dir, exist_ok=True)
+    raw_dir = os.path.join(out_dir, "_raw")
+    os.makedirs(raw_dir, exist_ok=True)
+    keys = list(keys or [])
+    paths = []
+    hwnd = 0
+    for i in range(int(max_frames)):
+        if i > 0 and i - 1 < len(keys) and keys[i - 1]:
+            r = session_request(port, {"cmd": "key", "name": keys[i - 1], "hwnd": hwnd, "gap": 0.4},
+                                timeout=30)
+            if not r.get("ok"):
+                return {"ok": False, "mode": "rdp",
+                        "error": f"tecla {keys[i - 1]} recusada pelo runner: {r.get('error')}"}
+        wins = _game_windows()
+        if not wins:
+            return {"ok": False, "mode": "rdp", "error": "janela do jogo fechou durante a captura"}
+        hwnd = int(wins[0]["hwnd"])
+        session_request(port, {"cmd": "focus", "hwnd": hwnd}, timeout=15)
+        cap = os.path.join(raw_dir, f"capture_{i + 1:03d}.png")
+        r = session_request(port, {"cmd": "capture", "hwnd": hwnd, "window_screen": True,
+                                   "out": os.path.abspath(cap).replace("\\", "/")}, timeout=120)
+        if not r.get("ok"):
+            return {"ok": False, "mode": "rdp", "error": f"captura falhou na sessão RDP: {r.get('error')}"}
+        paths.append(cap)
+        if i + 1 < int(max_frames) and interval_sec > 0:
+            time.sleep(float(interval_sec))
+    report = inspect_images(paths, out_dir, no_translate or set(), lang=lang,
+                            fallback_vision=fallback_vision, max_frames=None)
+    report["mode"] = "rdp"
+    report["hwnd"] = hwnd
+    report["rdpPort"] = int(port)
+    report["keys"] = keys
+    return report
+
+
 # ---- self-test offline (sem abrir jogo, sem GPU) --------------------------- #
 def self_test():
     """Testa todas as regras em frames/dados sintéticos; nada abre o jogo."""
@@ -1016,6 +1126,36 @@ def self_test():
         assert raised, "background sem --launch-game devia ser recusado"
         checks += 1
 
+        # 11. modo rdp: cliente do runner da sessão (resposta e porta fechada)
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        port = srv.getsockname()[1]
+
+        def _fake_runner():
+            try:
+                conn, _ = srv.accept()
+                data = conn.recv(4096)
+                req = json.loads(data.decode("utf-8").strip())
+                conn.sendall((json.dumps({"ok": True, "echo": req.get("cmd")}) + "\n").encode("utf-8"))
+                conn.close()
+            finally:
+                srv.close()
+
+        th = threading.Thread(target=_fake_runner, daemon=True)
+        th.start()
+        assert session_request(port, {"cmd": "ping"}, timeout=5).get("echo") == "ping"
+        th.join(timeout=5)
+        raised = False
+        try:
+            session_request(port, {"cmd": "ping"}, timeout=1.0)
+        except OSError:
+            raised = True
+        assert raised, "session_request devia falhar com o runner fechado"
+        rep = run_rdp(os.path.join(tmp, "rdp"), exe_basename="GuJian.exe", port=port)
+        assert rep.get("ok") is False and rep.get("mode") == "rdp" and "não responde" in rep.get("error", ""), rep
+        checks += 1
+
         return {"ok": True, "checks": checks}
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -1024,7 +1164,9 @@ def self_test():
 # ---- CLI ------------------------------------------------------------------- #
 def _parse_args(argv=None):
     ap = argparse.ArgumentParser(description="Auditoria visual automática do jogo")
-    ap.add_argument("--mode", choices=["folder", "window", "background"], default="folder")
+    ap.add_argument("--mode", choices=["folder", "window", "background", "rdp"], default="folder")
+    ap.add_argument("--rdp-port", type=int, default=47731,
+                    help="porta do runner da sessão RDP (--mode rdp; default 47731)")
     ap.add_argument("--slug", default="")
     ap.add_argument("--project-json", default="", help="caminho do project.json")
     ap.add_argument("--input-dir", default="", help="pasta de PNG/JPG (--mode folder)")
@@ -1112,6 +1254,15 @@ def main(argv=None):
                                 interval_sec=a.interval_sec, lang=a.lang,
                                 no_translate=no_translate,
                                 fallback_vision=a.fallback_vision)
+        elif a.mode == "rdp":
+            exe = resolve_exe(project, a.exe)
+            result = run_rdp(out_dir, exe_basename=os.path.basename(exe) if exe else "",
+                             title=a.title or str(project.get("name") or ""),
+                             keys=keys, max_frames=a.max_frames,
+                             interval_sec=a.interval_sec, lang=a.lang,
+                             no_translate=no_translate,
+                             fallback_vision=a.fallback_vision,
+                             port=a.rdp_port, launch_game=a.launch_game)
         else:
             exe = resolve_exe(project, a.exe)
             result = run_background(

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** AutoLocalize-MCP v0.39.1 — 31 tools (pipeline estruturado + telemetria events.jsonl, patches declarativos, promote_fix, patch_font, project_journal, o gate de release build_nsis_installer, translate_video e a auditoria visual visual_qa_capture). */
+/** AutoLocalize-MCP v0.39.2 — 31 tools (pipeline estruturado + telemetria events.jsonl, patches declarativos, promote_fix, patch_font, project_journal, o gate de release build_nsis_installer, translate_video e a auditoria visual visual_qa_capture). */
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -39,7 +39,7 @@ ensureProjectsRoot();
 fs.mkdirSync(CONFIG.workspaceDir, { recursive: true });
 fs.mkdirSync(CONFIG.translatedDir, { recursive: true });
 
-const server = new McpServer({ name: "AutoLocalize-MCP", version: "0.39.1" });
+const server = new McpServer({ name: "AutoLocalize-MCP", version: "0.39.2" });
 const asText = (r) => ({ content: [{ type: "text", text: JSON.stringify(r, null, 2) }] });
 
 // ---- Projetos isolados (3 tools) ----
@@ -121,12 +121,13 @@ server.tool("translate_video", {
 }, async (a) => asText(toolTranslateVideo(a)));
 // ---- 31ª tool: auditoria visual automática em segundo plano (visual_qa_capture) ----
 server.tool("visual_qa_capture", {
-  mode: z.enum(["folder", "window", "background"]).optional(),
+  mode: z.enum(["folder", "window", "background", "rdp"]).optional(),
   projectSlug: z.string().optional(),
   inputDir: z.string().optional(),
   exePath: z.string().optional(),
   lang: z.string().optional(),
   launchGame: z.boolean().optional(),
+  rdpPort: z.number().int().min(1).max(65535).optional(),
   maxFrames: z.number().optional(),
   intervalSec: z.number().optional(),
   keys: z.array(z.string()).optional(),
