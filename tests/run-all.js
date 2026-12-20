@@ -3494,7 +3494,7 @@ makeNsisFixture();
   assert(/inpaintEngine: z\.enum\(\["band", "lama", "propainter"\]\)/.test(fonte),
     "schema de translate_video sem band/lama/propainter");
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  assert.strictEqual(pkg.version, "0.38.0", pkg.version);
+  assert.strictEqual(pkg.version, "0.39.0", pkg.version);
   assert(/block_start/.test(pyVideo) && /block_end/.test(pyVideo),
     "band_cues sem corte no fim real do bloco (fade antecipado sobre texto antigo)");
   assert(/def validate_band_coverage\(/.test(pyVideo)
@@ -3541,7 +3541,7 @@ makeNsisFixture();
   assert(/def source_lang_of\(/.test(pyVideo) && /--source-lang", idioma/.test(pyVideo),
     "traducao do video sem conversao do idioma do OCR (ch -> zh): legenda automatica ficaria no original");
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  assert.strictEqual(pkg.version, "0.38.0", pkg.version);
+  assert.strictEqual(pkg.version, "0.39.0", pkg.version);
   ok("translate_video: zero resquício da legenda original fora da tarja nos frames de transição/fade");
 }
 
@@ -3594,7 +3594,7 @@ makeNsisFixture();
   const out = JSON.parse((r2.stdout || "").trim().split("\n").pop());
   assert(out.ok === false && /launch-game/.test(out.error), JSON.stringify(out));
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  assert.strictEqual(pkg.version, "0.38.0", pkg.version);
+  assert.strictEqual(pkg.version, "0.39.0", pkg.version);
   ok("visual_qa_capture: 31ª tool registrada, validação/segurança e self-test offline das 7 regras");
 }
 
@@ -3642,6 +3642,89 @@ makeNsisFixture();
   ok("HUD nos fluxos Python: progress_tracker dispara progress_hud.py, limpa lock órfão e grava erro de spawn");
 }
 
-const TOTAL = 111;
+// 112. HUD Pausar/Continuar (controle pause/resume), continuar_traducao.bat
+// automático por projeto (createProject/Progress) e launcher continue_batch.py.
+{
+  const { spawn, spawnSync } = await import("node:child_process");
+  const trackerMod = await import("../src/progress-tracker.js");
+  const pm = await import("../src/project-manager.js");
+  const py = [path.join(root, "tools", "env", "Scripts", "python.exe"),
+    path.join(root, "tools", "env", "bin", "python")].find((c) => fs.existsSync(c))
+    || (process.platform === "win32" ? "python" : "python3");
+  const env = { ...process.env, AUTOLOCALIZE_NO_HUD: "1", PYTHONIOENCODING: "utf-8" };
+  const hudSrc = fs.readFileSync(path.join(root, "scripts", "progress_hud.py"), "utf8");
+  for (const marker of ["_toggle_pause", "Pausar", "Continuar", "control.json", '"paused"', "canPause"]) {
+    assert(hudSrc.includes(marker), `progress_hud.py sem ${marker}`);
+  }
+  const trackSrc = fs.readFileSync(path.join(root, "scripts", "progress_tracker.py"), "utf8");
+  for (const marker of ["_wait_if_paused", "canPause", "ensure_continue_bat", "control.json"]) {
+    assert(trackSrc.includes(marker), `progress_tracker.py sem ${marker}`);
+  }
+  const dir = path.join(root, "temp", "test-continue");
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  const dummy = path.join(dir, "progress.json");
+  fs.writeFileSync(dummy, JSON.stringify({ status: "running", pid: process.pid, updatedAt: new Date().toISOString() }), "utf8");
+  const pyChecks = [
+    [path.join(root, "scripts", "progress_tracker.py"), "--selftest", 17],
+    [path.join(root, "scripts", "continue_batch.py"), "--selftest", 7],
+    [path.join(root, "scripts", "progress_hud.py"), "--progress-file", dummy, "--selftest", 15],
+  ];
+  for (const [script, ...args] of pyChecks) {
+    const thr = args.pop();
+    const r = spawnSync(py, [script, ...args], { encoding: "utf8", env });
+    assert.strictEqual(r.status, 0, `${path.basename(script)}: ${r.stderr || r.stdout}`);
+    const doc = JSON.parse((r.stdout || "").trim().split("\n").pop());
+    assert(doc.ok === true && doc.checks >= thr, `${path.basename(script)}: ${JSON.stringify(doc)}`);
+  }
+  // pausa/continua no tracker JS: processo filho lê o status durante a pausa e
+  // grava `resume` depois; o tick atual só termina quando a pausa acaba.
+  const pfile = path.join(dir, "tracker-progress.json");
+  const cfile = `${pfile}.control.json`;
+  const capture = path.join(dir, "capture.txt");
+  const helper = [
+    'const fs = require("fs");',
+    `setTimeout(() => { try { const d = JSON.parse(fs.readFileSync(${JSON.stringify(pfile)}, "utf8")); fs.appendFileSync(${JSON.stringify(capture)}, d.status + "\\n"); } catch (e) {} }, 250);`,
+    `setTimeout(() => { try { fs.writeFileSync(${JSON.stringify(cfile)}, JSON.stringify({ action: "resume" })); } catch (e) {} }, 750);`,
+  ].join("\n");
+  const tr = trackerMod.createProgressTracker({ progressFile: pfile, taskType: "text_batch", title: "Pausa", total: 2 });
+  fs.writeFileSync(cfile, JSON.stringify({ action: "pause" }), "utf8");
+  const child = spawn(process.execPath, ["-e", helper], { stdio: "ignore" });
+  tr.tick({ current: 1 });
+  const st = trackerMod.readProgress(pfile);
+  assert(st.status === "running" && st.current === 1 && st.canPause === true, JSON.stringify(st));
+  assert(!fs.existsSync(cfile), "controle de pausa deve sumir ao retomar");
+  await new Promise((res) => child.on("exit", res));
+  const seen = fs.existsSync(capture) ? fs.readFileSync(capture, "utf8") : "";
+  assert(seen.includes("paused"), `lote nao ficou pausado durante o controle: ${seen}`);
+  assert.strictEqual(trackerMod.progressHealth({ status: "paused", pid: process.pid, updatedAt: new Date().toISOString() }).state, "paused");
+  assert.strictEqual(trackerMod.progressHealth({ status: "paused", pid: 999999, updatedAt: new Date().toISOString() }).state, "dead");
+  tr.finish();
+  // .bat criado automaticamente no projeto + launcher executa o continue.json.
+  const slug = `test-continue-${process.pid}`;
+  fs.rmSync(path.join(root, "projects", slug), { recursive: true, force: true });
+  pm.createProject({ name: "Continuar", slug, activate: false });
+  const projDir = path.join(root, "projects", slug);
+  const bat = path.join(projDir, "continuar_traducao.bat");
+  assert(fs.existsSync(bat), "createProject deve criar continuar_traducao.bat");
+  const batTxt = fs.readFileSync(bat, "utf8");
+  assert(batTxt.includes("continue_batch.py") && batTxt.includes(slug) && batTxt.includes("%~dp0"), batTxt);
+  fs.writeFileSync(path.join(projDir, "continue.json"), JSON.stringify({
+    title: "Teste", command: ["{python}", "-c", "print('ok-lote')"],
+  }), "utf8");
+  const run = spawnSync(py, [path.join(root, "scripts", "continue_batch.py"), slug], { encoding: "utf8", env });
+  assert.strictEqual(run.status, 0, `${run.stderr || run.stdout}`);
+  assert(/ok-lote/.test(run.stdout || ""), run.stdout);
+  const pf2 = path.join(projDir, "logs", "progress.json");
+  fs.writeFileSync(pf2, JSON.stringify({ status: "running", pid: process.pid }), "utf8");
+  const run2 = spawnSync(py, [path.join(root, "scripts", "continue_batch.py"), slug, "--dry"], { encoding: "utf8", env });
+  assert.strictEqual(run2.status, 0, `${run2.stderr || run2.stdout}`);
+  assert(/ja esta ativo/.test(run2.stdout || ""), run2.stdout);
+  fs.rmSync(projDir, { recursive: true, force: true });
+  fs.rmSync(dir, { recursive: true, force: true });
+  ok("HUD Pausar/Continuar: controle pause/resume, health paused, continuar_traducao.bat automático e launcher");
+}
+
+const TOTAL = 112;
 assert.strictEqual(pass, TOTAL, `esperava ${TOTAL} testes, rodei ${pass}`);
 console.log(`\n${pass}/${TOTAL} testes passaram.`);

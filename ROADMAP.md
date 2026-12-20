@@ -5,7 +5,26 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.38.0 · 31 tools · 111/111 testes**.
+> Atual: **v0.39.0 · 31 tools · 112/112 testes**.
+
+## ✅ HUD com Pausar/Continuar + `continuar_traducao.bat` automático por projeto (v0.39.0, 31 tools, 112 testes)
+
+Lote longo agora pausa e retoma sem pedir ao agente. O botão **Pausar/Continuar**
+do HUD grava `{"action": "pause"|"resume"}` em `<progress>.control.json`; os
+trackers JS (`src/progress-tracker.js`) e Python (`scripts/progress_tracker.py`)
+marcam `canPause: true`, terminam o item atual, gravam `status: "paused"` e
+seguem só no `resume` (tempo pausado não entra em itens/min/ETA; `health()` e
+`progressHealth()` conhecem `paused` e pausado não fecha a janela). Cada projeto
+ganha `projects/<slug>/continuar_traducao.bat` automaticamente (`createProject` e
+lotes com `projectSlug`), apontando para `scripts/continue_batch.py <slug>`: ele
+lê `projects/<slug>/continue.json` (`command`, `title`, `cwd`; tokens `{python}`,
+`{root}`, `{slug}`, `{project}`), não deixa dois lotes vivos no mesmo projeto,
+limpa pausa/lock órfãos (ex.: depois de desligar o PC) e roda o comando. No
+Gujian, `continue.json` chama `temp/gujian/run_mt_hy_all.py` (loop sem bash,
+mesmos marcadores `=== START`/`=== END`/`ALL DONE`, retomada por `src` já em
+`pt_all_mt.jsonl`). Teste 112 cobre controle pause/resume (Python com thread,
+JS com processo filho), health `paused`, criação do `.bat` e launcher real;
+`npm test` 112/112. A janela em si não foi vista visualmente pelo agente.
 
 ## ✅ HUD também em fluxo Python — `progress_tracker.py` abre a janela (v0.38.0, 31 tools, 111 testes)
 

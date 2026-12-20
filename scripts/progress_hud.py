@@ -15,6 +15,11 @@ Uso:
 Fecha sozinho 8 s depois de `status` virar `completed`/`error`, a menos que
 "Manter aberto" esteja marcado. "Sempre no topo" é o default (toggle na janela).
 
+Botão **Pausar/Continuar** (v0.39.0): a janela grava `{"action": "pause"}` ou
+`{"action": "resume"}` em `<progress>.control.json`; o lote (com `canPause: true`
+no `progress.json`) entra em `status: "paused"` após o item atual e só segue
+quando vê `resume`. Pausado não conta como parado e não fecha a janela.
+
 Lote que morre não deixa a janela pendurada: se o `pid` que escreve o arquivo
 não existe mais, ou se o `updatedAt` parou de avançar por mais de
 `--stall-seconds` (env `AUTOLOCALIZE_HUD_STALL`, default 300 s), a janela mostra
@@ -112,9 +117,13 @@ def health(state, stall_seconds=STALL_SECONDS):
         return {"state": "missing", "detail": "sem arquivo de progresso", "age": None}
     status = str(state.get("status") or "running")
     age = state_age(state)
+    pid = int(state.get("pid") or 0)
+    if status == "paused":
+        if pid and not pid_alive(pid):
+            return {"state": "dead", "pid": pid, "age": age, "detail": f"processo {pid} encerrou"}
+        return {"state": "paused", "pid": pid, "age": age, "detail": ""}
     if status in ("completed", "error"):
         return {"state": "done", "status": status, "detail": "", "age": age}
-    pid = int(state.get("pid") or 0)
     if pid and not pid_alive(pid):
         return {"state": "dead", "pid": pid, "age": age, "detail": f"processo {pid} encerrou"}
     limit = max(1.0, float(stall_seconds or STALL_SECONDS))
@@ -123,10 +132,28 @@ def health(state, stall_seconds=STALL_SECONDS):
     return {"state": "running", "pid": pid, "age": age, "detail": ""}
 
 
+def control_path(progress_file):
+    """Arquivo HUD -> lote (`pause`/`resume`)."""
+    return (str(progress_file) + ".control.json") if progress_file else ""
+
+
+def write_control(progress_file, action):
+    if not progress_file:
+        return False
+    try:
+        tmp = control_path(progress_file) + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump({"action": str(action or ""), "at": now_iso()}, fh)
+        os.replace(tmp, control_path(progress_file))
+        return True
+    except Exception:
+        return False
+
+
 def mark_failed(path, detail):
     """Grava `status: error` no arquivo quando o processo do lote morreu."""
     doc = read_state(path)
-    if not doc or str(doc.get("status") or "running") != "running":
+    if not doc or str(doc.get("status") or "running") not in ("running", "paused"):
         return False
     doc.update({
         "status": "error",
@@ -224,6 +251,7 @@ def summarize(state, stall_seconds=STALL_SECONDS):
         "previewSource": state.get("previewSource"),
         "previewTarget": state.get("previewTarget"),
         "previewImagePath": state.get("previewImagePath"),
+        "canPause": bool(state.get("canPause")),
         "health": health(state, stall_seconds),
     }
 
@@ -238,6 +266,7 @@ class ProgressHud:
         self.stall_seconds = stall_seconds
         self.state = read_state(progress_file) or {}
         self.close_at = None
+        self._pending = ""
         self._finalized = False
         self._thumb_key = None
         self._thumb_ref = None
@@ -319,6 +348,12 @@ class ProgressHud:
                                    activebackground=BG, activeforeground=FG, selectcolor=PANEL,
                                    bd=0, highlightthickness=0, font=("Segoe UI", 8))
         self.top_btn.pack(side="right", padx=(0, 8))
+        from tkinter import Button
+        self.pause_btn = Button(footer, text="Pausar", command=self._toggle_pause,
+                                bg=BORDER, fg=FG, activebackground=PANEL, activeforeground=FG,
+                                disabledforeground=MUTED, bd=0, highlightthickness=0, relief="flat",
+                                font=("Segoe UI", 9, "bold"), padx=12, pady=3, cursor="hand2")
+        self.pause_btn.pack(side="right", padx=(0, 8))
 
         root.attributes("-topmost", True)
         root.update_idletasks()
@@ -333,6 +368,19 @@ class ProgressHud:
             self.root.attributes("-topmost", bool(self.topmost_var.get()))
         except Exception:
             pass
+
+    def _toggle_pause(self):
+        """Pausar/Continuar: grava o pedido em `<progress>.control.json`."""
+        doc = health(self.state or {}, self.stall_seconds)
+        if doc["state"] == "paused":
+            action = "resume"
+        elif doc["state"] == "running":
+            action = "pause"
+        else:
+            return
+        if write_control(self.path, action):
+            self._pending = action
+            self._render()
 
     # ---------- loop ----------
     def _poll(self):
@@ -385,9 +433,26 @@ class ProgressHud:
         self._render_preview(state)
 
         doc = health(state, self.stall_seconds)
+        can_pause = bool(state.get("canPause")) or status == "paused"
+        if self._pending:
+            acked = ((self._pending == "pause" and status == "paused")
+                     or (self._pending == "resume" and status == "running"))
+            if acked or doc["state"] in ("dead", "done") or not can_pause:
+                self._pending = ""
+        if not can_pause:
+            self.pause_btn.configure(text="Pausar", state="disabled", bg=PANEL, fg=MUTED, cursor="")
+        elif self._pending == "pause":
+            self.pause_btn.configure(text="Pausando…", state="disabled", bg=PANEL, fg=MUTED, cursor="")
+        elif self._pending == "resume":
+            self.pause_btn.configure(text="Continuando…", state="disabled", bg=PANEL, fg=MUTED, cursor="")
+        elif status == "paused":
+            self.pause_btn.configure(text="Continuar", state="normal", bg=ACCENT, fg="#0d1117", cursor="hand2")
+        else:
+            self.pause_btn.configure(text="Pausar", state="normal", bg=BORDER, fg=FG, cursor="hand2")
+
         if doc["state"] == "done":
             self.status_label.configure(
-                text=("Concluído — fechando em 8 s" if status == "completed" else "Erro — fechando em 8 s"),
+                text=("Concluído — fecha em 8 s" if status == "completed" else "Erro — fecha em 8 s"),
                 fg=ERR if status == "error" else ACCENT)
             self.task_label.configure(text=status.upper(), fg=ERR if status == "error" else ACCENT)
             if self.close_at is None:
@@ -397,17 +462,20 @@ class ProgressHud:
                 self._finalized = True
                 mark_failed(self.path, doc.get("detail"))
             self.stage_label.configure(text=clip(f"Sem lote vivo · {doc.get('detail')}", 90), fg=ERR)
-            self.status_label.configure(
-                text=f"Lote interrompido — {doc.get('detail')} — fechando em 8 s", fg=ERR)
+            self.status_label.configure(text="Interrompido — fecha em 8 s", fg=ERR)
             self.task_label.configure(text="ERRO", fg=ERR)
             if self.close_at is None:
                 self.close_at = time.monotonic() + CLOSE_AFTER_SEC
         elif doc["state"] == "stalled":
             self.status_label.configure(
-                text=f"Sem progresso há {int(doc.get('age') or 0)} s — fechando em 8 s", fg=WARN)
+                text=f"Sem progresso há {int(doc.get('age') or 0)} s — fecha em 8 s", fg=WARN)
             self.task_label.configure(text="PARADO", fg=WARN)
             if self.close_at is None:
                 self.close_at = time.monotonic() + CLOSE_AFTER_SEC
+        elif doc["state"] == "paused":
+            self.status_label.configure(text="Pausado — use Continuar", fg=WARN)
+            self.task_label.configure(text="PAUSADO", fg=WARN)
+            self.close_at = None
         else:
             self.status_label.configure(text="Atualiza a cada 300 ms", fg=MUTED)
             self.task_label.configure(fg=MUTED)
@@ -499,6 +567,20 @@ def selftest(progress_file=""):
     checks.append(("health pid morto", health({"status": "running", "pid": 999999, "updatedAt": now_iso()}, 60)["state"] == "dead"))
     checks.append(("health parado", health({"status": "running", "pid": os.getpid(), "updatedAt": "2020-01-01T00:00:00.000Z"}, 60)["state"] == "stalled"))
     checks.append(("health concluído", health({"status": "completed", "pid": 999999}, 60)["state"] == "done"))
+    checks.append(("health pausado", health({"status": "paused", "pid": os.getpid(), "updatedAt": "2020-01-01T00:00:00.000Z"}, 60)["state"] == "paused"))
+    checks.append(("health pausado pid morto", health({"status": "paused", "pid": 999999, "updatedAt": now_iso()}, 60)["state"] == "dead"))
+    import tempfile
+    fd, tmpc = tempfile.mkstemp(suffix=".json")
+    os.close(fd)
+    os.remove(tmpc)
+    try:
+        wrote = write_control(tmpc, "pause")
+        ctl = read_state(control_path(tmpc)) or {}
+        checks.append(("controle pause gravado", wrote and ctl.get("action") == "pause"))
+    finally:
+        for f in (control_path(tmpc), control_path(tmpc) + ".tmp"):
+            if os.path.exists(f):
+                os.remove(f)
     if progress_file and os.path.exists(progress_file):
         checks.append(("arquivo legível", read_state(progress_file) is not None))
     failed = [name for name, good in checks if not good]

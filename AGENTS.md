@@ -969,6 +969,25 @@ também abre `scripts/progress_hud.py` destacado, com o mesmo lock
 (grava em `<progress>.hud.log`). `AUTOLOCALIZE_NO_HUD=1` continua desligando só a
 janela.
 
+**Pausar/Continuar e `.bat` do projeto (v0.39.0).** O HUD tem o botão
+Pausar/Continuar, que grava `{"action": "pause"|"resume"}` em
+`<progress>.control.json` (atômico). O tracker (JS e Python) escreve
+`canPause: true`; ao ver `pause`, termina o item atual, grava
+`status: "paused"`/`stage: "Pausado — aguarde Continuar no HUD"`, fica em laço
+atualizando `updatedAt` e só volta a `running` no `resume` (tempo pausado sai de
+itens/min/ETA; `control.json` é removido ao retomar e no início de cada lote).
+`health()`/`progressHealth()` classificam `paused` (PID vivo) como `paused`, não
+`stalled`; `dead` continua fechando em erro. `AUTOLOCALIZE_NO_HUD` não afeta a
+pausa. Todo projeto criado por `createProject` e todo lote com `projectSlug`
+ganha `projects/<slug>/continuar_traducao.bat`, que chama
+`scripts/continue_batch.py <slug>` (python do venv ou `python` do PATH). O
+launcher lê `projects/<slug>/continue.json`
+(`{"title", "command": [...] | "...", "cwd"}`; tokens `{python}`, `{root}`,
+`{slug}`, `{project}`), recusa iniciar se já há lote com PID vivo no
+`progress.json` (só garante o HUD), remove `control.json`/lock `.hud.pid`
+órfãos e executa o comando no console; `--dry` mostra o comando resolvido e
+`--selftest` não abre nada. No Gujian: `continue.json` → `temp/gujian/run_mt_hy_all.py`.
+
 **Lote vivo (v0.31.0).** O `progress.json` leva `pid` (quem escreve) e a janela
 não depende de o lote terminar para fechar:
 

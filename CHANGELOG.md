@@ -6,6 +6,26 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.39.0:** **HUD com Pausar/Continuar + `continuar_traducao.bat` automático por
+projeto.** Lote longo pode ser pausado pelo botão do HUD e retomado depois de um
+imprevisto ou de desligar o PC sem pedir ao agente. `scripts/progress_hud.py`
+ganha o botão Pausar/Continuar, que grava `{"action": "pause"|"resume"}` em
+`<progress>.control.json`; `health()` reconhece `paused` (PID vivo) e não conta
+pausa como parado nem fecha a janela. `scripts/progress_tracker.py` e
+`src/progress-tracker.js` marcam `canPause: true`, removem controle velho no
+início do lote, terminam o item atual, gravam `status: "paused"` e só retomam no
+`resume` (tempo pausado fica fora de itens/min/ETA; `progressHealth()` do JS
+também conhece `paused`). `createProject` e todo tracker com `projectSlug` criam
+`projects/<slug>/continuar_traducao.bat` (idempotente), que chama o novo
+`scripts/continue_batch.py <slug>`: lê `projects/<slug>/continue.json`
+(`command`, `title`, `cwd`; tokens `{python}`, `{root}`, `{slug}`, `{project}`),
+recusa segundo lote com PID vivo no mesmo projeto (só garante o HUD), limpa
+pausa/lock órfãos e roda o comando no console. No Gujian, `continue.json` chama o
+novo `temp/gujian/run_mt_hy_all.py` (loop sem bash, mesmos marcadores de log) e o
+`.bat` foi gerado. Teste 112 novo (selftests Python, filho Node para o
+`resume`, `health paused`, `.bat` e launcher reais); `npm test` 112/112. A janela
+do HUD não foi vista visualmente pelo agente.
+
 **v0.38.0:** **HUD também em fluxo Python — `progress_tracker.py` abre a janela.**
 O lote em massa `hy-mt1.5` (`temp/gujian/mt_hy.py`) roda por script direto, sem
 passar pelas tools do MCP, e por isso não abria o HUD (não havia

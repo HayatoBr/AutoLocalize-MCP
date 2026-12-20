@@ -4,7 +4,7 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-**Versão:** v0.38.0 · **31 tools MCP** · **111 testes** — os mesmos valores de
+**Versão:** v0.39.0 · **31 tools MCP** · **112 testes** — os mesmos valores de
 `package.json` e `STATUS.md`.
 
 - **31 tools MCP** (stdio) e **111 testes** locais que rodam **sem GPU**.
@@ -952,8 +952,19 @@ qualquer fluxo Python que use o tracker (texturas e scripts de lote, como a MT
 `progress.json.hud.pid`; lock com PID morto é órfão e sai do caminho; falha de
 spawn vai para `<progress>.hud.log` em vez de sumir.
 - **Quem lê**: `scripts/progress_hud.py` (tkinter + ttk, 540×360, canto
-inferior direito, tema escuro, `Sempre no topo` e `Manter aberto`), a cada
-300 ms. Ao ver `status: completed|error` mostra o resumo e fecha em 8 s.
+  inferior direito, tema escuro, `Sempre no topo` e `Manter aberto`), a cada
+  300 ms. Ao ver `status: completed|error` mostra o resumo e fecha em 8 s.
+- **Pausar/Continuar e `continuar_traducao.bat` (v0.39.0)**: o botão grava
+  `{"action": "pause"|"resume"}` em `progress.json.control.json`; o tracker
+  (JS e Python, `canPause: true`) termina o item atual, grava `status: "paused"`
+  e espera o `resume` (pausado não conta como parado e a janela não fecha). Para
+  retomar depois de desligar o PC, execute `projects/<slug>/continuar_traducao.bat`
+  (criado automaticamente em `createProject` e em todo lote com `projectSlug`):
+  ele chama `scripts/continue_batch.py <slug>`, que lê `projects/<slug>/continue.json`
+  (`command`, `title`, `cwd`; tokens `{python}`, `{root}`, `{slug}`, `{project}`),
+  recusa iniciar um segundo lote vivo no mesmo projeto, limpa pausa/lock órfãos
+  e roda o comando no console. Exemplo (Gujian): `command: ["{python}", "-X",
+  "utf8", "{root}/temp/gujian/run_mt_hy_all.py"]`.
 - **Janela única**: lock `progress.json.hud.pid` com PID; o HUD remove o lock ao
 sair. Sem `tools/env`, cai para `pythonw` do PATH.
 - **Headless/diagnóstico**: `python scripts/progress_hud.py --progress-file <f>
@@ -986,7 +997,7 @@ sair. Sem `tools/env`, cai para `pythonw` do PATH.
 
 ## Testes
 
-`npm test` roda **111 testes** sem GPU, sem ComfyUI ativo e sem rede. Cobrem:
+`npm test` roda **112 testes** sem GPU, sem ComfyUI ativo e sem rede. Cobrem:
 estrutura/metadados de projeto, `init_project`/`select_project`/`list_projects`,
 isolamento total entre dois projetos, `detect_engine` registrando `project.json`,
 `validate_patch` alimentando `05_review/`, memória de tradução (sha1 e chave
@@ -1085,6 +1096,14 @@ PID morto removido, `pythonw.exe`/`python.exe` do venv, spawn destacado com
 stdio fechado) e grava falha de spawn em `<progress>.hud.log`. Nenhum teste abre
 janela: o selftest usa `spawn` falso.
 
+**v0.39.0** adiciona (112): HUD Pausar/Continuar — o botão grava
+`progress.json.control.json` (`pause`/`resume`), o tracker JS/Python entra em
+`status: "paused"` após o item atual e retoma no `resume` (o `health()` conhece
+`paused`; pausado não fecha a janela), e `createProject`/`Progress`/tracker JS
+geram `projects/<slug>/continuar_traducao.bat`; `scripts/continue_batch.py` lê
+`continue.json`, recusa segundo lote vivo e limpa estado órfão. Teste sem janela
+(selftest Python, filho Node para o `resume` e launcher real).
+
 ## Manutenção da documentação
 
 Regra permanente do projeto: **todo passo atualiza os quatro arquivos juntos** —
@@ -1105,6 +1124,7 @@ engines/<engine>/    camada por engine (patches.engine.jsonl, qa_rules.json,
                      CAPABILITIES.md)
 src/                 tools MCP (index.js) + lógica (logger.js, patcher.js, promote.js, ...)
 scripts/             extratores/patchers Unity (Python) + project_paths.py
+  continue_batch.py          launcher do continuar_traducao.bat (continue.json)
   unity-locate-surfaces.py   descoberta de superfícies (TextAsset + MonoBehaviour)
   monobehaviour_table.py     parser/patch de tabela chave→idioma (UITable)
   textasset_structured.py    identidades + campos de TextAsset (xml/json/csv)

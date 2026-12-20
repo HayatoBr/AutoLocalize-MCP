@@ -18,6 +18,7 @@ import math
 import os
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -34,6 +35,75 @@ def progress_path(slug=None):
     if slug:
         return os.path.join(ROOT, "projects", str(slug), "logs", "progress.json")
     return LEGACY_FILE
+
+
+CONTINUE_BAT_NAME = "continuar_traducao.bat"
+
+
+def continue_bat_path(slug, base_dir=None):
+    base = base_dir or os.path.join(ROOT, "projects", str(slug))
+    return os.path.join(base, CONTINUE_BAT_NAME)
+
+
+def continue_bat_content(slug):
+    """Conteúdo do .bat que abre o lote do projeto (launcher Python, sem bash)."""
+    return (
+        "@echo off\r\n"
+        "setlocal\r\n"
+        "chcp 65001 >nul\r\n"
+        "rem AutoLocalize-MCP: gerado automaticamente. Inicia/retoma o lote do projeto.\r\n"
+        "title Continuar traducao - %s\r\n"
+        "cd /d \"%%~dp0..\\..\"\r\n"
+        "set \"PY=%%~dp0..\\..\\tools\\env\\Scripts\\python.exe\"\r\n"
+        "if not exist \"%%PY%%\" set \"PY=python\"\r\n"
+        "\"%%PY%%\" -X utf8 \"%%~dp0..\\..\\scripts\\continue_batch.py\" %s\r\n"
+        "echo.\r\n"
+        "echo Lote encerrado. Feche esta janela ou execute de novo para continuar.\r\n"
+        "pause\r\n" % (slug, slug)
+    )
+
+
+def ensure_continue_bat(slug, base_dir=None):
+    """Cria `<projeto>/continuar_traducao.bat` (idempotente); devolve o caminho."""
+    slug = str(slug or "").strip()
+    if not slug:
+        return ""
+    base = base_dir or os.path.join(ROOT, "projects", slug)
+    if base_dir is None and not os.path.isdir(base):
+        return ""
+    try:
+        os.makedirs(base, exist_ok=True)
+        path = continue_bat_path(slug, base)
+        if not os.path.exists(path):
+            with open(path, "w", encoding="utf-8", newline="") as fh:
+                fh.write(continue_bat_content(slug))
+        return path
+    except Exception:
+        return ""
+
+
+def control_path(progress_path):
+    """Arquivo HUD -> lote (`{"action": "pause"|"resume"}`)."""
+    return (str(progress_path) + ".control.json") if progress_path else ""
+
+
+def read_control(progress_path):
+    try:
+        with open(control_path(progress_path), encoding="utf-8") as fh:
+            doc = json.load(fh)
+        return doc if isinstance(doc, dict) else None
+    except Exception:
+        return None
+
+
+def write_control(progress_path, action):
+    if not progress_path:
+        return False
+    try:
+        atomic_write(control_path(progress_path), {"action": str(action or ""), "at": now_iso()})
+        return True
+    except Exception:
+        return False
 
 
 def hud_disabled():
@@ -214,9 +284,12 @@ class Progress:
     def __init__(self, path=None, task_type="texture_batch", slug="", title="",
                  stage="", model="ComfyUI / LaMa", total=0):
         self.path = path or ""
+        self.slug = str(slug or "")
+        self.paused_seconds = 0.0
         self.started = datetime.now(timezone.utc).timestamp()
         self.state = {
             "active": True,
+            "canPause": True,
             "pid": os.getpid(),
             "taskType": task_type,
             "projectSlug": slug or "",
@@ -237,15 +310,59 @@ class Progress:
             "updatedAt": now_iso(),
             "status": "running",
         }
-        self._flush()
+        self._clear_control()  # pausa velha de um lote anterior não vale para este
+        self._write_state()
         self.hud = ensure_hud(self.path) if self.path else {"started": False, "reason": "sem-arquivo-de-progresso"}
+        if self.slug:
+            ensure_continue_bat(self.slug)
         if self.path:
             atexit.register(self._finalize_on_exit)
+
+    def _write_state(self):
+        if self.path:
+            try:
+                atomic_write(self.path, self.state)
+            except Exception:
+                pass  # progresso é acessório: nunca derruba o lote
+
+    def _clear_control(self):
+        if not self.path:
+            return
+        try:
+            os.remove(control_path(self.path))
+        except OSError:
+            pass
+
+    def _wait_if_paused(self):
+        """Segura o lote em `paused` até o HUD gravar `resume` no controle."""
+        if not self.path or self.state.get("status") != "running":
+            return False
+        ctl = read_control(self.path)
+        if not ctl or ctl.get("action") != "pause":
+            return False
+        prev_stage = self.state.get("stage") or ""
+        t0 = datetime.now(timezone.utc).timestamp()
+        self.state.update({"status": "paused", "stage": "Pausado — aguarde Continuar no HUD"})
+        self.state["updatedAt"] = now_iso()
+        self._write_state()
+        while True:
+            time.sleep(0.25)
+            ctl = read_control(self.path)
+            if not ctl or ctl.get("action") in ("resume", "run"):
+                break
+            self.state["updatedAt"] = now_iso()
+            self._write_state()
+        self.paused_seconds += max(0.0, datetime.now(timezone.utc).timestamp() - t0)
+        self._clear_control()
+        self.state.update({"status": "running", "stage": prev_stage})
+        self.state["updatedAt"] = now_iso()
+        self._write_state()
+        return True
 
     def _finalize_on_exit(self):
         """Processo morre no meio: o arquivo não pode ficar "running" para sempre."""
         try:
-            if self.state.get("status") != "running":
+            if self.state.get("status") not in ("running", "paused"):
                 return
             self.state.update({
                 "status": "error",
@@ -253,7 +370,8 @@ class Progress:
                 "stage": "Erro: o processo encerrou sem concluir o lote",
                 "errors": int(self.state.get("errors") or 0) + 1,
             })
-            atomic_write(self.path, self.state)
+            self._write_state()
+            self._clear_control()
         except Exception:
             pass
 
@@ -263,18 +381,15 @@ class Progress:
 
     def _flush(self, **changes):
         self.state.update(changes)
-        elapsed = max(0.0, datetime.now(timezone.utc).timestamp() - self.started)
+        elapsed = max(0.0, datetime.now(timezone.utc).timestamp() - self.started - self.paused_seconds)
         completed = self.state.get("status") == "completed"
         self.state["percent"] = 100.0 if completed else percent(self.state.get("current"), self.state.get("total"))
         self.state["itemsPerMin"] = items_per_min(self.state.get("current"), elapsed)
         self.state["etaSeconds"] = 0 if completed else eta_seconds(
             self.state.get("current"), self.state.get("total"), elapsed)
         self.state["updatedAt"] = now_iso()
-        if self.path:
-            try:
-                atomic_write(self.path, self.state)
-            except Exception:
-                pass  # progresso é acessório: nunca derruba o lote
+        self._write_state()
+        self._wait_if_paused()
         return dict(self.state)
 
     def stage(self, stage, model=None, **extra):
@@ -336,6 +451,42 @@ def selftest():
         p.complete()
         doc = read_progress(tmp)
         checks.append(("complete 100", doc and doc["percent"] == 100.0 and doc["active"] is False))
+        # pausa/continua pelo arquivo de controle (HUD -> lote), com thread.
+        import threading
+        p2 = Progress(tmp, task_type="text_batch", total=5, title="pausa")
+        p2.tick(current=1)
+        write_control(tmp, "pause")
+        th = threading.Thread(target=lambda: p2.tick(current=2))
+        th.start()
+        paused_doc = None
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            d = read_progress(tmp)
+            if d and d.get("status") == "paused":
+                paused_doc = d
+                break
+            time.sleep(0.05)
+        checks.append(("pausa reconhecida", bool(paused_doc and paused_doc.get("canPause") is True
+                                                  and paused_doc.get("current") == 2)))
+        write_control(tmp, "resume")
+        th.join(timeout=5)
+        after = read_progress(tmp)
+        checks.append(("retoma apos continuar", bool(after and after.get("status") == "running"
+                                                      and after.get("current") == 2)))
+        checks.append(("controle removido ao retomar", not os.path.exists(control_path(tmp))))
+        p2.complete()
+        # .bat do projeto criado/atualizado (em pasta temporaria).
+        import tempfile as _tf
+        bat_dir = _tf.mkdtemp(prefix="bat-test-")
+        try:
+            bat = ensure_continue_bat("demo", base_dir=bat_dir)
+            txt = open(bat, encoding="utf-8").read() if bat and os.path.exists(bat) else ""
+            checks.append(("continuar_traducao.bat criado", bool(bat) and "continue_batch.py" in txt
+                           and "%~dp0" in txt and "demo" in txt))
+            checks.append(("bat idempotente", ensure_continue_bat("demo", base_dir=bat_dir) == bat))
+        finally:
+            import shutil
+            shutil.rmtree(bat_dir, ignore_errors=True)
         # ensure_hud com spawn falso: abre uma vez, grava o lock, respeita lock vivo
         # e remove lock de PID morto. Sem janela de verdade.
         class _Fake:

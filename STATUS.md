@@ -1,6 +1,6 @@
 # AutoLocalize-MCP — STATUS
 
-**Versão:** 0.38.0 · **Tools MCP:** 31 · **Testes:** 111/111 (`npm test`, sem GPU)
+**Versão:** 0.39.0 · **Tools MCP:** 31 · **Testes:** 112/112 (`npm test`, sem GPU)
 
 > Histórico detalhado por versão/validação: `CHANGELOG.md`.
 > Capacidades vigentes: `core/CAPABILITIES.md` + `engines/<engine>/CAPABILITIES.md`.
@@ -70,6 +70,14 @@
   do stdio do MCP — modelo ativo, barra, `atual/total`, `%`, itens/min, ETA e
   prévia da fala/textura. `AUTOLOCALIZE_NO_HUD=1` (e `npm test`) desliga só a
   janela; o arquivo continua sendo escrito.
+- **Pausar/Continuar + `.bat` por projeto (v0.39.0)**: botão no HUD grava
+  `progress.json.control.json` (`pause`/`resume`); o tracker (JS/Python) para
+  após o item atual em `status: "paused"` e retoma no `resume`. Cada projeto
+  recebe `continuar_traducao.bat` automático (`createProject` e lotes com
+  `projectSlug`); o launcher `scripts/continue_batch.py` lê
+  `projects/<slug>/continue.json`, recusa segundo lote vivo, limpa pausa/lock
+  órfãos e roda o comando no console. No Gujian: `continue.json` chama
+  `temp/gujian/run_mt_hy_all.py`.
 - **Telemetria** append-only (`logs/events.jsonl` → `STATUS.md` do projeto);
   `logs/errors.jsonl` espelha `severity=error`; `auto_fixed` fecha o erro.
 - **Memória**: `project_journal` grava cada correção com `scope`
@@ -147,6 +155,9 @@ fontes, offset patch): `engines/unity/CAPABILITIES.md`.
 - **HUD depende de tkinter/PIL opcional**: sem `tools/env` cai no `pythonw` do
   PATH; sem PIL a prévia de textura vira texto. A janela é acessória —
   `progress.json` é a fonte (`--dry-run`/`--selftest` para diagnóstico headless).
+- **Pausa vale entre itens**: o item em andamento termina antes de o lote
+  entrar em `paused`; `continue.json` é escrito pelo agente/usuário (sem ele o
+  `.bat` só informa o que faltou).
 - **Projetos ficam fora do git** (dados de jogo): `.gitignore` exclui `projects/`,
   `temp/`, `node_modules/`, `tools/env/` e binários de `tools/`.
 

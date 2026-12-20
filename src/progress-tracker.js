@@ -9,6 +9,11 @@
  *
  * `AUTOLOCALIZE_NO_HUD=1` (ou rodar sob `npm test`) desliga só a janela: o
  * arquivo continua sendo escrito, então o resto do pipeline é observável.
+ *
+ * Pausar/Continuar (v0.39.0): a janela grava `{"action": "pause"|"resume"}` em
+ * `<progress>.control.json`; o tracker espera (`paused`) depois do item atual
+ * até chegar `resume`. Cada projeto também ganha `continuar_traducao.bat`
+ * (alvo: `scripts/continue_batch.py`, comando em `continue.json`).
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -16,6 +21,51 @@ import { spawn } from "node:child_process";
 import { CONFIG, PROJECT_ROOT } from "./config.js";
 
 export const HUD_SCRIPT = path.join(PROJECT_ROOT, "scripts", "progress_hud.py");
+export const CONTINUE_BAT_NAME = "continuar_traducao.bat";
+
+/** Conteúdo do .bat que inicia/retoma o lote do projeto (launcher Python, sem bash). */
+export function continueBatContent(slug) {
+  const lines = [
+    "@echo off",
+    "setlocal",
+    "chcp 65001 >nul",
+    "rem AutoLocalize-MCP: gerado automaticamente. Inicia/retoma o lote do projeto.",
+    `title Continuar traducao - ${slug}`,
+    'cd /d "%~dp0..\\.."',
+    'set "PY=%~dp0..\\..\\tools\\env\\Scripts\\python.exe"',
+    'if not exist "%PY%" set "PY=python"',
+    `"%PY%" -X utf8 "%~dp0..\\..\\scripts\\continue_batch.py" ${slug}`,
+    "echo.",
+    "echo Lote encerrado. Feche esta janela ou execute de novo para continuar.",
+    "pause",
+  ];
+  return lines.join("\r\n") + "\r\n";
+}
+
+/** Cria `<projeto>/continuar_traducao.bat` (idempotente); devolve o caminho. */
+export function ensureContinueBat(slug) {
+  const clean = String(slug || "").trim();
+  if (!clean) return "";
+  const dir = path.join(PROJECT_ROOT, "projects", clean);
+  try {
+    if (!fs.existsSync(dir)) return "";
+    const file = path.join(dir, CONTINUE_BAT_NAME);
+    if (!fs.existsSync(file)) fs.writeFileSync(file, continueBatContent(clean), "utf8");
+    return file;
+  } catch {
+    return "";
+  }
+}
+
+function readControl(file) {
+  try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; }
+}
+
+/** Espera síncrona curta (o lote só pausa entre itens; nada de busy-loop). */
+function sleepSync(ms) {
+  try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); return; }
+  catch { const end = Date.now() + ms; while (Date.now() < end) { /* espera */ } }
+}
 
 /** A janela gráfica está desligada? (env explícita ou suíte de testes) */
 export function hudDisabled() {
@@ -159,11 +209,15 @@ function installExitGuard() {
 export function progressHealth(state, opts = {}) {
   if (!state || typeof state !== "object") return { state: "missing", detail: "sem arquivo de progresso" };
   const status = String(state.status || "running");
-  if (status === "completed" || status === "error") return { state: "done", status, detail: "" };
   const stallSeconds = Math.max(1, Number(opts.stallSeconds) || 300);
   const updated = Date.parse(String(state.updatedAt || state.startedAt || ""));
   const age = Number.isFinite(updated) ? Math.max(0, (Date.now() - updated) / 1000) : null;
   const pid = Number(state.pid) || 0;
+  if (status === "paused") {
+    if (pid && !pidAlive(pid)) return { state: "dead", pid, age, detail: `processo ${pid} encerrou` };
+    return { state: "paused", pid, age, detail: "" };
+  }
+  if (status === "completed" || status === "error") return { state: "done", status, detail: "" };
   if (pid && !pidAlive(pid)) return { state: "dead", pid, age, detail: `processo ${pid} encerrou` };
   if (age !== null && age > stallSeconds) return { state: "stalled", pid, age, detail: `sem progresso há ${Math.round(age)} s` };
   return { state: "running", pid, age, detail: "" };
@@ -175,9 +229,12 @@ export function progressHealth(state, opts = {}) {
  */
 export function createProgressTracker(opts = {}) {
   const file = opts.progressFile || (opts.ctx ? progressPathFor(opts.ctx) : "");
+  const controlFile = file ? `${file}.control.json` : "";
   const startedMs = Date.now();
+  let pausedMs = 0;
   const state = {
     active: true,
+    canPause: true,
     pid: process.pid,
     taskType: opts.taskType || "text_batch",
     projectSlug: opts.projectSlug || (opts.ctx && opts.ctx.slug) || "",
@@ -199,35 +256,68 @@ export function createProgressTracker(opts = {}) {
     status: "running",
   };
 
-  const flush = (changes = {}) => {
-    Object.assign(state, changes);
+  const writeState = () => {
     state.percent = state.status === "completed" ? 100 : percentOf(state.current, state.total);
-    const elapsed = (Date.now() - startedMs) / 1000;
+    const elapsed = Math.max(0, Date.now() - startedMs - pausedMs) / 1000;
     state.itemsPerMin = ratePerMinute(state.current, elapsed);
     state.etaSeconds = state.status === "completed" ? 0 : etaSecondsFor(state.current, state.total, elapsed);
     state.updatedAt = new Date().toISOString();
     if (file) {
       try { atomicWriteJson(file, state); } catch { /* progresso é acessório */ }
     }
+  };
+
+  // Pausa entre itens: fica em `status: "paused"` até o HUD gravar `resume`.
+  const waitIfPaused = () => {
+    if (!file || state.status !== "running") return false;
+    const ctl = readControl(controlFile);
+    if (!ctl || ctl.action !== "pause") return false;
+    const prevStage = state.stage;
+    const t0 = Date.now();
+    state.status = "paused";
+    state.stage = "Pausado — aguarde Continuar no HUD";
+    writeState();
+    for (;;) {
+      sleepSync(250);
+      const next = readControl(controlFile);
+      if (!next || next.action === "resume" || next.action === "run") break;
+      writeState();
+    }
+    pausedMs += Math.max(0, Date.now() - t0);
+    try { fs.rmSync(controlFile, { force: true }); } catch { /* segue */ }
+    state.status = "running";
+    state.stage = prevStage;
+    writeState();
+    return true;
+  };
+
+  const flush = (changes = {}) => {
+    Object.assign(state, changes);
+    writeState();
+    waitIfPaused();
     return { ...state };
   };
 
   const abortOnExit = () => {
-    if (state.status !== "running" || !file) return;
+    if ((state.status !== "running" && state.status !== "paused") || !file) return;
     flush({
       status: "error",
       active: false,
       stage: "Erro: o processo encerrou sem concluir o lote",
       errors: Number(state.errors || 0) + 1,
     });
+    try { fs.rmSync(controlFile, { force: true }); } catch { /* segue */ }
   };
 
   const entry = { abortOnExit };
   if (file) {
+    try { fs.rmSync(controlFile, { force: true }); } catch { /* pausa antiga não vale */ }
     flush();
     installExitGuard();
     liveTrackers.add(entry);
     ensureHud(file);
+    const trackerSlug = state.projectSlug;
+    if (trackerSlug) ensureContinueBat(trackerSlug);
   }
 
   return {

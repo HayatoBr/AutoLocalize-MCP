@@ -17,6 +17,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { CONFIG, PROJECT_ROOT } from "./config.js";
 import { eventSummaryFor, logEvent } from "./logger.js";
+import { ensureContinueBat } from "./progress-tracker.js";
 // Reexportado para as tools que só querem "regerar o painel" sem saber do logger.
 export function syncProjectStatus(slugOrName) {
   return writeProjectStatus(slugOrName);
@@ -529,6 +530,7 @@ export function createProject(input = {}) {
   // Todo projeto nasce com RESUMO.md (mesmo vazio): é o arquivo que uma sessão
   // nova lê antes de decidir qualquer coisa.
   if (!fs.existsSync(p.journalMd)) writeProjectSummary(slug);
+  ensureContinueBat(slug); // projects/<slug>/continuar_traducao.bat
   const status = writeProjectStatus(slug);
   const activate = input.activate !== false;
   if (activate) writeActiveSlug(slug);
