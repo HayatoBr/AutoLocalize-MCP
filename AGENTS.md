@@ -889,7 +889,16 @@ e apagava os originais, v0.23.3). Jogo já traduzido: com backup anterior o
     sessão RDP captura a janela do jogo por recorte da tela da sessão
     (`window_screen: true`; D3D não sai no `PrintWindow`), envia teclas reais
     (`keybd_event`) e cliques; o console do usuário não é tocado; sem
-    `launchGame` só anexa a um jogo já aberto). No `background` o exe roda num **Desktop virtual
+    `launchGame` só anexa a um jogo já aberto).
+    **Setup reproduzível:** `scripts/qa/setup_qa_session.py` (`status`/`up`/`down`) +
+    `scripts/qa/rdp_runner.py` + `scripts/qa/qa_client.py` (versionados). `up` (elevado) verifica/cria
+    o usuário local `qa` (senha em `temp/qa/qa_pass.txt`, grupo Usuários da Área de Trabalho
+    Remota), copia um Python acessível ao `qa` para `temp/qa/python` (o venv depende do perfil do
+    usuário primário, que o `qa` não lê), registra a tarefa `AutoLocalizeQA` (AtLogOn, Interactive,
+    runner versionado) e abre o `mstsc` minimizado; `--exe`/`--appid`/`--steam` adaptam a outro jogo.
+    **Ao terminar o teste, rode `down`**: fecha o jogo, faz logoff do `qa`, fecha o `mstsc` e reabre
+    o Steam no usuário primário (não pode haver duas sessões Steam ao mesmo tempo; o `up` fecha o
+    Steam da sessão primária antes de abrir a sessão de QA). No `background` o exe roda num **Desktop virtual
     oculto** (`CreateDesktopW`, `AutoLocalizeQA`) em modo janela
     (`-screen-fullscreen 0 -popupwindow` para Unity); se o Desktop falhar ou a
     engine pausar fora do foco (captura preta ou idêntica após tecla), cai para

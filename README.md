@@ -833,6 +833,14 @@ tarefa interativa `AutoLocalizeQA`): menu principal capturado na sessão paralel
 clique em "novo jogo" funcionando. Também corrige `ReleaseDC` sem `argtypes`
 (`OverflowError` de HDC no `finally` do `capture_hwnd`).
 
+**Setup reproduzível:** `scripts/qa/setup_qa_session.py` (`status`/`up`/`down`),
+`scripts/qa/rdp_runner.py` e `scripts/qa/qa_client.py` (versionados) criam o
+usuário `qa`, copiam um Python acessível ao `qa` (`temp/qa/python`), registram a
+tarefa `AutoLocalizeQA` e abrem o `mstsc` minimizado; `--exe`/`--appid`/`--steam`
+adaptam o runner a outro projeto. `down` encerra o teste: fecha o jogo, faz logoff
+do `qa`, fecha o `mstsc` e reabre o Steam no usuário primário (o `up` fecha o Steam
+da sessão primária antes de abrir a de QA; não pode haver duas sessões Steam).
+
 ### Texto que é a própria arte (glow/chama)
 
 Quando as letras são a arte (fundo preto aditivo), inpaint não resolve: não há
