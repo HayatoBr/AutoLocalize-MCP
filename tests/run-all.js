@@ -4123,6 +4123,45 @@ makeNsisFixture();
   ok("correção v0.40.0: translate:false com CJK não bloqueia checkStructural/sync/memória");
 }
 
-const TOTAL = 125;
+// 126. Correção v0.40.0: translate:false com CJK atravessa o pipeline 2 fases sem sair
+// vazio e não conta em cjkResidual (exceção também no passe único).
+{
+  const tr = await import("../src/translate.js");
+  const pm = await import("../src/project-manager.js");
+  const slug = `test-tf-pipeline-${process.pid}`;
+  const dir = path.join(root, "projects", slug);
+  fs.rmSync(dir, { recursive: true, force: true });
+  const proj = pm.createProject({ name: "TF Pipeline", slug, activate: false });
+  const generate = async (prompt) => (String(prompt).includes("按键LB-TF") ? "1|按键LB-TF" : "1|Espada");
+  const r = await tr.toolTranslateTexts([], {
+    records: [
+      { table: "Dialog", id: "1", field: "content", source: "按键LB-TF", pivot: "", translate: false },
+      { table: "Dialog", id: "2", field: "content", source: "长剑", pivot: "Sword" },
+    ],
+    projectSlug: slug, sourceLang: "zh", pivotLang: "en", pipelineMode: "2phase",
+    generate, unload: async () => ({ ok: true }), resume: false, writeTables: false,
+  });
+  assert(r.translated === 2 && r.pipelineMode === "2phase", JSON.stringify(r).slice(0, 400));
+  assert(r.records[0].translation === "按键LB-TF", JSON.stringify(r.records));
+  assert(r.records[1].translation === "Espada", JSON.stringify(r.records));
+  assert(r.pipeline.rejectedOut === 0 && r.pipeline.structureFailed === 0, JSON.stringify(r.pipeline));
+  assert(r.pipeline.cjkResidual === 0, JSON.stringify(r.pipeline));
+  assert(!(r.qa || []).some((f) => (f.issues || []).some((i) => i.kind === "cjk-residual")), JSON.stringify(r.qa));
+  const mem = JSON.parse(fs.readFileSync(path.join(proj.paths.translated, "translation_memory.json"), "utf8"));
+  const entries = Object.values(mem.entries || mem);
+  assert(entries.some((e) => e.translation === "按键LB-TF"), JSON.stringify(entries.slice(0, 3)));
+  const single = await tr.toolTranslateTexts([], {
+    records: [{ table: "Dialog", id: "3", field: "content", source: "按键LB-TF", pivot: "", translate: false }],
+    projectSlug: slug, sourceLang: "zh", pipelineMode: "single",
+    generate: async () => "1|按键LB-TF", unload: async () => ({ ok: true }),
+    resume: false, writeTables: false, forceRetranslate: true,
+  });
+  assert(single.records[0].translation === "按键LB-TF", JSON.stringify(single.records));
+  assert(single.pipeline.cjkResidual === 0 && single.pipeline.structureFailed === 0, JSON.stringify(single.pipeline));
+  fs.rmSync(dir, { recursive: true, force: true });
+  ok("correção v0.40.0: translate:false com CJK atravessa o pipeline 2 fases sem sair vazio e não conta em cjkResidual");
+}
+
+const TOTAL = 126;
 assert.strictEqual(pass, TOTAL, `esperava ${TOTAL} testes, rodei ${pass}`);
 console.log(`\n${pass}/${TOTAL} testes passaram.`);

@@ -4,10 +4,10 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-**Versão:** v0.40.0 · **31 tools MCP** · **125 testes** — os mesmos valores de
+**Versão:** v0.40.0 · **31 tools MCP** · **126 testes** — os mesmos valores de
 `package.json` e `STATUS.md`.
 
-- **31 tools MCP** (stdio) e **125 testes** locais que rodam **sem GPU**.
+- **31 tools MCP** (stdio) e **126 testes** locais que rodam **sem GPU**.
 - **Slot medido por chave na tabela de UI** (v0.31.4): `05_review/ui_width_allow.json`
   dá o `columns` medido na tela para o rótulo cujo original en é mais curto que a
   caixa real (`Hard` → `Difícil` no menu de dificuldade); o scanner
@@ -240,7 +240,7 @@ reaproveita essas traduções e só manda ao Ollama o que ainda não existe.
 npm install
 # dependências Python do pipeline (PIL, OCR, download de modelos)
 tools\env\Scripts\python.exe -m pip install -r requirements.txt
-npm test      # 125 testes, sem GPU e sem ComfyUI ativo
+npm test      # 126 testes, sem GPU e sem ComfyUI ativo
 npm start     # sobe o servidor MCP (stdio: Claude Desktop / app MCP)
 ```
 
@@ -1032,7 +1032,7 @@ sair. Sem `tools/env`, cai para `pythonw` do PATH.
 
 ## Testes
 
-`npm test` roda **125 testes** sem GPU, sem ComfyUI ativo e sem rede. Cobrem:
+`npm test` roda **126 testes** sem GPU, sem ComfyUI ativo e sem rede. Cobrem:
 estrutura/metadados de projeto, `init_project`/`select_project`/`list_projects`,
 isolamento total entre dois projetos, `detect_engine` registrando `project.json`,
 `validate_patch` alimentando `05_review/`, memória de tradução (sha1 e chave
@@ -1139,10 +1139,11 @@ geram `projects/<slug>/continuar_traducao.bat`; `scripts/continue_batch.py` lê
 `continue.json`, recusa segundo lote vivo e limpa estado órfão. Teste sem janela
 (selftest Python, filho Node para o `resume` e launcher real).
 
-**v0.40.0** adiciona (113–125): auditoria de correções e proteção de dados —
+**v0.40.0** adiciona (113–126): auditoria de correções e proteção de dados —
 confirmação de `think: false` por padrão com retry sem a chave em HTTP 400,
 `language_pack.json` por projeto (com aviso em log quando ausente), cobertura de
-`translate: false` no QA estrutural e `selectGlossaryTerms` por origem CJK;
+`translate: false` no QA estrutural, na memória e no pipeline 2 fases/passe único
+(com CJK, sem sair vazio e fora do `cjkResidual`) e `selectGlossaryTerms` por origem CJK;
 F1–F7 cobrem CJK/kana e `skipQa`, `parseTableXml` com aspas/CDATA/rich-text,
 `validate_patch` recursivo com `occurrence`/`syncManifest: false`, sync bloqueando
 CJK/placeholder, pausa assíncrona, launcher com lock, validador de build,

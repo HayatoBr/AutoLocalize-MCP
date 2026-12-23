@@ -1,7 +1,7 @@
 # Auditoria v0.40.0 — Documento de Correções
 
 Data: 22/12/2026
-Base: v0.39.2 → v0.40.0 (31 tools, 125 testes)
+Base: v0.39.2 → v0.40.0 (31 tools, 126 testes)
 Escopo: 21 arquivos alterados no working tree (+1.783 / −514 linhas) + `AUDITORIA_v0.40.0.md` (novo)
 Fora do escopo: `scripts/video/*`, `src/visual-qa.js`, `scripts/qa/*` (vídeo e QA visual não foram alterados).
 
@@ -82,7 +82,7 @@ Cada item segue o formato: **problema → correção → arquivo**.
 1. **`protectPlaceholders`/`restorePlaceholders` podiam colidir com `\u0001` do texto ou reexpandir token aninhado.**
    → `\u0001` do texto vira token; restauração em passe único com validação de índice.
 2. **`checkStructural` isentava CJK quando a origem tinha CJK e não levava `occurrence` nas issues.**
-   → Regra única sem isenção e `occurrence` em todas as issues. `skipQa` vale também em `duplicate-description` e `keys-format`. `translate: false` é respeitado como literal preservado (mesma exceção de `usableTranslationBody`/`rememberApproved`/`syncTranslationsToTables`): os registros saem do check estrutural e o `reviewPairs` propaga `translate` do glossário; teste 125 cobre QA, write-back XML e memória.
+   → Regra única sem isenção e `occurrence` em todas as issues. `skipQa` vale também em `duplicate-description` e `keys-format`. `translate: false` é respeitado como literal preservado (mesma exceção de `usableTranslationBody`/`rememberApproved`/`syncTranslationsToTables`): os registros saem do check estrutural e o `reviewPairs` propaga `translate` do glossário; o teste 125 cobre QA, write-back XML e memória, e o teste 126 cobre o pipeline 2 fases/passe único (a marca chega ao item, o literal CJK não sai vazio e não conta em `cjkResidual`).
 3. **`suppressQaIssues` e `reviewPairs` suprimiam pela chave sem `occurrence`.**
    → A chave inclui `occurrence`. Regra não suprime quando só existe outra ocorrência.
 4. **Comparações de tabela/campo eram sensíveis a caixa.**
@@ -212,11 +212,11 @@ Cada item segue o formato: **problema → correção → arquivo**.
 
 ## 8. Versão, documentação e testes
 
-- Versão **0.40.0**, 31 tools, **125 testes** sincronizados em `package.json`, `STATUS.md`, `README.md`, `ROADMAP.md`, `src/index.js`.
+- Versão **0.40.0**, 31 tools, **126 testes** sincronizados em `package.json`, `STATUS.md`, `README.md`, `ROADMAP.md`, `src/index.js`.
 - `AGENTS.md`: limite do falante (60), condensações (até 4), regra da coluna de referência (sem sufixo `_en`), pausa não bloqueante + heartbeat, launcher com lock, bloco "Auditoria v0.40.0".
 - `core/CAPABILITIES.md`: descreve teto de linha com até 4 chamadas + `shrinkToBudget`.
 - `package.json`: descrição atualizada (removida a menção a `--reset-from`).
-- `tests/run-all.js`: 112 → 125 testes. 113–121 cobrem a auditoria F1–F7; 122–125 cobrem `think: false` + retry sem chave em HTTP 400, `language_pack.json` carregado/ausente com aviso, `selectGlossaryTerms` por origem CJK e `translate: false` com CJK no QA/write-back/memória.
+- `tests/run-all.js`: 112 → 126 testes. 113–121 cobrem a auditoria F1–F7; 122–126 cobrem `think: false` + retry sem chave em HTTP 400, `language_pack.json` carregado/ausente com aviso, `selectGlossaryTerms` por origem CJK, `translate: false` com CJK no QA/write-back/memória e no pipeline 2 fases/passe único (sem vazio e fora do `cjkResidual`).
 
 ## 9. Limpeza e simplificações da revisão
 
@@ -228,7 +228,7 @@ Cada item segue o formato: **problema → correção → arquivo**.
 
 ## 10. Verificação
 
-- `npm test`: **125/125** (exit 0).
+- `npm test`: **126/126** (exit 0).
 - `scripts/progress_hud.py --selftest --progress-file temp/hud_selftest.json`: ok (`checks: 16`, `failed: []`).
 - `scripts/progress_tracker.py --selftest`: ok (`checks: 21`, `failed: []`, `hudDisabled: false`).
 - `scripts/continue_batch.py --selftest`: ok (`checks: 16`, `failed: []`).

@@ -1071,13 +1071,14 @@ O evento que fecha precisa ter **o mesmo `code`** e o mesmo alvo de chave
 
 ## 9. Testes
 
-`npm test` (`tests/run-all.js`) roda **125 testes** sem GPU e sem rede. Os testes
+`npm test` (`tests/run-all.js`) roda **126 testes** sem GPU e sem rede. Os testes
 1–112 cobrem projeto, extração, tradução, QA, build, fontes, vídeo, HUD e
-launcher. Os testes **113–125** cobrem a auditoria v0.40.0: CJK/kana e `skipQa`,
+launcher. Os testes **113–126** cobrem a auditoria v0.40.0: CJK/kana e `skipQa`,
 `parseTableXml`, `validate_patch` recursivo/`occurrence`/`syncManifest: false`,
 sync de tabelas, pausa assíncrona, `continue_batch.py`, `unity-validate-build.py`,
 fallback do HUD, schemas e `Config`, `think: false` com retry sem a chave `think`
 em HTTP 400, `language_pack.json` carregado/ausente com aviso,
 `selectGlossaryTerms` por origem CJK e `translate: false` com CJK no
-QA/write-back/memória. O total precisa bater com `package.json`, `STATUS.md`,
+QA/write-back/memória/pipeline 2 fases e passe único (não sai vazio e não conta
+em `cjkResidual`). O total precisa bater com `package.json`, `STATUS.md`,
 `README.md`, `ROADMAP.md` e `AUDITORIA_v0.40.0.md`.

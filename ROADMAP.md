@@ -5,7 +5,7 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.40.0 · 31 tools · 125/125 testes**.
+> Atual: **v0.40.0 · 31 tools · 126/126 testes**.
 
 ## ✅ HUD com Pausar/Continuar + `continuar_traducao.bat` automático por projeto (v0.39.0, 31 tools, 112 testes)
 
@@ -33,7 +33,7 @@ mesmos marcadores `=== START`/`=== END`/`ALL DONE`, retomada por `src` já em
 JS com processo filho), health `paused`, criação do `.bat` e launcher real;
 `npm test` 112/112. A janela em si não foi vista visualmente pelo agente.
 
-## ✅ Auditoria v0.40.0 — correções de risco técnico e isolamento de dados (v0.40.0, 31 tools, 125 testes)
+## ✅ Auditoria v0.40.0 — correções de risco técnico e isolamento de dados (v0.40.0, 31 tools, 126 testes)
 
 Auditoria completa das Fases 1–7 sem tocar vídeo nem QA visual. Correções
 principais: `think: false` segue padrão em todas as chamadas de lote (com retry
@@ -47,14 +47,15 @@ receberam o pacote e `bloodyspell` foi conferido; `translate_texts` ganha
 `translation` só com `--sync-manifest`/`--resync-manifest` explícitos),
 `translate_video`/`patch_font`/`apply_glossary` expõem `reuseAss`/`scan`/
 `allowResize`/`projectSlug`, e o registro `occurrence` chega ao QA e ao
-manifesto. QA estrutural e write-back XML respeitam `translate: false` com CJK;
+manifesto. QA estrutural, write-back XML e o pipeline 2 fases/passe único
+respeitam `translate: false` com CJK (sem sair vazio e fora do `cjkResidual`);
 `selectGlossaryTerms` continua detectando termo CJK pela origem mesmo quando ele
 não aparece literalmente no pivô EN. Também entram: pausa não bloqueante no
 tracker JS, launcher com lock exclusivo, `progress_tracker.py` com retry de
 escrita atômica no Windows, HUD com estado `missing`/fallback sem Pillow,
 `parseTableXml` robusto, `restorePlaceholders` em passe único, versão/testes
 sincronizados em `package.json`/`src/index.js`/docs e documento
-`AUDITORIA_v0.40.0.md`. Verificado: `npm test` 125/125 e os 4 selftests Python;
+`AUDITORIA_v0.40.0.md`. Verificado: `npm test` 126/126 e os 4 selftests Python;
 a validação real de vídeo/Unity fica para a rodada separada.
 
 ## ✅ HUD também em fluxo Python — `progress_tracker.py` abre a janela (v0.38.0, 31 tools, 111 testes)
