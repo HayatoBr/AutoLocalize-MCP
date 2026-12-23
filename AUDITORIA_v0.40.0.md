@@ -3,7 +3,8 @@
 Data: 22/12/2026
 Base: v0.39.2 → v0.40.0 (31 tools, 126 testes)
 Escopo: 21 arquivos alterados no working tree (+1.783 / −514 linhas) + `AUDITORIA_v0.40.0.md` (novo)
-Fora do escopo: `scripts/video/*`, `src/visual-qa.js`, `scripts/qa/*` (vídeo e QA visual não foram alterados).
+Fora do escopo da auditoria: `scripts/video/*`, `src/visual-qa.js`, `scripts/qa/*`.
+Validação real posterior (23/12/2026): `scripts/video/video_pipeline.py`, `src/video.js` e `scripts/unity-validate-build.py` foram corrigidos e revalidados (seção 10).
 
 Este documento lista cada problema encontrado na auditoria e a correção aplicada.
 Cada item segue o formato: **problema → correção → arquivo**.
@@ -110,7 +111,7 @@ Cada item segue o formato: **problema → correção → arquivo**.
 1. **`--manifest` ilegível, corrompido ou vazio passava em silêncio.**
    → Erro claro (exit 2); manifesto vazio com `expected` vazio reprova (exit 1).
 2. **Chaves ignoravam `occurrence`.** Duas `<content>` do mesmo id se misturavam.
-   → Chave `(table, id, field, occurrence)` em manifesto, extração, comparação e relatório; `manifest_entries` expande `occurrences`; `classify_missing` e o selftest usam ocorrência.
+   → Extração e contagem mantêm `(table, id, field, occurrence)`; `manifest_entries` expande `occurrences` para contagem/relatório. A comparação (`missing`, `mismatched`, `--resync-manifest`, promoção de `injected` e CJK) é por grupo `(table, id, field)`: o manifesto guarda UMA tradução representativa + `occurrences`/`distinct`, enquanto várias `<content>` do mesmo id têm textos diferentes. `classify_missing` aceita 3 e 4 tuplas; o selftest cobre os dois casos.
 3. **`--sync-manifest` podia trocar `translation` por qualquer texto sem CJK (inclusive idioma original).**
    → `translation` só muda com `--resync-manifest` explícito. `injected` só promove quando o texto encontrado é igual ao esperado e sem CJK/pontuação. `injected_synced` registra os casos. `--resync-manifest` liga `sync_manifest`.
 4. **Escrita do manifesto não era atômica.**
@@ -128,9 +129,9 @@ Cada item segue o formato: **problema → correção → arquivo**.
 10. **Varredura de TTF/OTF repetia a cada `.assets`.**
     → `collect_fonts` (assets) separado de `collect_font_files` (uma varredura só).
 11. **`slot_by_text` dava falso positivo com texto curto (`Sim`, `OK`, `1`) e podia ler fora do buffer.**
-    → Mínimo de 4 bytes e checagem de limite.
-12. **Tipos de tabela repetidos (mesmo nome base em pastas diferentes) se sobrescreviam.**
-    → Nome relativo quando o base se repete; `file_paths` aceita caminho relativo e base.
+    → Sem `source` conhecido, exige mínimo de 4 bytes e checagem de limite. Com o `source` do manifesto, rótulo curto legítimo (`DOF`/`Cor` substituindo `景深`/`色彩` em slot de 6 bytes) só casa se o slot tiver exatamente o tamanho em bytes da origem.
+12. **Tipos de tabela repetidos se sobrescreviam; cópias intermediárias contaminavam a auditoria.**
+    → `scan_root` audita a árvore final (`patch/`, senão `offset_patch/files/`), sem `font_src`/`font_out`; `occ_seen` zera por arquivo; `table_name_for` prioriza nome presente no manifesto; `file_paths` usa a última cópia para o basename.
 13. **Kana e mais pontuação CJK não contavam como CJK.**
     → `CN_PUNCT_RE` cobre `。，、；：！？（）「」『』【】《》` e kana.
 14. **`slot_text` rejeitava `\r`.**
@@ -139,7 +140,7 @@ Cada item segue o formato: **problema → correção → arquivo**.
     → Roda nos textos extraídos e marca `coverage.partial`.
 16. **`scene_labels` era importado no topo (selftest dependia dele).**
     → Carga sob demanda.
-17. **Selftest ampliado:** texto curto no fallback, `cmap` formato 4 e classificação por ocorrência.
+17. **Selftest ampliado:** texto curto no fallback (com e sem `source`), `cmap` formato 4, classificação por ocorrência, grupos do manifesto e escolha da raiz final (`shortSource`, `groups`, `packageRoot`).
 
 ## 6. HUD, pausa e lotes
 
@@ -232,8 +233,24 @@ Cada item segue o formato: **problema → correção → arquivo**.
 - `scripts/progress_hud.py --selftest --progress-file temp/hud_selftest.json`: ok (`checks: 16`, `failed: []`).
 - `scripts/progress_tracker.py --selftest`: ok (`checks: 21`, `failed: []`, `hudDisabled: false`).
 - `scripts/continue_batch.py --selftest`: ok (`checks: 16`, `failed: []`).
-- `scripts/unity-validate-build.py --selftest`: ok (`cmapFmt4: true`, `shortText: true`, `slot: true`, `textFallback: true`).
-- Sem alteração em `src/video.js`, `scripts/video/video_pipeline.py`, `scripts/unity-validate-build.py` nesta rodada, nem em QA visual. Nada foi commitado ou enviado ao GitHub.
+- `scripts/unity-validate-build.py --selftest`: ok (`cmapFmt4: true`, `shortText: true`, `shortSource: true`, `groups: true`, `packageRoot: true`, `slot: true`, `textFallback: true`).
+- Auditoria v0.40.0: sem alteração em `src/video.js`, `scripts/video/video_pipeline.py` nem em QA visual; nada foi commitado ou enviado ao GitHub nessa rodada.
+
+### Validação real pós-auditoria (23/12/2026)
+
+Sem tocar no build do Gujian (`projects/gujian-1/06_build/data.table` MD5 `19f89a7f21414384e7a318c7a213ee4f` inalterado) nem no build do Bloody Spell (somente leitura; `patch/BloodySpell_Data/resources.assets` MD5 `37d59b6a7fd004f59cc58410eae37cbd` e `build_manifest.json` MD5 `09ac527574267ee16af04d2580422c9e` inalterados).
+
+**Vídeo (`scripts/video/*`)**
+- Selftests: `video_pipeline.py --self-test` ok (17 checks, 2 blocos, band); `check_band_residual.py --self-test` ok (5 checks, hits 2, run [1,3], cacheHits 1); `setup_propainter.py --check-only` ok (4 pesos, torch 2.5.1+cu121, CUDA RTX 2060 SUPER; `depsMissing: ["skimage","timm"]` no `tools/env`, que não tem torch); `lama_inpaint.py --check` ok (`big-lama.pt`, CUDA); `py_compile scripts/video/*.py` ok.
+- Real `.mp4`: `temp/t3/source_35s.mp4` (840 frames, 1920x1080, 24 fps) com `temp/t6/subs_validado.ass`, motor `band` em projeto temporário `projects/video_val`: `ok:true`, 10 blocos/cues, 653 frames com tarja, `residualChecked:39`, 0 resquícios, 302,9 s (`secondsBand` 174,1; `secondsSourceRuns` 56,9; `secondsResidual` 71,8; 49 chamadas ao detector, 0 cache hits). `check_band_residual.py --work-dir` revalidou 39 frames, 0 hits (39 cache hits). Saída `projects/video_val/04_textures/videos/source_35s_PTBR.mp4` (projeto temporário removido depois). Dry-run do mesmo `.mp4` após ajuste de áudio: ok, 10 blocos.
+- Real `.bik` (`temp/gujian/x/video/GBLOGO.bik`, 4,4 s): a validação expôs bugs corrigidos em `scripts/video/video_pipeline.py` e `src/video.js`: (1) `to_mp4` chamava `radvideo64.exe` sem o subcomando `BinkConv` (GUI travava); agora ffmpeg primeiro e RAD como fallback; (2) extração de áudio obrigatória falhava em vídeo sem faixa de som; agora `-map 0:a:0?` e áudio opcional; (3) `translate_video` não parseava o JSON multilinha do pipeline; (4) saída `.bik` usa `binkc` com timeout e fallback para o MP4 renderizado. Teste real `translate_video` (`dryRun` + `reuseAss`): 8/8 verificações, `ok:true`, 133 frames, 30 fps, 1 bloco, 1,1 s.
+
+**Unity (`scripts/unity-validate-build.py`)**
+- A validação real no build do Bloody Spell (`projects/bloodyspell/06_build`, manifesto real, `--ui-lang en`) expôs bugs do validador v0.40.0: varredura de cópias intermediárias (`font_src`/`font_out`), `occ_seen` não zerado por arquivo, comparação de `occurrences` contra a tradução única do manifesto, nome de tabela relativo vs basename e bloqueio de rótulo curto legítimo com `source` (`DOF`/`Cor`). Corrigidos; selftest ampliado.
+- Rodada real corrigida (somente leitura, `scanRoot=.../patch`, 147 assets): `ok:false`, `expectedRecords:15474`, `injectedFound:14266`, `missing:0`, `mismatched:96`, `unverified:0`, `pendingNotInjected:1049` (1048 `resources` + 1 `Dialog_en/20022/dialog`), `cjk:1` (`Dialog_en 30002 content "Yejin: ！！！"`), `fonts:ok`, `metricDrift:0/ok`.
+- Os 96 mismatches são manifesto antigo (traduções em inglês em `UITable`/`Dialog_en`). `--resync-manifest` em CÓPIA (`temp/gujian/x/uvb_manifest_test/manifest_resync.json`): `syncedManifest:96`, `structure.ok:true`, `mismatched:0` (só `translation` alterado nas 96 entradas), `cjk:1` permanece (texto real do build); manifesto real e build intactos.
+- Relatórios: `temp/gujian/x/unity_validate_real_fixed.json`, `unity_validate_resync.json`, `video_residual_real.json`, `teste_video_bik_dryrun.json`.
+- `validar_entrega.py --selftests --npm-test`: 16/16; 4 selftests Python 15/15; `npm test` 126/126.
 
 ## 11. Arquivos alterados
 
@@ -261,6 +278,10 @@ src/video.js
 tests/run-all.js
 AUDITORIA_v0.40.0.md (novo, não rastreado)
 ```
+
+Validação real pós-auditoria (23/12/2026): alterados `scripts/unity-validate-build.py`,
+`scripts/video/video_pipeline.py`, `src/video.js`, `AGENTS.md`, `README.md` e
+`AUDITORIA_v0.40.0.md`; relatórios e scripts de teste em `temp/gujian/x/` (fora do git).
 
 Fora do git (`projects/`): criados `projects/gujian-1/language_pack.json` e
 `projects/xuan-yuan-sword-gate-of-firmament-ptbr/language_pack.json`

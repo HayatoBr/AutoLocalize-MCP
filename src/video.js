@@ -105,9 +105,15 @@ export function toolTranslateVideo(opts = {}) {
     encoding: "utf8", cwd: PROJECT_ROOT, timeout: 24 * 3600 * 1000,
     env: { ...process.env },
   });
-  const saida = ((r.stdout || "").trim().split("\n").pop() || "").trim();
+  // O pipeline imprime o JSON de resultado com `indent=1` (varias linhas):
+  // parseia o stdout completo e, se houver ruido antes, tenta a ultima linha.
+  const bruto = (r.stdout || "").trim();
   let resultado = null;
-  try { resultado = JSON.parse(saida); } catch { resultado = null; }
+  try { resultado = JSON.parse(bruto); } catch { resultado = null; }
+  if (!resultado) {
+    const saida = (bruto.split("\n").pop() || "").trim();
+    try { resultado = JSON.parse(saida); } catch { resultado = null; }
+  }
   if (r.status !== 0 || !resultado?.ok) {
     const detalhe = ((r.stderr || "") + (r.stdout || "")).slice(-800);
     logEvent(slug, {

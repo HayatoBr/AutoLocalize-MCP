@@ -727,9 +727,9 @@ e apagava os originais, v0.23.3). Jogo já traduzido: com backup anterior o
     roda **cinco etapas isoladas de VRAM** com `logs/progress.json` + HUD em cada uma
     ("Extraindo frames" → "OCR Temporal" → "Traduzindo falas" →
     "Inpainting ProPainter (GPU)" → "Renderizando legenda & Remux"):
-    - **frames**: ffmpeg separa PNG + áudio; `.bik` passa antes por `radvideo64.exe`
-      (ou ffmpeg, se suportar) num `.mp4` lossless temporário em
-      `04_textures/video_work/<stem>/`;
+    - **frames**: ffmpeg separa PNG + áudio; `.bik` passa antes por ffmpeg num
+      `.mp4` lossless temporário em `04_textures/video_work/<stem>/` (builds atuais
+      já leem Bink; sem ffmpeg com Bink, cai em `radvideo64.exe BinkConv`);
     - **OCR temporal**: PaddleOCR só na faixa inferior (`roiBottomRatio`, 0.35 padrão,
       1.0 para créditos), **passo 1** (`ocr_step` 1; `--ocr-step 2` só para teste
       rápido) e limiar de confiança **0,35** (`OCR_MIN_CONF`, também enviado como
@@ -864,7 +864,8 @@ e apagava os originais, v0.23.3). Jogo já traduzido: com backup anterior o
       CRF 16, `yuv420p`) e remuxa o áudio original; no legado, `.ass` gerado por
       `build_ass` (fonte proporcional à altura, contorno e sombra, quebra em espaço,
       acentos PT-BR) é queimado por ffmpeg e remuxado em `04_textures/videos/`;
-      `.bik` é reconvertido se o RAD existir. Os tempos do legado vêm de
+      `.bik` é reconvertido com `radvideo64.exe binkc` se o RAD responder (timeout;
+      senão mantém o `.mp4` renderizado). Os tempos do legado vêm de
       `sync_cues`: `Start`/`End` de cada evento ficam **na janela mascarada** do
       segmento (não no frame em que o OCR viu o texto) e o evento que termina é
       cortado no começo do seguinte, sem sobreposição — evitando PT-BR sobre frame

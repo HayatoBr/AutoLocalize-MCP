@@ -112,7 +112,7 @@ def slot_text(path, ident, limit=4096):
     return text.rstrip(" ")
 
 
-def slot_by_text(path, text, limit=4096):
+def slot_by_text(path, text, limit=4096, source=""):
     """Offset do slot que JA contem `text` (u32 + utf-8 + padding), ou None.
 
     Fallback da auditoria quando o offset do manifesto nao aponta mais para o
@@ -122,9 +122,15 @@ def slot_by_text(path, text, limit=4096):
     envelheceu.
     """
     raw = str(text or "").encode("utf-8")
+    src = str(source or "").encode("utf-8")
+    if not raw or len(raw) > limit:
+        return None
     # Textos curtos ("Sim", "OK", "1") aparecem em qualquer byte do arquivo e
-    # geram falso positivo; o fallback exige um rotulo de verdade.
-    if not raw or len(raw) < 4 or len(raw) > limit:
+    # geram falso positivo; sem origem conhecida o fallback exige >=4 bytes.
+    # Rotulo curto de verdade ("DOF"/"Cor" substituindo "景深"/"色彩") so casa
+    # quando o slot tem exatamente o tamanho em bytes da origem do manifesto.
+    short = len(raw) < 4
+    if short and (not src or len(src) < len(raw) or not any(ch.isalpha() for ch in str(text))):
         return None
     try:
         with open(path, "rb") as fh:
@@ -142,6 +148,8 @@ def slot_by_text(path, text, limit=4096):
         size = struct.unpack_from("<I", data, i - 4)[0]
         if not (len(raw) <= size <= limit):
             continue
+        if short and size != len(src):
+            continue
         if i + size > len(data):
             continue
         if data[i + len(raw):i + size].strip(b" ") != b"":
@@ -156,6 +164,32 @@ def iter_scenes(root):
         for name in files:
             if re.fullmatch(r"level\d+", name):
                 yield os.path.join(base, name)
+
+
+def _has_package_assets(root):
+    for base, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if not d.startswith("_") and d.lower() not in ("backup", "backups")]
+        for name in files:
+            if name.endswith(".assets") or name in ("globalgamemanagers", "resources.assets"):
+                return True
+    return False
+
+
+def package_root(build_root):
+    """Raiz auditada: a arvore final do pacote, nao as copias intermediarias.
+
+    Em 06_build o build deixa a entrega em `patch/` (e uma copia dos arquivos
+    alterados em `offset_patch/files/`), enquanto `font_src/` e `font_out/` sao
+    insumos do patch de fonte (fonte pristina / so glifos). Auditar as copias
+    intermediarias contaminava o veredito com texto antigo e contava a mesma
+    tabela varias vezes. Prefere `patch/`, depois `offset_patch/files/`; sem
+    esses (fixtures), usa a propria raiz.
+    """
+    for rel in ("patch", os.path.join("offset_patch", "files")):
+        cand = os.path.join(build_root, rel)
+        if os.path.isdir(cand) and _has_package_assets(cand):
+            return cand
+    return build_root
 
 
 # ---------- leitor de cmap TTF/OTF (formatos 4 e 12) ----------
@@ -491,7 +525,28 @@ def selftest():
     with open(slot_path, "wb") as fh:
         fh.write(b"\0\0\0\0" + struct.pack("<I", 1) + b"1" + b"\0\0\0\0" + struct.pack("<I", 4) + b"Sim ")
     short_ok = slot_by_text(slot_path, "1") is None and slot_by_text(slot_path, "Sim") is None
+    # Rotulo curto real: slot com o tamanho em bytes da origem (u32+utf8+padding).
+    with open(slot_path, "wb") as fh:
+        fh.write(b"\0\0\0\0" + struct.pack("<I", 6) + b"DOF   \0\0")
+    short_src_ok = (slot_by_text(slot_path, "DOF", source="景深") == 8
+                    and slot_by_text(slot_path, "DOF") is None
+                    and slot_by_text(slot_path, "DOF", source="景") is None)
     os.unlink(slot_path)
+    # Manifesto: `occurrences` expande para contagem, mas a comparacao e por grupo.
+    grupos = manifest_groups({"tables": {"t": {"1": {"content": {"translation": "A", "occurrences": 2, "injected": True}}}}})
+    groups_ok = (len(manifest_entries({"tables": {"t": {"1": {"content": {"translation": "A", "occurrences": 2}}}}})) == 2
+                 and len(grupos) == 1 and grupos[("t", "1", "content")]["translation"] == "A")
+    # Raiz auditada: prefere a arvore final `patch/` as copias intermediarias.
+    pdir = tempfile.mkdtemp(prefix="uvb_root_")
+    try:
+        os.makedirs(os.path.join(pdir, "font_out"))
+        os.makedirs(os.path.join(pdir, "patch"))
+        for rel in (os.path.join("font_out", "resources.assets"), os.path.join("patch", "resources.assets")):
+            with open(os.path.join(pdir, rel), "wb") as fh:
+                fh.write(b"x")
+        package_ok = package_root(pdir) == os.path.join(pdir, "patch")
+    finally:
+        shutil.rmtree(pdir, ignore_errors=True)
     # cmap formato 4 com idRangeOffset == 0: glyphId = code + idDelta.
     sub = (struct.pack(">HHHHHHH", 4, 32, 0, 4, 0, 0, 0)
            + struct.pack(">HH", 0x43, 0xFFFF) + struct.pack(">H", 0)
@@ -504,7 +559,8 @@ def selftest():
     result = {
         "ok": (ruim["status"] == "drift" and "á" in detected
                and bom["status"] == "ok" and bom["drift"] == 0 and classif_ok and slot_ok
-               and fallback_ok and short_ok and fmt4_ok),
+               and fallback_ok and short_ok and short_src_ok and groups_ok
+               and package_ok and fmt4_ok),
         "driftStatus": ruim["status"],
         "detected": detected,
         "cleanStatus": bom["status"],
@@ -515,6 +571,9 @@ def selftest():
         "slot": slot_ok,
         "textFallback": fallback_ok,
         "shortText": short_ok,
+        "shortSource": short_src_ok,
+        "groups": groups_ok,
+        "packageRoot": package_ok,
         "cmapFmt4": fmt4_ok,
     }
     # ensure_ascii mantém o teste independente do console (á -> \u00e1)
@@ -650,6 +709,24 @@ def manifest_entries(manifest):
     return rows
 
 
+def manifest_groups(manifest):
+    """Uma linha por (table,id,field), sem expandir `occurrences`.
+
+    O manifesto guarda UMA traducao representativa por chave + a contagem de
+    ocorrencias (`occurrences`/`distinct`): varios `<content>` do mesmo id tem
+    textos diferentes. A comparacao com o binario e por grupo (todas as
+    ocorrencias lidas); `manifest_entries` expande para contagem e relatorio.
+    """
+    rows = {}
+    for table, ids in (manifest or {}).get("tables", {}).items():
+        for ident, fields in (ids or {}).items():
+            for field, meta in (fields or {}).items():
+                meta = meta or {}
+                rows[(table, str(ident), str(field))] = {
+                    **meta, "table": table, "id": str(ident), "field": str(field)}
+    return rows
+
+
 def main():
     if "--selftest" in sys.argv[1:]:
         raise SystemExit(selftest())
@@ -689,12 +766,14 @@ def main():
             raise SystemExit(2)
     entries = manifest_entries(manifest)
     expected = {(e["table"], e["id"], e["field"], int(e.get("occurrence") or 0)): e for e in entries}
+    groups = manifest_groups(manifest)
     # path_id dos objetos cujo manifesto guarda lista de opcoes (Modo Foto): so
     # esses MonoBehaviour precisam ser varridos com find_lists.
     option_paths = {k[1].split(":", 1)[0] for k in expected
                     if k[0] == "PhotoMode" and ":" in k[1]}
-    assets = sorted(iter_assets(a.build))
-    scene_paths = sorted(iter_scenes(a.build))
+    scan_root = package_root(a.build)
+    assets = sorted(iter_assets(scan_root))
+    scene_paths = sorted(iter_scenes(scan_root))
     all_paths = assets + scene_paths
     name_counts = {}
     for p in all_paths:
@@ -704,13 +783,20 @@ def main():
     def rel_key(p):
         return os.path.relpath(p, a.build).replace(os.sep, "/")
 
+    manifest_tables = set((manifest or {}).get("tables", {}) or {})
+
     def table_name_for(p):
         b = os.path.basename(p)
+        if rel_key(p) in manifest_tables:
+            return rel_key(p)
+        if b in manifest_tables:
+            return b
         return rel_key(p) if name_counts.get(b, 0) > 1 else b
 
     result = {
         "ok": True,
         "build": os.path.abspath(a.build),
+        "scanRoot": scan_root,
         "manifest": a.manifest or None,
         "expectedRecords": len(expected),
         "manifestStrings": int((manifest or {}).get("counts", {}).get("records") or len(expected)),
@@ -773,6 +859,7 @@ def main():
             result["ok"] = False
             continue
         per_asset = {"file": path, "textAssets": 0, "monobehaviourTables": 0, "records": 0}
+        occ_seen.clear()  # cada arquivo numera as proprias ocorrencias
         for obj in [o for sf in serialized_files(env) for o in sf.objects.values()]:
             if obj.type.name == "TextAsset":
                 try:
@@ -840,13 +927,14 @@ def main():
         except Exception:
             continue
         table = table_name_for(path)
+        occ_seen.clear()
         recs = scene_labels().label_records(scene_labels().find_labels(blob), table, path)
         recs += scene_labels().tip_records(scene_labels().find_tips(blob), table, path)
         result["assets"].append({"file": path, "scene": True, "records": len(recs)})
         for rec in recs:
             add_found(table, rec["id"], rec["field"], rec.get("text"))
     # Fontes TTF/OTF soltas: uma varredura so, fora do loop dos .assets.
-    all_fonts.extend(collect_font_files(a.build, a.font_dir))
+    all_fonts.extend(collect_font_files(scan_root, a.font_dir))
 
     # 1) contagem por tabela (manifest x extraido)
     by_table = {}
@@ -866,36 +954,40 @@ def main():
     file_paths = {}
     for p in all_paths:
         file_paths[rel_key(p)] = p
-    for p in all_paths:
-        file_paths.setdefault(os.path.basename(p), p)
-    for key in expected:
-        if key in found_text:
+        file_paths[os.path.basename(p)] = p
+    found_groups = {}
+    for key, text in found_text.items():
+        found_groups.setdefault(key[:3], set()).add(str(text or ""))
+    for triple, entry in groups.items():
+        if triple in found_groups:
             continue
-        path = file_paths.get(key[0])
+        path = file_paths.get(triple[0])
         if not path:
             continue
-        text = slot_text(path, key[1])
+        text = slot_text(path, triple[1])
         if text is None:
             # id fossil: o slot e achado pelo texto da traducao, nao pelo offset.
-            alvo = (expected.get(key) or {}).get("translation")
-            off = slot_by_text(path, alvo) if alvo else None
+            alvo = entry.get("translation")
+            off = slot_by_text(path, alvo, source=(entry.get("source") or "")) if alvo else None
             text = slot_text(path, "0x%08x" % off) if off is not None else None
         if text is None:
             continue
+        key = (triple[0], triple[1], triple[2], 0)
         found_text[key] = text
         texts_by_key.setdefault(key, set()).add(text)
         seen.add(key)
+        found_groups.setdefault(triple, set()).add(str(text))
 
-    scanned_tables = {k[0] for k in found_text}
-    missing, unverified, pending = classify_missing(expected, found_text, scanned_tables)
+    scanned_tables = {k[0] for k in found_groups}
+    missing, unverified, pending = classify_missing(groups, found_groups, scanned_tables)
     mismatched, synced = [], []
-    for key, entry in expected.items():
-        if key not in found_text:
+    for triple, entry in groups.items():
+        if triple not in found_groups:
             continue
         translation = entry.get("translation")
         if translation is None:
             continue
-        values = {str(v).strip() for v in texts_by_key.get(key, set())}
+        values = {str(v).strip() for v in found_groups.get(triple, set())}
         if str(translation).strip() in values:
             continue
         # O binario e a verdade: se ele tem uma traducao (sem CJK) e o manifesto
@@ -905,14 +997,14 @@ def main():
         # Qualquer texto sem CJK pode ser o idioma original (nao traduzido): o
         # manifesto so muda com ressincronizacao explicita; senao continua mismatch.
         if a.resync_manifest and valido and manifest is not None:
-            bucket = ((manifest.get("tables") or {}).get(key[0]) or {}).get(key[1])
-            if isinstance(bucket, dict) and isinstance(bucket.get(key[2]), dict):
-                bucket[key[2]]["translation"] = valido[0]
-                bucket[key[2]]["synced"] = True
-                synced.append({"table": key[0], "id": key[1], "field": key[2],
+            bucket = ((manifest.get("tables") or {}).get(triple[0]) or {}).get(triple[1])
+            if isinstance(bucket, dict) and isinstance(bucket.get(triple[2]), dict):
+                bucket[triple[2]]["translation"] = valido[0]
+                bucket[triple[2]]["synced"] = True
+                synced.append({"table": triple[0], "id": triple[1], "field": triple[2],
                                "de": str(translation)[:60], "para": valido[0][:60]})
                 continue
-        mismatched.append({"table": key[0], "id": key[1], "field": key[2],
+        mismatched.append({"table": triple[0], "id": triple[1], "field": triple[2],
                            "esperado": str(translation)[:80], "encontrado": sorted(values)[:2]})
     # Binario lido e texto confere = o registro FOI entregue, mesmo que o manifesto
     # tenha ficado com `injected: false` (extraido nunca injetado). Sem isso um
@@ -920,20 +1012,20 @@ def main():
     # identico a origem e por isso nunca teve o que reescrever.
     injected_synced = []
     if a.sync_manifest and manifest is not None:
-        for key, entry in expected.items():
-            if key not in found_text or (entry or {}).get("injected") is not False:
+        for triple, entry in groups.items():
+            if triple not in found_groups or (entry or {}).get("injected") is not False:
                 continue
             translation = str((entry or {}).get("translation") or "").strip()
             if not translation or CJK_RE.search(translation) or CN_PUNCT_RE.search(translation):
                 continue
-            values = {str(v).strip() for v in texts_by_key.get(key, set())}
+            values = {str(v).strip() for v in found_groups.get(triple, set())}
             if translation not in values:
                 continue
-            bucket = ((manifest.get("tables") or {}).get(key[0]) or {}).get(key[1])
-            if isinstance(bucket, dict) and isinstance(bucket.get(key[2]), dict):
-                bucket[key[2]]["injected"] = True
-                bucket[key[2]]["injectedBy"] = "audit"
-                injected_synced.append({"table": key[0], "id": key[1], "field": key[2]})
+            bucket = ((manifest.get("tables") or {}).get(triple[0]) or {}).get(triple[1])
+            if isinstance(bucket, dict) and isinstance(bucket.get(triple[2]), dict):
+                bucket[triple[2]]["injected"] = True
+                bucket[triple[2]]["injectedBy"] = "audit"
+                injected_synced.append({"table": triple[0], "id": triple[1], "field": triple[2]})
     if (synced or injected_synced) and a.manifest:
         try:
             write_manifest_atomic(a.manifest, manifest)

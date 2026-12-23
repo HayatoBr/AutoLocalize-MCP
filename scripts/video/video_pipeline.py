@@ -977,18 +977,51 @@ def probe_video(ffprobe, caminho):
 
 
 def to_mp4(origem, destino, radvideo=None, ffmpeg=None):
-    """`.bik` → `.mp4` lossless. Sem RAD, tenta o ffmpeg (nem toda build lê .bik)."""
+    """`.bik` → `.mp4` lossless. ffmpeg primeiro (builds atuais já leem Bink);
+    sem ele, cai no RAD Video Tools com o subcomando `BinkConv`."""
     if origem.lower().endswith(".bik"):
+        if ffmpeg:
+            try:
+                run([ffmpeg, "-y", "-i", origem, "-an", "-c:v", "libx264", "-crf", "0",
+                     "-preset", "ultrafast", destino], timeout=7200)
+                if os.path.exists(destino):
+                    return destino
+            except (RuntimeError, subprocess.TimeoutExpired):
+                pass
         if radvideo:
-            run([radvideo, origem, destino, "/q"], timeout=3600)
+            # radvideo64 é GUI: sem o subcomando BinkConv ele só abre a janela e
+            # trava o pipeline (validação real com GBLOGO.bik).
+            try:
+                run([radvideo, "BinkConv", origem, destino], timeout=3600)
+            except (RuntimeError, subprocess.TimeoutExpired) as exc:
+                raise RuntimeError(f"RAD Video Tools falhou ao converter {os.path.basename(origem)}: {exc}") from exc
             if not os.path.exists(destino):
                 raise RuntimeError("RAD Video Tools não gerou o .mp4")
             return destino
-        if not ffmpeg:
-            raise RuntimeError(".bik exige radvideo64.exe ou ffmpeg com suporte a Bink")
+        raise RuntimeError(".bik exige ffmpeg com suporte a Bink ou radvideo64.exe")
     run([ffmpeg, "-y", "-i", origem, "-an", "-c:v", "libx264", "-crf", "0",
          "-preset", "ultrafast", destino], timeout=7200)
     return destino
+
+
+def to_bik(radvideo, mp4, bik, timeout=300):
+    """MP4 renderizado → `.bik` via `binkc`; devolve o `.bik` ou None.
+
+    radvideo64 é binário GUI: se a interface não responder (sessão sem desktop,
+    CLI sem suporte), o pipeline não pode travar; mantém o MP4 renderizado.
+    """
+    if not radvideo or not os.path.exists(radvideo):
+        return None
+    try:
+        run([radvideo, "binkc", mp4, bik, "/n"], timeout=timeout, check=False)
+    except (RuntimeError, subprocess.TimeoutExpired):
+        try:
+            if os.path.exists(bik):
+                os.remove(bik)
+        except OSError:
+            pass
+        return None
+    return bik if os.path.exists(bik) else None
 
 
 def extract_frames(ffmpeg, origem, pasta, audio):
@@ -998,8 +1031,20 @@ def extract_frames(ffmpeg, origem, pasta, audio):
         run([ffmpeg, "-y", "-i", origem, "-fps_mode", "passthrough", saida], timeout=7200)
     except RuntimeError:
         run([ffmpeg, "-y", "-i", origem, "-vsync", "0", saida], timeout=7200)
-    run([ffmpeg, "-y", "-i", origem, "-vn", "-acodec", "copy" if origem.lower().endswith(".mp4") else "aac",
-         audio], timeout=3600)
+    # Áudio é opcional: Bink de logo/menu não tem faixa de som. `-map 0:a:0?`
+    # evita o erro "Output file does not contain any stream"; sem áudio o render
+    # segue em silêncio.
+    try:
+        run([ffmpeg, "-y", "-i", origem, "-vn", "-map", "0:a:0?",
+             "-acodec", "copy" if origem.lower().endswith(".mp4") else "aac",
+             audio], timeout=3600)
+    except RuntimeError:
+        pass
+    if os.path.exists(audio) and os.path.getsize(audio) == 0:
+        try:
+            os.remove(audio)
+        except OSError:
+            pass
     return sorted(os.listdir(pasta))
 
 
@@ -1950,12 +1995,10 @@ def pipeline(video, slug, roi_ratio=0.35, subvideo=48, font_size=None,
                                    f"{stem}_PTBR{'.mp4' if extensao in SAIDA_MP4 else extensao}")
             render(ffmpeg, band_dir, audio, None, destino, info["fps"])
             if extensao == ".bik":
-                rad = find_radvideo()
-                if rad:
-                    bik = os.path.join(saida_dir, f"{stem}_PTBR.bik")
-                    run([rad, destino, bik, "/q"], timeout=24 * 3600, check=False)
-                    if os.path.exists(bik):
-                        destino = bik
+                bik = os.path.join(saida_dir, f"{stem}_PTBR.bik")
+                feito = to_bik(find_radvideo(), destino, bik)
+                if feito:
+                    destino = feito
             progress.complete("Vídeo traduzido", preview_image_path=relatorio)
             return {"ok": True, "engine": "band", "output": destino, "report": relatorio,
                     "blocks": len(cues), "cues": len(cues), "frames": len(frames),
@@ -2037,12 +2080,10 @@ def pipeline(video, slug, roi_ratio=0.35, subvideo=48, font_size=None,
         render(ffmpeg, final_dir if os.path.isdir(final_dir) else frames_dir,
                audio, ass_path, destino, info["fps"])
         if extensao == ".bik":
-            rad = find_radvideo()
-            if rad:
-                bik = os.path.join(saida_dir, f"{stem}_PTBR.bik")
-                run([rad, destino, bik, "/q"], timeout=24 * 3600, check=False)
-                if os.path.exists(bik):
-                    destino = bik
+            bik = os.path.join(saida_dir, f"{stem}_PTBR.bik")
+            feito = to_bik(find_radvideo(), destino, bik)
+            if feito:
+                destino = feito
         progress.complete("Vídeo traduzido", preview_image_path=relatorio)
         return {"ok": True, "output": destino, "report": relatorio,
                 "blocks": len(blocos), "cues": len(cues), "frames": len(frames),
