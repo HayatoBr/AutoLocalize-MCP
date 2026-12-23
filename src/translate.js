@@ -429,6 +429,9 @@ function preparePipelineRecord(record, index, entries, sourceLang, pack = {}) {
     speaker: canonicalSpeaker(parsed.speaker, pivot.speaker || (parsed.speaker ? pivotSpeakerName(record.pivot || "") : ""), entries, { speakers: pack.speakers || {} }),
     homophoneFixed: normalized.changed,
     hasColorTag: /<color=/i.test(String(record.source ?? "")),
+    // Literal preservado: a marca precisa chegar a usableTranslationBody/QA
+    // (sem isso o CJK permitido em translate:false era recusado e a fala saía vazia).
+    ...(record.translate === false ? { translate: false } : {}),
     draft: "",
     polished: "",
   };
@@ -496,7 +499,7 @@ async function repairGlossaryText(item, text, misses, cfg) {
 /** Aplica o reparo de glossário numa linha finalizada (sem tocar no que já está ok). */
 async function applyGlossaryRepair(item, text, cfg, stats) {
   if (!text || !cfg.entries?.length || !cfg.generate) return text;
-  const miss = (value) => glossaryMisses({ source: item.source, pivot: item.bodyEn, translation: value }, cfg.entries);
+  const miss = (value) => glossaryMisses({ source: item.source, pivot: item.bodyEn, translation: value, translate: item.translate }, cfg.entries);
   const misses = miss(text);
   if (!misses.length) return text;
   stats.glossaryRepairs ||= { attempted: 0, fixed: 0 };
@@ -539,7 +542,7 @@ async function enforceLineBudget(item, text, cfg, stats) {
   stats.dialogOverBudget = (stats.dialogOverBudget || 0) + 1;
   const prefix = item.speaker ? `${item.speaker}: ` : "";
   const rawBody = prefix && String(text).startsWith(prefix) ? String(text).slice(prefix.length) : String(text);
-  const miss = (value) => glossaryMisses({ source: item.source, pivot: item.bodyEn, translation: value }, cfg.entries || []);
+  const miss = (value) => glossaryMisses({ source: item.source, pivot: item.bodyEn, translation: value, translate: item.translate }, cfg.entries || []);
   // Tags viram marcadores `__CT_n__`: o gemma 12B quebrava `<color=...>` ao
   // condensar e a comparação de assinatura rejeitava o resultado.
   const tags = String(text).match(TAG_SIG_RE) || [];
@@ -848,7 +851,8 @@ async function runTwoPhasePipeline(records, pending, cfg) {
       finalText = await enforceLineBudget(item, repairedGlossary, repairCfg, stats);
       // Recalcula pós-reparo: o reparo de glossário/teto pode ter corrigido (ou
       // criado) CJK/estrutura; a telemetria tem de refletir o texto final.
-      stats.cjkResidual += hasResidualCjk(finalText) ? 1 : 0;
+      // Literal preservado (translate:false) pode conter CJK de propósito.
+      stats.cjkResidual += (item.translate !== false && hasResidualCjk(finalText)) ? 1 : 0;
       if (!finalText || /__PH_\d+__/.test(finalText) || (item.tokens || []).some((t) => !finalText.includes(t))) stats.structureFailed++;
       if (item.speaker) stats.speakers.normalized++;
       results.set(item.index, finalText);
@@ -918,7 +922,8 @@ async function runSinglePass(records, batches, cfg) {
       let finalText = finalizePipelineItem(item, value, cfg.entries);
       const repairedGlossary = await applyGlossaryRepair(item, finalText, cfg, stats);
       finalText = await enforceLineBudget(item, repairedGlossary, { ...cfg, stats }, stats);
-      stats.cjkResidual += hasResidualCjk(finalText) ? 1 : 0;
+      // Literal preservado (translate:false) pode conter CJK de propósito.
+      stats.cjkResidual += (item.translate !== false && hasResidualCjk(finalText)) ? 1 : 0;
       if (!finalText || /__PH_\d+__/.test(finalText) || (item.tokens || []).some((t) => !finalText.includes(t))) stats.structureFailed++;
       if (item.speaker) stats.speakers.normalized++;
       results.set(item.index, finalText);
