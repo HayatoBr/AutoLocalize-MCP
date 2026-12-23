@@ -1,3 +1,4 @@
 {
+  "_note": "model afeta so translateModel/translateUiModel/translateGlossaryModel; translateDraftModel (Fase 1) e translatePolishModel (Fase 2) vem de TRANSLATE_DRAFT_MODEL/TRANSLATE_POLISH_MODEL (env) ou dos campos proprios do pipeline.",
   "model": "qwen3-vl-8b-gpu"
 }

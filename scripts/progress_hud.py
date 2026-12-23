@@ -406,6 +406,9 @@ class ProgressHud:
         pct = state.get("percent")
         pct = percent(current, total) if pct is None else float(pct)
         status = state.get("status") or "running"
+        doc = health(state, self.stall_seconds)
+        if doc["state"] == "running":
+            self._finalized = False
 
         self.title_label.configure(text=clip(title, 58))
         self.project_label.configure(text=f"{project}  ·  {task}".strip(" ·"))
@@ -432,7 +435,6 @@ class ProgressHud:
 
         self._render_preview(state)
 
-        doc = health(state, self.stall_seconds)
         can_pause = bool(state.get("canPause")) or status == "paused"
         if self._pending:
             acked = ((self._pending == "pause" and status == "paused")
@@ -476,6 +478,11 @@ class ProgressHud:
             self.status_label.configure(text="Pausado — use Continuar", fg=WARN)
             self.task_label.configure(text="PAUSADO", fg=WARN)
             self.close_at = None
+        elif doc["state"] == "missing":
+            self.title_label.configure(text="Aguardando arquivo de progresso…")
+            self.status_label.configure(text="Aguardando arquivo de progresso…", fg=MUTED)
+            self.task_label.configure(text="AGUARDANDO", fg=MUTED)
+            self.close_at = None
         else:
             self.status_label.configure(text="Atualiza a cada 300 ms", fg=MUTED)
             self.task_label.configure(fg=MUTED)
@@ -485,12 +492,13 @@ class ProgressHud:
         image_path = state.get("previewImagePath") or ""
         source = clip(state.get("previewSource") or "", 170)
         target = clip(state.get("previewTarget") or "", 190)
-        if image_path and os.path.exists(image_path):
+        # Só troca o texto pela miniatura se a imagem carregar de verdade; sem
+        # Pillow (ou arquivo inválido) o fallback de texto continua visível.
+        if image_path and os.path.exists(image_path) and self._load_thumb(image_path):
             self.preview_caption.configure(text=f"Textura  ·  {os.path.basename(image_path)}")
             for widget in (self.orig_caption, self.orig_label, self.tgt_caption, self.tgt_label):
                 widget.pack_forget()
-            if self._load_thumb(image_path):
-                self.thumb_label.pack(fill="x", padx=10, pady=(2, 8))
+            self.thumb_label.pack(fill="x", padx=10, pady=(2, 8))
             return
         self.thumb_label.pack_forget()
         self.preview_caption.configure(text="Última fala concluída" if (source or target) else "Prévia")

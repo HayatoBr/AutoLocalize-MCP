@@ -71,6 +71,7 @@ export function validateVideoOptions(a = {}) {
     subvideoLength: subvideo,
     inpaintEngine: engine,
     fontSize,
+    reuseAss: a.reuseAss ? path.resolve(String(a.reuseAss)) : "",
     dryRun: a.dryRun === true,
   };
 }
@@ -97,6 +98,7 @@ export function toolTranslateVideo(opts = {}) {
     "--inpaint-engine", o.inpaintEngine,
     "--lang", idioma === "zh" ? "ch" : idioma];
   if (o.fontSize) args.push("--font-size", String(o.fontSize));
+  if (o.reuseAss) args.push("--reuse-ass", o.reuseAss);
   if (o.dryRun) args.push("--dry-run");
 
   const r = spawnSync(pickPythonVideo(), args, {

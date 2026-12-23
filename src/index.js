@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** AutoLocalize-MCP v0.39.2 — 31 tools (pipeline estruturado + telemetria events.jsonl, patches declarativos, promote_fix, patch_font, project_journal, o gate de release build_nsis_installer, translate_video e a auditoria visual visual_qa_capture). */
+/** AutoLocalize-MCP v0.40.0 — 31 tools (pipeline estruturado + telemetria events.jsonl, patches declarativos, promote_fix, patch_font, project_journal, o gate de release build_nsis_installer, translate_video e a auditoria visual visual_qa_capture). */
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -39,10 +39,10 @@ ensureProjectsRoot();
 fs.mkdirSync(CONFIG.workspaceDir, { recursive: true });
 fs.mkdirSync(CONFIG.translatedDir, { recursive: true });
 
-const server = new McpServer({ name: "AutoLocalize-MCP", version: "0.39.2" });
+const server = new McpServer({ name: "AutoLocalize-MCP", version: "0.40.0" });
 const asText = (r) => ({ content: [{ type: "text", text: JSON.stringify(r, null, 2) }] });
 
-// ---- Projetos isolados (3 tools) ----
+// ---- Projetos isolados (4 tools) ----
 server.tool(
   "init_project",
   {
@@ -117,6 +117,7 @@ server.tool("translate_video", {
   inpaintEngine: z.enum(["band", "lama", "propainter"]).optional(),
   videoMode: z.enum(["band", "lama", "propainter"]).optional(),
   fontSize: z.number().optional(),
+  reuseAss: z.string().optional(),
   dryRun: z.boolean().optional(),
 }, async (a) => asText(toolTranslateVideo(a)));
 // ---- 31ª tool: auditoria visual automática em segundo plano (visual_qa_capture) ----
@@ -167,6 +168,9 @@ server.tool("patch_font", {
   fontNames: z.array(z.string()).optional(),
   charset: z.string().optional(),
   includeTmp: z.boolean().optional(),
+  scan: z.boolean().optional(),
+  rebuildAccents: z.boolean().optional(),
+  allowResize: z.boolean().optional(),
   dryRun: z.boolean().optional(),
 }, async (a) => asText(toolPatchFont(a)));
 server.tool("promote_fix", {
@@ -184,10 +188,12 @@ server.tool("detect_engine", { gameDir: z.string(), projectSlug: z.string().opti
 server.tool("validate_patch", {
   workDir: z.string().optional(), strictAccents: z.boolean().optional(), projectSlug: z.string().optional(),
   auditBuild: z.boolean().optional(), fontDir: z.string().optional(), uiLang: z.string().optional(),
+  syncManifest: z.boolean().optional(),
 }, async (a) => asText(toolValidatePatch(a.workDir, {
   strictAccents: a.strictAccents, projectSlug: a.projectSlug, auditBuild: a.auditBuild, fontDir: a.fontDir, uiLang: a.uiLang,
+  syncManifest: a.syncManifest === true,
 })));
-server.tool("apply_glossary", { text: z.string(), field: z.string().optional(), table: z.string().optional() }, async ({ text, field, table }) => asText(applyGlossary(text, undefined, { field, table })));
+server.tool("apply_glossary", { text: z.string(), field: z.string().optional(), table: z.string().optional(), projectSlug: z.string().optional() }, async ({ text, field, table, projectSlug }) => asText(applyGlossary(text, undefined, { field, table, projectSlug })));
 const glossaryRecord = z.object({
   text: z.string().optional(), source: z.string().optional(), table: z.string().optional(),
   id: z.string().optional(), field: z.string().optional(), kind: z.string().optional(),
@@ -201,7 +207,7 @@ server.tool("build_glossary", {
 })));
 const translationRecord = z.object({
   table: z.string().optional(), id: z.string().optional(), field: z.string().optional(),
-  node: z.string().optional(), kind: z.string().optional(),
+  node: z.string().optional(), kind: z.string().optional(), occurrence: z.number().optional(),
   source: z.string().optional(), text: z.string().optional(), pivot: z.string().optional(),
   translation: z.string().optional(), translate: z.boolean().optional(),
 });
@@ -210,7 +216,7 @@ server.tool("translate_texts", {
   sourceLang: z.string().optional(), pivotLang: z.string().optional(), tone: z.string().optional(),
   model: z.string().optional(), projectSlug: z.string().optional(),
   batchSize: z.number().optional(), resume: z.boolean().optional(),
-  pipelineMode: z.enum(["2phase", "single"]).optional(),
+  pipelineMode: z.enum(["2phase", "single"]).optional(), task: z.enum(["ui", "literary"]).optional(),
   draftModel: z.string().optional(), polishModel: z.string().optional(),
   windowSize: z.number().optional(), polishNumCtx: z.number().optional(),
   polishTemperature: z.number().optional(),
@@ -224,7 +230,7 @@ server.tool("translate_texts", {
   sourceLang: a.sourceLang || "en", pivotLang: a.pivotLang, tone: a.tone || "neutro",
   model: a.model, projectSlug: a.projectSlug,
   batchSize: a.batchSize, resume: a.resume, records: a.records,
-  pipelineMode: a.pipelineMode, draftModel: a.draftModel, polishModel: a.polishModel,
+  pipelineMode: a.pipelineMode, task: a.task, draftModel: a.draftModel, polishModel: a.polishModel,
   windowSize: a.windowSize, polishNumCtx: a.polishNumCtx,
   polishTemperature: a.polishTemperature,
   tableFilter: a.tableFilter, ids: a.ids, forceRetranslate: a.forceRetranslate,

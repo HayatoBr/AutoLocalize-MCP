@@ -1,6 +1,6 @@
 # AutoLocalize-MCP — STATUS
 
-**Versão:** 0.39.2 · **Tools MCP:** 31 · **Testes:** 112/112 (`npm test`, sem GPU)
+**Versão:** 0.40.0 · **Tools MCP:** 31 · **Testes:** 125/125 (`npm test`, sem GPU)
 
 > Histórico detalhado por versão/validação: `CHANGELOG.md`.
 > Capacidades vigentes: `core/CAPABILITIES.md` + `engines/<engine>/CAPABILITIES.md`.
@@ -35,11 +35,25 @@
   (vence); `apply_patches` idempotente, regra sem ocorrência = `W_STALE_PATCH`.
 - **Tradução híbrida em 2 fases**: rascunho fiel (`hy-mt1.5`, temp 0.1) →
   descarga de VRAM (`keep_alive: 0`) → polimento contextual (temp 0.3) em janelas
-  do mesmo `table/id` **roteado por tipo de texto**: diálogo/lore/itens com
-  `gemma3-12b-it:q3_K_M`, UI curta/controles/`MsgTips`/`UITable`/glossário com o
-  modelo único `qwen3-vl-8b-gpu` (sem modo CPU; ver §0.2 do `AGENTS.md`); falante fora do texto, irmãos no mesmo lote, retomada automática
-  (`translate_resume.json`), retradução seletiva por `tableFilter`/`ids`/
-  `forceRetranslate` e pareamento `pairTables` (ZH origem + EN pivô).
+  do mesmo `table/id` **roteado por tipo de texto** (ou forçado por `task`
+  `ui`/`literary`): diálogo/lore/itens com `gemma3-12b-it:q3_K_M`, UI
+  curta/controles/`MsgTips`/`UITable`/glossário com o modelo único
+  `qwen3-vl-8b-gpu` (sem modo CPU; ver §0.2 do `AGENTS.md`); falante fora do texto,
+  irmãos no mesmo lote, retomada automática (`translate_resume.json`),
+  retradução seletiva por `tableFilter`/`ids`/`forceRetranslate` e pareamento
+  `pairTables` (ZH origem + EN pivô). Dados do jogo (falantes, glossário base,
+  homófonos) vivem em `projects/<slug>/language_pack.json`, lido por
+  `loadLanguagePack` (aviso em log quando ausente; o núcleo não herda termos de
+  outro projeto).
+- **LLM local (`think: false`)**: todas as chamadas de lote enviam `think: false`
+  por padrão; em HTTP 400 de rota/modelo que não reconhece o campo, o pedido é
+  reenviado sem a chave `think`. Rascunho e polimento vêm de
+  `TRANSLATE_DRAFT_MODEL`/`TRANSLATE_POLISH_MODEL` (não de `config/llm.json`).
+- **Auditoria de artefato somente-leitura (v0.40.0)**: `validate_patch` expõe
+  `syncManifest` com padrão `false` (`--sync-manifest` promove `injected:
+  false` → `true` só com o texto esperado, igual e sem CJK; `translation` só
+  muda com `--resync-manifest`). No manifesto e na auditoria, a chave carrega
+  `occurrence` (`table/id/field/occurrence`).
 - **Trava de glossário**: `E_GLOSSARY_MISS` (determinístico) quando termo
   obrigatório da origem/pivô não reaparece na tradução numa forma autorizada.
 - **Memória x tabela**: toda aprovação faz write-back em
@@ -58,10 +72,10 @@
 - **Diálogo de UMA linha (v0.30.0)**: `qa_limits.slot` aceita `singleLine` +
   `severity`; `Dialog.content` do Bloody Spell tem teto de **102 colunas**
   contando `Falante: ` (erro bloqueante). O polimento recebe
-  `[LIMITE] corpo da fala: no máximo N caracteres` e fala que estoura ganha até
-  três condensações encadeadas (`buildCondensePrompt`) e, se o 12B ainda passar,
-  um corte determinístico (`shrinkToBudget`) preservando tags e glossário
-  (`pipeline.dialogOverBudget/dialogCondensed/dialogShrunk`). Tom wuxia sem gíria/calque
+  `[LIMITE] corpo da fala: no máximo N caracteres` e fala que estoura passa por até
+  três tentativas de condensação + uma de “faltam N caracteres” (`buildCondensePrompt`,
+  até 4 chamadas) e, se ainda passar, por um corte determinístico (`shrinkToBudget`)
+  preservando tags e glossário (`pipeline.dialogOverBudget/dialogCondensed/dialogShrunk`). Tom wuxia sem gíria/calque
   passa por `05_review/qa_rules.json` e pelos normalizadores `Pra/pra/tá`; são
   válidos também sobre `03_translated/tables/*.xml`.
 - **HUD de progresso (v0.29.0)**: `translate_texts`/`translate_texture`/
@@ -72,7 +86,9 @@
   janela; o arquivo continua sendo escrito.
 - **Pausar/Continuar + `.bat` por projeto (v0.39.0)**: botão no HUD grava
   `progress.json.control.json` (`pause`/`resume`); o tracker (JS/Python) para
-  após o item atual em `status: "paused"` e retoma no `resume`. Cada projeto
+  após o item atual em `status: "paused"` (pausa não bloqueante: `tickAsync`/
+  `waitIfPausedAsync` mantêm o event loop livre; heartbeat ~30 s) e retoma no
+  `resume`; a taxa/ETA de lote retomado usam `startCurrent`. Cada projeto
   recebe `continuar_traducao.bat` automático (`createProject` e lotes com
   `projectSlug`); o launcher `scripts/continue_batch.py` lê
   `projects/<slug>/continue.json`, recusa segundo lote vivo, limpa pausa/lock
@@ -142,9 +158,11 @@ fontes, offset patch): `engines/unity/CAPABILITIES.md`.
   `02_glossaries/glossary.json` perde consistência de termos.
 - **Slot fixo**: `UITable`/rótulo de cena preservam tamanho — texto maior que o
   slot vira `overflow` e a string precisa encurtar.
-- **Diálogo de 1 linha**: o teto de 102 colunas é 
-  `bloodyspell/05_review/qa_limits.json`; a condensação automática é uma tentativa
-  por fala — o que ainda estourar fica como `E` no QA (não é truncado em silêncio).
+- **Diálogo de 1 linha**: o teto de 102 colunas é
+  `bloodyspell/05_review/qa_limits.json`; fala que estoura passa por até 4
+  chamadas de condensação (`buildCondensePrompt`) e, se ainda passar, por corte
+  determinístico (`shrinkToBudget`, preservando tags e glossário); o que ainda
+  estourar fica como `E` no QA.
 - **Parser de `MonoBehaviour`** cobre `UITable` + listas do Modo Foto; outros
   layouts exigem parser novo (`monobehaviour_table.py`/`photo_option_lists.py`).
 - **Manifesto por `table/id/field`**: XML que repete o mesmo par em vários nós

@@ -4,10 +4,10 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-**Versão:** v0.39.2 · **31 tools MCP** · **112 testes** — os mesmos valores de
+**Versão:** v0.40.0 · **31 tools MCP** · **125 testes** — os mesmos valores de
 `package.json` e `STATUS.md`.
 
-- **31 tools MCP** (stdio) e **111 testes** locais que rodam **sem GPU**.
+- **31 tools MCP** (stdio) e **125 testes** locais que rodam **sem GPU**.
 - **Slot medido por chave na tabela de UI** (v0.31.4): `05_review/ui_width_allow.json`
   dá o `columns` medido na tela para o rótulo cujo original en é mais curto que a
   caixa real (`Hard` → `Difícil` no menu de dificuldade); o scanner
@@ -240,7 +240,7 @@ reaproveita essas traduções e só manda ao Ollama o que ainda não existe.
 npm install
 # dependências Python do pipeline (PIL, OCR, download de modelos)
 tools\env\Scripts\python.exe -m pip install -r requirements.txt
-npm test      # 111 testes, sem GPU e sem ComfyUI ativo
+npm test      # 125 testes, sem GPU e sem ComfyUI ativo
 npm start     # sobe o servidor MCP (stdio: Claude Desktop / app MCP)
 ```
 
@@ -301,10 +301,13 @@ e ComfyUI em `C:\ComfyUI` com `main.py`.
   `.assets` via UnityPy (mesmo tamanho, padding com espaços), gera
   `06_build/build_manifest.json`, backup do original, MD5, `LEIA-ME_PTBR.txt` e a
   árvore `patch/` pronta para copiar; sem tabelas, mantém o zip legado.
-- `validate_patch(workDir?, strictAccents?, projectSlug?)` — QA de arquivos +
+- `validate_patch(workDir?, strictAccents?, projectSlug?, syncManifest?)` — QA de arquivos +
   **auditoria do artefato**: reextrai o que foi injetado no `.assets` do pacote e
   compara com o manifesto (registros, CJK, estrutura) e com os glifos do PT-BR
   (`Font` assets/cmap TTF/OTF); problemas entram em `05_review/needs_review.json`.
+  `syncManifest` é `false` por padrão (somente leitura); `true` promove
+  `injected: false` → `true` quando o binário comprova o texto esperado, e
+  `translation` só muda com `--resync-manifest` explícito.
 - `resolve_review(items?, all?, projectSlug?)` — limpa da fila o que foi
   aprovado/corrigido (por `id` ou tudo), devolvendo o que restou.
 - `apply_patches(projectSlug?, dryRun?)` — aplica a cascata declarativa
@@ -317,7 +320,7 @@ e ComfyUI em `C:\ComfyUI` com `main.py`.
 - `locate_text_surfaces(gameDir, projectSlug?)` — enumera `TextAsset` + tabelas
   `MonoBehaviour`, classifica formato/idioma/`path_id`/bytes/slot ativo e grava
   `textSurfaces` no `project.json` (usado por `plan_extraction`).
-- `apply_glossary(text)` / `clean_map(map)`.
+- `apply_glossary(text, field?, table?, projectSlug?)` / `clean_map(map)`.
 - `smoke_test_game(exePath, ..., projectSlug?)` — sobe o jogo, lê o `Player.log` e
   salva log + `smoke_result.json` em `06_build/`.
 - `visual_qa_capture(mode?, projectSlug?, inputDir?, exePath?, lang?, launchGame?,
@@ -363,7 +366,7 @@ e ComfyUI em `C:\ComfyUI` com `main.py`.
 2. `translate_texts(records | texts, sourceLang?, pivotLang?, tone?, model?,
    batchSize?, resume?, projectSlug?, pipelineMode?, draftModel?, polishModel?,
    windowSize?, polishNumCtx?, polishTemperature?, tableFilter?, ids?,
-   forceRetranslate?, pairTables?, tablesDir?, writeTables?)` — aceita registros
+   forceRetranslate?, pairTables?, tablesDir?, writeTables?, task?)` — aceita registros
    estruturados (`{table,id,field,source,pivot}`), pareia tabelas paralelas
    (`equipment.xml` zh + `equipment_en.xml`) e manda origem + pivô no prompt
    (segue o sentido do original, inglês só como apoio); agrupa campos irmãos
@@ -377,11 +380,13 @@ e ComfyUI em `C:\ComfyUI` com `main.py`.
    `MHKetbi/Unsloth_gemma3-12b-it:q3_K_M`; UI curta, controles, `MsgTips`,
    `UITable` e `build_glossary` → `qwen3-vl-8b-gpu` (modelo único texto+visão).
    `classifyTranslationTask` decide pelo `table`/`field` de cada lote (string
-   solta e curta conta como UI), e `draftModel`/`polishModel` explícitos vencem.
+   solta e curta conta como UI), `task` (`ui`/`literary`) força o roteamento e
+   `draftModel`/`polishModel` explícitos vencem.
    Placeholders/tags viram `__PH_n__` e são restaurados/validados; `\n` perdido
    é reconstruído por `segment_split`. `pipelineMode: "single"` faz um passe
-   único (fallback de mocks/offline). **Blindagens**: homófono `这一代` → `这一带`,
-   glossário base ZH (controles/entidades), toda linha com `<color=...>` passa
+   único (fallback de mocks/offline). **Blindagens**: homófonos e glossário base
+   vêm de `projects/<slug>/language_pack.json` (lido por `loadLanguagePack`, com
+   aviso em log quando ausente; ex.: `这一代` → `这一带`), toda linha com `<color=...>` passa
    pela Fase 2 com bordas internas limpas e o termo devolvido para dentro da
    tag, sujeito oculto conjugado em 1ª pessoa do singular e modal `可以/能/会`
    traduzido como capacidade (`conseguem atravessar`), nunca como fato passado.
@@ -469,7 +474,7 @@ Toda string extraída de Unity carrega contexto e volta para o binário:
 ### Fontes: glifos PT-BR e métricas de acento (v0.14.1–v0.14.2)
 
 - `patch_font(projectSlug?, gameDir?, donorFont?, fontNames?, charset?,
-  includeTmp?, rebuildAccents?, dryRun?)` — roda `scripts/unity-patch-font.py` (UnityPy +
+  includeTmp?, scan?, rebuildAccents?, allowResize?, dryRun?)` — roda `scripts/unity-patch-font.py` (UnityPy +
   Pillow) e injeta o que falta do conjunto
   `áàâãéêíóôõúüçÁÀÂÃÉÊÍÓÔÕÚÜÇºª«»—–…` mais todo caractere não-ASCII usado em
   `03_translated/*.jsonl`. Sem `dryRun`, grava o `.assets` patchado espelhando a
@@ -697,7 +702,7 @@ continua e a textura vai para `05_review/`.
 
 ### Vídeo com legenda queimada — `translate_video` (v0.33.6, validada)
 
-`translate_video(videoPath, projectSlug?, sourceLang?, roiBottomRatio?, subvideoLength?, inpaintEngine?, videoMode?, fontSize?, dryRun?)`
+`translate_video(videoPath, projectSlug?, sourceLang?, roiBottomRatio?, subvideoLength?, inpaintEngine?, videoMode?, fontSize?, reuseAss?, dryRun?)`
 tira a legenda queimada de `.mp4/.webm/.mkv/.bik/.unt` e coloca a nova em PT-BR
 (`.unt` = ASF/WMV do jogo; `.unt/.asf/.wmv` saem em `.mp4`, porque ASF não aceita
 `libx264`).
@@ -1009,6 +1014,10 @@ sair. Sem `tools/env`, cai para `pythonw` do PATH.
 | `AUTOLOCALIZE_NO_HUD` | vazio | `1` não abre a janela do HUD (`progress.json` continua) |
 | `LLM_MODEL` | vazio | força um modelo/perfil Ollama direto (vence `config/llm.json`; `LLM_MODE` foi retirado) |
 | `TRANSLATE_MODEL` | `qwen3-vl-8b-gpu` | override do modelo de tradução de texto (Ollama) |
+| `TRANSLATE_UI_MODEL` | `qwen3-vl-8b-gpu` | modelo de UI curta/controles (Fase 2 roteada) |
+| `TRANSLATE_GLOSSARY_MODEL` | `qwen3-vl-8b-gpu` | modelo de glossário/candidatos |
+| `TRANSLATE_DRAFT_MODEL` | `ali6parmak/hy-mt1.5:latest` | modelo da Fase 1 (rascunho fiel); `config/llm.json` não o altera |
+| `TRANSLATE_POLISH_MODEL` | `MHKetbi/Unsloth_gemma3-12b-it:q3_K_M` | modelo da Fase 2 (polimento literário); `config/llm.json` não o altera |
 | `OLLAMA_HOST` | `http://127.0.0.1:11434` | servidor Ollama |
 | `COMFYUI_DIR` | `C:\ComfyUI` | instalação do ComfyUI (`main.py`) |
 | `COMFYUI_URL` | `http://127.0.0.1:8188` | API do ComfyUI |
@@ -1023,7 +1032,7 @@ sair. Sem `tools/env`, cai para `pythonw` do PATH.
 
 ## Testes
 
-`npm test` roda **112 testes** sem GPU, sem ComfyUI ativo e sem rede. Cobrem:
+`npm test` roda **125 testes** sem GPU, sem ComfyUI ativo e sem rede. Cobrem:
 estrutura/metadados de projeto, `init_project`/`select_project`/`list_projects`,
 isolamento total entre dois projetos, `detect_engine` registrando `project.json`,
 `validate_patch` alimentando `05_review/`, memória de tradução (sha1 e chave
@@ -1129,6 +1138,15 @@ janela: o selftest usa `spawn` falso.
 geram `projects/<slug>/continuar_traducao.bat`; `scripts/continue_batch.py` lê
 `continue.json`, recusa segundo lote vivo e limpa estado órfão. Teste sem janela
 (selftest Python, filho Node para o `resume` e launcher real).
+
+**v0.40.0** adiciona (113–125): auditoria de correções e proteção de dados —
+confirmação de `think: false` por padrão com retry sem a chave em HTTP 400,
+`language_pack.json` por projeto (com aviso em log quando ausente), cobertura de
+`translate: false` no QA estrutural e `selectGlossaryTerms` por origem CJK;
+F1–F7 cobrem CJK/kana e `skipQa`, `parseTableXml` com aspas/CDATA/rich-text,
+`validate_patch` recursivo com `occurrence`/`syncManifest: false`, sync bloqueando
+CJK/placeholder, pausa assíncrona, launcher com lock, validador de build,
+fallback do HUD sem Pillow e schemas/Config documentados.
 
 ## Manutenção da documentação
 

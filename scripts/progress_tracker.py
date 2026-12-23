@@ -19,6 +19,7 @@ import os
 import subprocess
 import sys
 import time
+import weakref
 from datetime import datetime, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -56,7 +57,7 @@ def continue_bat_content(slug):
         "cd /d \"%%~dp0..\\..\"\r\n"
         "set \"PY=%%~dp0..\\..\\tools\\env\\Scripts\\python.exe\"\r\n"
         "if not exist \"%%PY%%\" set \"PY=python\"\r\n"
-        "\"%%PY%%\" -X utf8 \"%%~dp0..\\..\\scripts\\continue_batch.py\" %s\r\n"
+        "\"%%PY%%\" -X utf8 \"%%~dp0..\\..\\scripts\\continue_batch.py\" \"%s\"\r\n"
         "echo.\r\n"
         "echo Lote encerrado. Feche esta janela ou execute de novo para continuar.\r\n"
         "pause\r\n" % (slug, slug)
@@ -74,9 +75,20 @@ def ensure_continue_bat(slug, base_dir=None):
     try:
         os.makedirs(base, exist_ok=True)
         path = continue_bat_path(slug, base)
+        content = continue_bat_content(slug)
         if not os.path.exists(path):
             with open(path, "w", encoding="utf-8", newline="") as fh:
-                fh.write(continue_bat_content(slug))
+                fh.write(content)
+        else:
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    cur = fh.read()
+                # Só o .bat com o marcador é gerenciado; customizado nunca é sobrescrito.
+                if cur.lstrip().lower().startswith("rem autolocalize-mcp") and cur != content:
+                    with open(path, "w", encoding="utf-8", newline="") as fh:
+                        fh.write(content)
+            except Exception:
+                pass
         return path
     except Exception:
         return ""
@@ -107,7 +119,11 @@ def write_control(progress_path, action):
 
 
 def hud_disabled():
-    return str(os.environ.get("AUTOLOCALIZE_NO_HUD", "")).strip() == "1"
+    if str(os.environ.get("AUTOLOCALIZE_NO_HUD", "")).strip() == "1":
+        return True
+    if str(os.environ.get("npm_lifecycle_event", "")) == "test":
+        return True
+    return False
 
 
 def pid_alive(pid):
@@ -184,6 +200,16 @@ def pid_is_python(pid):
     return stem.startswith("python") or stem.startswith("pypy")
 
 
+def pid_is_runner(pid):
+    """Executor plausivel de lote: python*, pypy* ou node* (PID reciclado por
+    outro executavel nao mantem um lote 'ativo')."""
+    name = _process_image(pid)
+    if not name:
+        return False
+    stem = name[:-4] if name.endswith(".exe") else name
+    return stem.startswith(("python", "pypy", "node"))
+
+
 def hud_python():
     """Mesmo fallback do JS: pythonw do venv, depois python, depois PATH."""
     candidates = ([os.path.join(ROOT, "tools", "env", "Scripts", "pythonw.exe"),
@@ -246,17 +272,22 @@ def ensure_hud(progress_path, spawn=None):
             proc = subprocess.Popen(cmd, **kwargs)
             log_fh.close()
     except Exception as exc:
+        release_hud_lock(progress_path)
         _hud_log(progress_path, "spawn falhou: %s" % exc)
         return {"started": False, "reason": str(exc)}
     pid = int(getattr(proc, "pid", 0) or 0)
     if not pid:
+        release_hud_lock(progress_path)
         _hud_log(progress_path, "spawn sem pid")
         return {"started": False, "reason": "spawn-sem-pid"}
     try:
         os.makedirs(os.path.dirname(os.path.abspath(lock_file)), exist_ok=True)
-        with open(lock_file, "w", encoding="utf-8") as fh:
+        tmp_lock = "%s.%d.tmp" % (lock_file, os.getpid())
+        with open(tmp_lock, "w", encoding="utf-8") as fh:
             json.dump({"pid": pid, "startedAt": now_iso()}, fh)
+        os.replace(tmp_lock, lock_file)
     except Exception as exc:
+        release_hud_lock(progress_path)
         _hud_log(progress_path, "lock nao gravado: %s" % exc)
     return {"started": True, "pid": pid, "python": python}
 
@@ -272,12 +303,27 @@ def release_hud_lock(progress_path):
 
 
 def atomic_write(path, doc):
-    """Grava o JSON num `.tmp` e troca por rename (leitor nunca vê parcial)."""
+    """Grava o JSON num `.tmp` unico por processo e troca por rename."""
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(doc, fh, ensure_ascii=False, indent=1)
-    os.replace(tmp, path)
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(doc, fh, ensure_ascii=False, indent=1)
+        # Windows: os.replace falha se o HUD estiver lendo o destino; tenta de novo.
+        for attempt in range(10):
+            try:
+                os.replace(tmp, path)
+                break
+            except PermissionError:
+                if attempt == 9:
+                    raise
+                time.sleep(0.02)
+    except Exception:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
     return path
 
 
@@ -326,11 +372,14 @@ class Progress:
     """Estado de um lote de textura; no-op quando `path` é vazio."""
 
     def __init__(self, path=None, task_type="texture_batch", slug="", title="",
-                 stage="", model="ComfyUI / LaMa", total=0):
+                 stage="", model="ComfyUI / LaMa", total=0, current=0):
         self.path = path or ""
         self.slug = str(slug or "")
         self.paused_seconds = 0.0
+        self._pause_started = None
+        self._atexit_cb = None
         self.started = datetime.now(timezone.utc).timestamp()
+        start_current = max(0, int(current or 0))
         self.state = {
             "active": True,
             "canPause": True,
@@ -340,7 +389,8 @@ class Progress:
             "title": title or "",
             "stage": stage or "",
             "activeModel": model or "",
-            "current": 0,
+            "current": start_current,
+            "startCurrent": start_current,
             "total": max(0, int(total or 0)),
             "percent": 0.0,
             "itemsPerMin": 0.0,
@@ -360,7 +410,27 @@ class Progress:
         if self.slug:
             ensure_continue_bat(self.slug)
         if self.path:
-            atexit.register(self._finalize_on_exit)
+            ref = weakref.ref(self)
+            def _on_exit():
+                obj = ref()
+                if obj is not None:
+                    obj._finalize_on_exit()
+            self._atexit_cb = _on_exit
+            atexit.register(_on_exit)
+
+    def _release_atexit(self):
+        cb = getattr(self, "_atexit_cb", None)
+        if cb is not None:
+            try:
+                atexit.unregister(cb)
+            except Exception:
+                pass
+            self._atexit_cb = None
+
+    def _elapsed(self):
+        now = datetime.now(timezone.utc).timestamp()
+        paused_now = (now - self._pause_started) if self._pause_started else 0.0
+        return max(0.0, now - self.started - self.paused_seconds - paused_now)
 
     def _write_state(self):
         if self.path:
@@ -386,17 +456,24 @@ class Progress:
             return False
         prev_stage = self.state.get("stage") or ""
         t0 = datetime.now(timezone.utc).timestamp()
+        self._pause_started = t0
         self.state.update({"status": "paused", "stage": "Pausado — aguarde Continuar no HUD"})
         self.state["updatedAt"] = now_iso()
         self._write_state()
+        last_write = t0
         while True:
             time.sleep(0.25)
             ctl = read_control(self.path)
             if not ctl or ctl.get("action") in ("resume", "run"):
                 break
-            self.state["updatedAt"] = now_iso()
-            self._write_state()
+            # Heartbeat ~30 s: pausado nao reescreve o arquivo 4x/s.
+            now = datetime.now(timezone.utc).timestamp()
+            if now - last_write >= 30.0:
+                last_write = now
+                self.state["updatedAt"] = now_iso()
+                self._write_state()
         self.paused_seconds += max(0.0, datetime.now(timezone.utc).timestamp() - t0)
+        self._pause_started = None
         self._clear_control()
         self.state.update({"status": "running", "stage": prev_stage})
         self.state["updatedAt"] = now_iso()
@@ -425,12 +502,15 @@ class Progress:
 
     def _flush(self, **changes):
         self.state.update(changes)
-        elapsed = max(0.0, datetime.now(timezone.utc).timestamp() - self.started - self.paused_seconds)
+        elapsed = self._elapsed()
         completed = self.state.get("status") == "completed"
         self.state["percent"] = 100.0 if completed else percent(self.state.get("current"), self.state.get("total"))
-        self.state["itemsPerMin"] = items_per_min(self.state.get("current"), elapsed)
-        self.state["etaSeconds"] = 0 if completed else eta_seconds(
-            self.state.get("current"), self.state.get("total"), elapsed)
+        # Taxa/ETA so com o avancado nesta sessao (lote retomado nao herda o passado).
+        start_current = max(0, int(self.state.get("startCurrent") or 0))
+        done = max(0, (self.state.get("current") or 0) - start_current)
+        left_total = max(0, (self.state.get("total") or 0) - start_current)
+        self.state["itemsPerMin"] = items_per_min(done, elapsed)
+        self.state["etaSeconds"] = 0 if completed else eta_seconds(done, left_total, elapsed)
         self.state["updatedAt"] = now_iso()
         self._write_state()
         self._wait_if_paused()
@@ -458,12 +538,14 @@ class Progress:
         return self._flush(**changes)
 
     def complete(self, stage="Concluído", **extra):
+        self._release_atexit()
         changes = {"status": "completed", "active": False,
                    "current": self.state.get("total") or self.state.get("current"), "stage": stage}
         changes.update(extra)
         return self._flush(**changes)
 
     def fail(self, message="", **extra):
+        self._release_atexit()
         changes = {"status": "error", "active": False,
                    "stage": "Erro: " + str(message or "desconhecido")[:180],
                    "errors": int(self.state.get("errors") or 0) + 1}
@@ -537,6 +619,7 @@ def selftest():
             def __init__(self, pid):
                 self.pid = pid
         saved_env = os.environ.get("AUTOLOCALIZE_NO_HUD")
+        saved_lifecycle = os.environ.pop("npm_lifecycle_event", None)
         os.environ.pop("AUTOLOCALIZE_NO_HUD", None)
         try:
             calls = []
@@ -568,6 +651,8 @@ def selftest():
                 os.environ.pop("AUTOLOCALIZE_NO_HUD", None)
             else:
                 os.environ["AUTOLOCALIZE_NO_HUD"] = saved_env
+            if saved_lifecycle is not None:
+                os.environ["npm_lifecycle_event"] = saved_lifecycle
             for f in (tmp + ".hud.pid",):
                 if os.path.exists(f):
                     os.remove(f)

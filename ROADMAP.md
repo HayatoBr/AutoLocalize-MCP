@@ -5,7 +5,7 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.39.2 · 31 tools · 112/112 testes**.
+> Atual: **v0.40.0 · 31 tools · 125/125 testes**.
 
 ## ✅ HUD com Pausar/Continuar + `continuar_traducao.bat` automático por projeto (v0.39.0, 31 tools, 112 testes)
 
@@ -32,6 +32,30 @@ mesmos marcadores `=== START`/`=== END`/`ALL DONE`, retomada por `src` já em
 `pt_all_mt.jsonl`). Teste 112 cobre controle pause/resume (Python com thread,
 JS com processo filho), health `paused`, criação do `.bat` e launcher real;
 `npm test` 112/112. A janela em si não foi vista visualmente pelo agente.
+
+## ✅ Auditoria v0.40.0 — correções de risco técnico e isolamento de dados (v0.40.0, 31 tools, 125 testes)
+
+Auditoria completa das Fases 1–7 sem tocar vídeo nem QA visual. Correções
+principais: `think: false` segue padrão em todas as chamadas de lote (com retry
+sem a chave `think` em HTTP 400); dados de jogo (falantes, glossário base,
+homófonos) saem do núcleo e passam a viver em
+`projects/<slug>/language_pack.json` (`loadLanguagePack`, com aviso em log
+quando o arquivo falta) — `gujian-1`, `xuan-yuan-sword-gate-of-firmament-ptbr`
+receberam o pacote e `bloodyspell` foi conferido; `translate_texts` ganha
+`task` (`ui`/`literary`), `validate_patch` ganha `syncManifest` com padrão
+`false` (auditoria somente-leitura; promoção de `injected` e mudança de
+`translation` só com `--sync-manifest`/`--resync-manifest` explícitos),
+`translate_video`/`patch_font`/`apply_glossary` expõem `reuseAss`/`scan`/
+`allowResize`/`projectSlug`, e o registro `occurrence` chega ao QA e ao
+manifesto. QA estrutural e write-back XML respeitam `translate: false` com CJK;
+`selectGlossaryTerms` continua detectando termo CJK pela origem mesmo quando ele
+não aparece literalmente no pivô EN. Também entram: pausa não bloqueante no
+tracker JS, launcher com lock exclusivo, `progress_tracker.py` com retry de
+escrita atômica no Windows, HUD com estado `missing`/fallback sem Pillow,
+`parseTableXml` robusto, `restorePlaceholders` em passe único, versão/testes
+sincronizados em `package.json`/`src/index.js`/docs e documento
+`AUDITORIA_v0.40.0.md`. Verificado: `npm test` 125/125 e os 4 selftests Python;
+a validação real de vídeo/Unity fica para a rodada separada.
 
 ## ✅ HUD também em fluxo Python — `progress_tracker.py` abre a janela (v0.38.0, 31 tools, 111 testes)
 
@@ -355,10 +379,10 @@ O teste em jogo (9 capturas, `temp/shots/erros-blood/`) mostrou a legenda do
   (N = 102 − prefixo) + regras 15–17 (wuxia sem gíria, concisão obrigatória,
   sujeito/perspectiva fiéis ao `[ZH]`).
 - **Condensação**: `buildCondensePrompt` + `enforceLineBudget` — até 3
-  tentativas encadeadas quando a fala passa do teto (a última com “faltam N
-  caracteres”) e, para o que o 12B erra por poucos, o corte determinístico
-  `shrinkToBudget` (aposto → frase → trecho, em fronteira de palavra, com tags
-  `<color>` e glossário preservados).
+  tentativas encadeadas + uma tentativa extra com “faltam N caracteres” (até 4
+  chamadas) quando a fala passa do teto e, para o que o 12B erra por poucos, o
+  corte determinístico `shrinkToBudget` (aposto → frase → trecho, em fronteira de
+  palavra, com tags `<color>` e glossário preservados).
 - **Registro**: `05_review/qa_rules.json` (`informal-register` com lookarounds
   Unicode e calque `Não é má`, ambos `error`) e normalizadores `Pra→Para`,
   `pra→para`, `tá→está`, `Não é má→Nada mal`. `apply_patches` passou a aplicar a

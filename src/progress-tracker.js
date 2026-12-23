@@ -34,7 +34,7 @@ export function continueBatContent(slug) {
     'cd /d "%~dp0..\\.."',
     'set "PY=%~dp0..\\..\\tools\\env\\Scripts\\python.exe"',
     'if not exist "%PY%" set "PY=python"',
-    `"%PY%" -X utf8 "%~dp0..\\..\\scripts\\continue_batch.py" ${slug}`,
+    `"%PY%" -X utf8 "%~dp0..\\..\\scripts\\continue_batch.py" "${slug}"`,
     "echo.",
     "echo Lote encerrado. Feche esta janela ou execute de novo para continuar.",
     "pause",
@@ -50,7 +50,16 @@ export function ensureContinueBat(slug) {
   try {
     if (!fs.existsSync(dir)) return "";
     const file = path.join(dir, CONTINUE_BAT_NAME);
-    if (!fs.existsSync(file)) fs.writeFileSync(file, continueBatContent(clean), "utf8");
+    const content = continueBatContent(clean);
+    if (!fs.existsSync(file)) {
+      fs.writeFileSync(file, content, "utf8");
+    } else {
+      try {
+        const cur = fs.readFileSync(file, "utf8");
+        // Só o .bat com o marcador é gerenciado; .bat customizado nunca é sobrescrito.
+        if (/^rem\s+AutoLocalize-MCP/mi.test(cur) && cur !== content) fs.writeFileSync(file, content, "utf8");
+      } catch { /* mantém */ }
+    }
     return file;
   } catch {
     return "";
@@ -83,9 +92,14 @@ export function progressPathFor(ctx) {
 /** Escrita atômica: ninguém lê JSON pela metade enquanto o lote avança. */
 export function atomicWriteJson(file, doc) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(doc, null, 1), "utf8");
-  fs.renameSync(tmp, file);
+  const tmp = `${file}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(doc, null, 1), "utf8");
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    try { fs.rmSync(tmp, { force: true }); } catch { /* segue */ }
+    throw e;
+  }
   return file;
 }
 
@@ -136,14 +150,14 @@ export function pidIsPython(pid) {
       const out = String(execFileSync("tasklist", ["/FI", `PID eq ${pid}`, "/FO", "CSV", "/NH"],
         { encoding: "utf8", timeout: 5000, windowsHide: true }) || "");
       const m = out.match(/^"([^"]+)"/m);
-      if (!m) return true;
+      if (!m) return false;
       return /^(python|pypy)/i.test(m[1]);
     }
     const out = String(execFileSync("ps", ["-p", String(pid), "-o", "comm="],
       { encoding: "utf8", timeout: 5000 }) || "").trim();
-    return !out || /^(python|pypy)/i.test(out);
+    return /^(python|pypy)/i.test(out);
   } catch {
-    return true; // sem como conferir: respeita o lock
+    return false; // sem como conferir: trata como lock orfao (mesmo fallback do Python)
   }
 }
 
@@ -177,26 +191,49 @@ export function ensureHud(progressFile) {
   if (hudDisabled()) return { started: false, reason: "disabled" };
   if (!progressFile) return { started: false, reason: "sem-arquivo-de-progresso" };
   const lockFile = `${progressFile}.hud.pid`;
+  const logFile = `${progressFile}.hud.log`;
   const lock = readHudLock(lockFile);
   if (lock && pidAlive(lock.pid) && pidIsPython(lock.pid)) return { started: false, reason: "running", pid: lock.pid };
+  // Lock orfao ou PID reciclado sai da frente antes de abrir outra janela.
+  try { fs.rmSync(lockFile, { force: true }); } catch { /* segue */ }
   const python = pickHudPython();
   let child;
+  let logFd = null;
+  const logLine = (msg) => {
+    try { fs.mkdirSync(path.dirname(logFile), { recursive: true }); fs.appendFileSync(logFile, `[${new Date().toISOString()}] ${msg}\n`); } catch { /* segue */ }
+  };
   try {
+    fs.mkdirSync(path.dirname(logFile), { recursive: true });
+    logFd = fs.openSync(logFile, "a");
     child = spawn(python, [HUD_SCRIPT, "--progress-file", progressFile, "--lock-file", lockFile], {
       detached: true,
-      stdio: "ignore",
+      stdio: ["ignore", "ignore", logFd],
       windowsHide: true,
       cwd: PROJECT_ROOT,
       env: { ...process.env, PYTHONIOENCODING: "utf-8" },
     });
   } catch (e) {
+    if (logFd !== null) { try { fs.closeSync(logFd); } catch { /* segue */ } }
+    try { fs.rmSync(lockFile, { force: true }); } catch { /* segue */ }
+    logLine(`spawn falhou: ${e?.message || e}`);
     return { started: false, reason: String(e?.message || e) };
   }
-  if (!child || !child.pid) return { started: false, reason: "spawn-sem-pid" };
+  if (logFd !== null) { try { fs.closeSync(logFd); } catch { /* segue */ } }
+  if (!child || !child.pid) {
+    try { fs.rmSync(lockFile, { force: true }); } catch { /* segue */ }
+    logLine("spawn sem pid");
+    return { started: false, reason: "spawn-sem-pid" };
+  }
+  child.on("error", (err) => {
+    try { fs.rmSync(lockFile, { force: true }); } catch { /* segue */ }
+    logLine(`erro no processo: ${err?.message || err}`);
+  });
   try {
     fs.mkdirSync(path.dirname(lockFile), { recursive: true });
-    fs.writeFileSync(lockFile, JSON.stringify({ pid: child.pid, startedAt: new Date().toISOString() }), "utf8");
-  } catch { /* sem lock ainda abre uma janela, só não evita a segunda */ }
+    const tmpLock = `${lockFile}.${process.pid}.tmp`;
+    fs.writeFileSync(tmpLock, JSON.stringify({ pid: child.pid, startedAt: new Date().toISOString() }), "utf8");
+    fs.renameSync(tmpLock, lockFile);
+  } catch { try { fs.rmSync(lockFile, { force: true }); } catch { /* segue */ } }
   child.unref();
   return { started: true, pid: child.pid, python };
 }
@@ -214,12 +251,17 @@ export function releaseHudLock(progressFile) {
  */
 const liveTrackers = new Set();
 let exitGuardInstalled = false;
+const trackerRegistry = typeof FinalizationRegistry === "function"
+  ? new FinalizationRegistry((ref) => { liveTrackers.delete(ref); })
+  : null;
 
 function installExitGuard() {
   if (exitGuardInstalled) return;
   exitGuardInstalled = true;
   process.once("exit", () => {
-    for (const tracker of liveTrackers) {
+    for (const ref of liveTrackers) {
+      const tracker = typeof ref?.deref === "function" ? ref.deref() : ref;
+      if (!tracker) continue;
       try { tracker.abortOnExit(); } catch { /* já saindo */ }
     }
   });
@@ -262,6 +304,7 @@ export function createProgressTracker(opts = {}) {
     stage: opts.stage || "",
     activeModel: opts.activeModel || "",
     current: Math.max(0, Number(opts.current) || 0),
+    startCurrent: Math.max(0, Number(opts.current) || 0),
     total: Math.max(0, Number(opts.total) || 0),
     percent: 0,
     itemsPerMin: 0,
@@ -276,11 +319,19 @@ export function createProgressTracker(opts = {}) {
     status: "running",
   };
 
+  let pauseStartedMs = 0;
+  const elapsedMs = () => Math.max(0, Date.now() - startedMs - pausedMs
+    - (state.status === "paused" && pauseStartedMs ? Date.now() - pauseStartedMs : 0));
   const writeState = () => {
     state.percent = state.status === "completed" ? 100 : percentOf(state.current, state.total);
-    const elapsed = Math.max(0, Date.now() - startedMs - pausedMs) / 1000;
-    state.itemsPerMin = ratePerMinute(state.current, elapsed);
-    state.etaSeconds = state.status === "completed" ? 0 : etaSecondsFor(state.current, state.total, elapsed);
+    const elapsed = elapsedMs() / 1000;
+    // Velocidade/ETA usam so o avancado NESTA sessao (lote retomado com
+    // current > 0 nao herda o que ja estava feito antes de parar).
+    const startCurrent = Math.max(0, Number(state.startCurrent) || 0);
+    const done = Math.max(0, Number(state.current) - startCurrent);
+    const left = Math.max(0, Number(state.total) - startCurrent);
+    state.itemsPerMin = ratePerMinute(done, elapsed);
+    state.etaSeconds = state.status === "completed" ? 0 : etaSecondsFor(done, left, elapsed);
     state.updatedAt = new Date().toISOString();
     if (file) {
       try { atomicWriteJson(file, state); } catch { /* progresso é acessório */ }
@@ -288,26 +339,53 @@ export function createProgressTracker(opts = {}) {
   };
 
   // Pausa entre itens: fica em `status: "paused"` até o HUD gravar `resume`.
-  const waitIfPaused = () => {
-    if (!file || state.status !== "running") return false;
-    const ctl = readControl(controlFile);
-    if (!ctl || ctl.action !== "pause") return false;
+  const beginPause = () => {
     const prevStage = state.stage;
     const t0 = Date.now();
+    pauseStartedMs = t0;
     state.status = "paused";
     state.stage = "Pausado — aguarde Continuar no HUD";
     writeState();
-    for (;;) {
-      sleepSync(250);
-      const next = readControl(controlFile);
-      if (!next || next.action === "resume" || next.action === "run") break;
-      writeState();
-    }
+    return { prevStage, t0 };
+  };
+  const endPause = ({ prevStage, t0 }) => {
     pausedMs += Math.max(0, Date.now() - t0);
+    pauseStartedMs = 0;
     try { fs.rmSync(controlFile, { force: true }); } catch { /* segue */ }
     state.status = "running";
     state.stage = prevStage;
     writeState();
+  };
+  // Pausa: grava ao entrar, faz heartbeat ~30 s (nunca 4x/s) e grava ao retomar.
+  const waitIfPaused = () => {
+    if (!file || state.status !== "running") return false;
+    const ctl = readControl(controlFile);
+    if (!ctl || ctl.action !== "pause") return false;
+    const pause = beginPause();
+    let lastWrite = pause.t0;
+    for (;;) {
+      sleepSync(250);
+      const next = readControl(controlFile);
+      if (!next || next.action === "resume" || next.action === "run") break;
+      if (Date.now() - lastWrite >= 30000) { lastWrite = Date.now(); writeState(); }
+    }
+    endPause(pause);
+    return true;
+  };
+  // Versao assincrona: durante a pausa o event loop continua livre.
+  const waitIfPausedAsync = async () => {
+    if (!file || state.status !== "running") return false;
+    const ctl = readControl(controlFile);
+    if (!ctl || ctl.action !== "pause") return false;
+    const pause = beginPause();
+    let lastWrite = pause.t0;
+    for (;;) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      const next = readControl(controlFile);
+      if (!next || next.action === "resume" || next.action === "run") break;
+      if (Date.now() - lastWrite >= 30000) { lastWrite = Date.now(); writeState(); }
+    }
+    endPause(pause);
     return true;
   };
 
@@ -330,15 +408,29 @@ export function createProgressTracker(opts = {}) {
   };
 
   const entry = { abortOnExit };
+  const entryRef = typeof WeakRef === "function" ? new WeakRef(entry) : { deref: () => entry };
   if (file) {
     try { fs.rmSync(controlFile, { force: true }); } catch { /* pausa antiga não vale */ }
     flush();
     installExitGuard();
-    liveTrackers.add(entry);
+    liveTrackers.add(entryRef);
+    trackerRegistry?.register(entry, entryRef);
     ensureHud(file);
     const trackerSlug = state.projectSlug;
     if (trackerSlug) ensureContinueBat(trackerSlug);
   }
+
+  const tickChanges = (patch = {}) => ({
+    ...(patch.current !== undefined ? { current: Math.max(0, Number(patch.current) || 0) } : {}),
+    ...(patch.total !== undefined ? { total: Math.max(0, Number(patch.total) || 0) } : {}),
+    ...(patch.previewSource !== undefined ? { previewSource: String(patch.previewSource || "").slice(0, 400) } : {}),
+    ...(patch.previewTarget !== undefined ? { previewTarget: String(patch.previewTarget || "").slice(0, 400) } : {}),
+    ...(patch.previewImagePath !== undefined ? { previewImagePath: String(patch.previewImagePath || "") } : {}),
+    ...(patch.warnings !== undefined ? { warnings: Number(patch.warnings) || 0 } : {}),
+    ...(patch.errors !== undefined ? { errors: Number(patch.errors) || 0 } : {}),
+    ...(patch.stage !== undefined ? { stage: patch.stage } : {}),
+    ...(patch.activeModel !== undefined ? { activeModel: patch.activeModel } : {}),
+  });
 
   return {
     abortOnExit,
@@ -354,20 +446,17 @@ export function createProgressTracker(opts = {}) {
       ...(taskType !== undefined ? { taskType } : {}),
     }),
     /** Avanço do lote; a prévia é o último item concluído. */
-    tick: (patch = {}) => flush({
-      ...(patch.current !== undefined ? { current: Math.max(0, Number(patch.current) || 0) } : {}),
-      ...(patch.total !== undefined ? { total: Math.max(0, Number(patch.total) || 0) } : {}),
-      ...(patch.previewSource !== undefined ? { previewSource: String(patch.previewSource || "").slice(0, 400) } : {}),
-      ...(patch.previewTarget !== undefined ? { previewTarget: String(patch.previewTarget || "").slice(0, 400) } : {}),
-      ...(patch.previewImagePath !== undefined ? { previewImagePath: String(patch.previewImagePath || "") } : {}),
-      ...(patch.warnings !== undefined ? { warnings: Number(patch.warnings) || 0 } : {}),
-      ...(patch.errors !== undefined ? { errors: Number(patch.errors) || 0 } : {}),
-      ...(patch.stage !== undefined ? { stage: patch.stage } : {}),
-      ...(patch.activeModel !== undefined ? { activeModel: patch.activeModel } : {}),
-    }),
+    tick: (patch = {}) => flush(tickChanges(patch)),
+    /** Igual ao tick, mas devolve Promise e não bloqueia o event loop na pausa. */
+    tickAsync: async (patch = {}) => {
+      Object.assign(state, tickChanges(patch));
+      writeState();
+      await waitIfPausedAsync();
+      return { ...state };
+    },
     /** Fim do lote: `completed` faz o HUD mostrar o resumo e fechar em 8 s. */
     finish: (patch = {}) => {
-      liveTrackers.delete(entry);
+      liveTrackers.delete(entryRef);
       return flush({
         status: patch.status || "completed",
         active: false,
@@ -379,7 +468,7 @@ export function createProgressTracker(opts = {}) {
       });
     },
     fail: (error) => {
-      liveTrackers.delete(entry);
+      liveTrackers.delete(entryRef);
       return flush({
         status: "error",
         active: false,

@@ -58,6 +58,10 @@ export const CONFIG = {
   // ---- Tradução de texto (Ollama local, arquitetura híbrida v0.28.0) ----
   // Modelo único texto+visão (v0.37.0): qwen3-vl:8b-instruct-q4_K_M via perfil
   // Ollama `qwen3-vl-8b-gpu` (GPU, sem modo CPU).
+  // `model` (config/llm.json ou LLM_MODEL) alimenta SO translateModel/
+  // translateUiModel/translateGlossaryModel; rascunho e polimento tem campos
+  // proprios (env TRANSLATE_DRAFT_MODEL / TRANSLATE_POLISH_MODEL) ou o override
+  // draftModel/polishModel de translate_texts.
   llmModel: LLM_MODEL,
   translateModel: process.env.TRANSLATE_MODEL || LLM_MODEL,
   translateUiModel: process.env.TRANSLATE_UI_MODEL || LLM_MODEL,

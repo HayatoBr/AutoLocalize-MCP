@@ -16,6 +16,8 @@
  *   2. revisão humana  -> aprova nomes próprios (translate:false) e termos de jogo
  *   3. translate_texts -> traduz com glossário + regras anti-literal aplicadas
  */
+import fs from "node:fs";
+import path from "node:path";
 import { CONFIG, LLM_MODEL } from "./config.js";
 
 export const TRANSLATE_MODEL = LLM_MODEL;
@@ -87,8 +89,14 @@ export const PT_CALQUES = [
 /** Palavras de Portugal proibidas em PT-BR de jogos. */
 export const PT_PT_WORDS = ["ecrã", "autocarro", "telemóvel", "fixe", "casa de banho", "comboio", "telemovel", "ecra"];
 
-/** Inglês residual comum em UI (acusa quando sourceLang=en e o PT repete o termo). */
+/** Inglês residual comum em UI (acusa quando o PT repete o termo do original). */
 export const EN_LEFTOVERS = ["save game", "load game", "press start", "game over", "settings", "continue", "new game", "quit"];
+
+/** Resíduo CJK/kana/pontuação chinesa: proibido em texto PT-BR (salvo translate:false). */
+export const CJK_RESIDUAL_RE = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3040-\u30ff。，、；：！？「」『』【】《》]/;
+export const hasResidualCjk = (text) => CJK_RESIDUAL_RE.test(String(text ?? ""));
+/** Placeholders/tags/quebras unificados (mascaramento e comparação estrutural). */
+export const MASK_STRUCTURE_RE = /<[^>]+>|\{[^{}]+\}|%[0-9]+\$[sdif]|%[sdif]|\\n|\\t|\n/g;
 
 /**
  * Dominios de glossario: cada campo/coluna pede um tipo de termo.
@@ -223,7 +231,7 @@ export function shrinkToBudget(text = "", maxChars = 0, opts = {}) {
   scan(/\s/gu, 2, 0);
   cuts.sort((a, b) => a.kind - b.kind || b.index - a.index);
   for (const { index, kind } of cuts) {
-    if (index < 12) break;
+    if (index < 12) continue;
     let next = body.slice(0, index).trim();
     if (kind > 0 && !/[.!?…]$/.test(next)) next = `${next.replace(/[,;:—-]+$/, "")}…`;
     if (!next || next === body) continue;
@@ -262,21 +270,22 @@ export function checkLiteralness(source, translation, opts = {}) {
   }
   // Inglês residual com fronteira de palavra: 'continue' dentro de 'Continue' em
   // PT-BR (verbo conjugado) não é resíduo.
-  if (sourceLang === "en" && !untranslatable) {
-    for (const term of EN_LEFTOVERS) {
-      if (wordBoundaryRegex(term, "i").test(pt) && wordBoundaryRegex(term, "i").test(src)) {
-        const exempt = (opts.glossary || []).some((e) => e.translate === false && String(e.source).toLowerCase() === term);
-        if (!exempt) push("english-leftover", `Inglês residual: '${term}' não traduzido.`);
-      }
+  const exemptTerm = (term) => (opts.glossary || []).some((e) => e.translate === false && String(e.source).toLowerCase() === term);
+  if (!untranslatable) {
+    // Projetos não-ingleses não usam a lista: "continue" é verbo PT-BR legítimo.
+    const list = sourceLang === "en" ? EN_LEFTOVERS : [];
+    for (const term of list) {
+      if (!wordBoundaryRegex(term, "i").test(pt)) continue;
+      if (sourceLang === "en" ? !wordBoundaryRegex(term, "i").test(src) : wordBoundaryRegex(term, "i").test(src)) continue;
+      if (!exemptTerm(term)) push("english-leftover", `Inglês residual: '${term}' não traduzido.`);
     }
   }
-  // CJK sobrevivente num texto que deveria estar em PT-BR.
-  const srcHasCjk = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/.test(src);
-  if (!srcHasCjk && !["zh", "ja"].includes(sourceLang) && /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff。，、；：]/.test(pt)) {
-    push("cjk-residual", "Caractere CJK/pontuação chinesa sobrou na tradução.");
+  // CJK/kana/pontuação chinesa sobrando num texto que deve sair em PT-BR (inclusive em projetos zh/ja).
+  if (!untranslatable && hasResidualCjk(pt)) {
+    push("cjk-residual", "Caractere CJK/kana/pontuação chinesa sobrou na tradução.");
   }
-  // placeholders/tags do original precisam sobreviver intactos
-  const tok = (s) => [...s.matchAll(/(\{[0-9]+\}|%[sdif]|%[0-9]+\$[sdif]|<[a-z/][^<>]*>|\\n|\\t)/gi)].map((m) => m[0]);
+  // placeholders/tags do original precisam sobreviver intactos (mesma lista do maskStructure)
+  const tok = (s) => [...s.matchAll(MASK_STRUCTURE_RE)].map((m) => m[0]);
   const a = tok(src).sort().join("\u0000");
   const b = tok(pt).sort().join("\u0000");
   if (a !== b) push("placeholder-mismatch", `Placeholders/tags divergem (origem: ${tok(src).join(" ") || "—"} | PT: ${tok(pt).join(" ") || "—"}).`);
@@ -289,8 +298,8 @@ export function checkLiteralness(source, translation, opts = {}) {
       // absoluto em colunas, sem fator de crescimento estimado. A caixa QUEBRA
       // linha, então o limite por linha só barra palavra inquebrável.
       const maxTotal = Number(opts.maxColumns);
-      // Legenda de UMA linha (Dialog do Bloody Spell): conta o prefixo do
-      // falante, não quebra e invade os botões [E] Avançar / [Q] Fim. O teto
+      // Legenda de UMA linha (diálogo com caixa fixa): conta o prefixo do
+      // falante, não quebra e pode invadir os botões da cena. O teto
       // vem de qa_limits (`singleLine: true`) e a severidade é configurável no
       // slot (`severity: "error"` = bloqueia o build daquele projeto).
       const singleLine = opts.slot?.singleLine === true;
@@ -307,7 +316,7 @@ export function checkLiteralness(source, translation, opts = {}) {
       const note = proven ? `; o jogo já exibe ${proven} colunas aqui` : "";
       if (singleLine) {
         if (measured > maxTotal) {
-          pushLength(`Fala de uma linha com ${measured} colunas (inclui "Falante: ") — o teto é ${maxTotal}; a legenda invade [E] Avançar/[Q] Fim e corta as bordas.`);
+          pushLength(`Fala de uma linha com ${measured} colunas (inclui "Falante: ") — o teto é ${maxTotal}; a legenda pode cortar nas bordas ou invadir os botões da cena.`);
         }
       } else if (widestWord > lineCap) {
         pushLength(`Palavra de ${widestWord} colunas não quebra na caixa medida de ${lineCap} por linha — UI vai cortar.`);
@@ -319,7 +328,7 @@ export function checkLiteralness(source, translation, opts = {}) {
       const srcW = visibleWidth(src);
       const maxGrowth = opts.maxGrowth ?? (CJK_ANY.test(src) ? 2.2 : 1.6);
       if (srcW > 10 && ptWidest > srcW * maxGrowth) {
-        push("length-blowup", `PT com ${ptTotal} colunas para origem de ${srcW} (>${maxGrowth}x, fallback sem slot medido) — UI pode estourar.`);
+        push("length-blowup", `PT com ${ptWidest} colunas na linha mais larga para origem de ${srcW} (>${maxGrowth}x, fallback sem slot medido) — UI pode estourar.`);
       }
     }
   }
@@ -491,6 +500,7 @@ export function normalizeGlossaryEntry(entry) {
     domain: e.domain || classifyFieldDomain(e.field || "", e.table || ""),
     field: e.field || "",
     note: e.note || "",
+    ...(e.mandatory === true ? { mandatory: true } : {}),
   };
 }
 
@@ -632,43 +642,53 @@ export const POLISH_TEMPERATURE = 0.3;
 export const DRAFT_TEMPERATURE = 0.1;
 export const POLISH_WINDOW_SIZE = 6;
 
-/** Homófonos recorrentes do jogo que o [ZH] traz errados (corrigidos ANTES da Fase 1). */
-export const ZH_HOMOPHONE_FIXES = [
-  {
-    pattern: /这一代(?![人代])/g,
-    to: "这一带",
-    reason: "这一代/这一带 (geração x área): em fala de terreno/armadilhas o original quis dizer 'esta área'",
-  },
-];
+/**
+ * Homófonos do projeto (corrigidos ANTES da Fase 1). O núcleo é genérico:
+ * termos/nomes de um jogo vivem em `projects/<slug>/language_pack.json`
+ * (`homophones: [{pattern, flags, to, reason}]`).
+ */
+export const ZH_HOMOPHONE_FIXES = [];
+
+/** Pacote de língua do projeto (falantes, glossário base, homófonos). */
+export function loadLanguagePack(projectDir) {
+  const empty = { speakers: {}, defaultGlossary: [], homophones: [] };
+  if (!projectDir) return empty;
+  const file = path.join(projectDir, "language_pack.json");
+  try {
+    if (!fs.existsSync(file)) {
+      console.warn(`[language_pack] Aviso: ${file} não encontrado; usando pacote de língua vazio.`);
+      return empty;
+    }
+    const doc = JSON.parse(fs.readFileSync(file, "utf8"));
+    return {
+      speakers: doc?.speakers && typeof doc.speakers === "object" ? doc.speakers : {},
+      defaultGlossary: Array.isArray(doc?.defaultGlossary) ? doc.defaultGlossary : [],
+      homophones: Array.isArray(doc?.homophones) ? doc.homophones : [],
+    };
+  } catch (e) {
+    console.warn(`[language_pack] Aviso: ${file} inválido (${e?.message || e}); usando pacote de língua vazio.`);
+    return empty;
+  }
+}
 
 /** Entidades e controles canônicos em ZH -> PT-BR (base, o glossário do projeto vence). */
 export const DEFAULT_GLOSSARY_ZH = [
   { source: "右摇杆", target: "analógico direito", domain: "controls", aliases: ["analógico da direita", "controle direito", "stick direito"] },
   { source: "左摇杆", target: "analógico esquerdo", domain: "controls", aliases: ["analógico da esquerda", "controle esquerdo", "stick esquerdo"] },
-  { source: "无面", target: "Sem Rosto", domain: "character", aliases: ["O Sem Rosto", "sem-rosto"] },
-  { source: "苏夜锦", target: "Yejin", domain: "character", aliases: [] },
-  { source: "苏夜鲤", target: "Xiao Li", domain: "character", aliases: [] },
-  { source: "小鲤", target: "Xiao Li", domain: "character", aliases: ["Xiaoli", "Xiao-li"] },
-  { source: "灵虚教", target: "Seita Lingxu", domain: "character", aliases: ["Culto Lingxu", "Culto de Lingxu", "Seita de Lingxu", "Seita Ling Xu", "Lingxu Cult", "Lingxu Sect"] },
-  { source: "嗜血印", target: "Selo Sanguinário", domain: "item", aliases: ["Selo de Sangue", "Selo de sangue", "Selo Sanguinario", "Sanguinary Seal", "Bloody Seal", "Blood Seal"] },
-  { source: "上河村", target: "Aldeia Shanghe", domain: "character", aliases: ["Aldeia de Shanghe", "Vila Shanghe"] },
-  { source: "捕兽夹", target: "armadilha de urso", domain: "environment", aliases: ["armadilha de laço", "armadilha de mola", "armadilha de feras"] },
-  { source: "化魂契残页", target: "Página Rasgada do Pacto de Almas", domain: "item", aliases: ["Página Restante do Pacto de Almas", "Página do Pacto de Almas", "Página Rasgada do Pacto de Alma"] },
-  { source: "借酒浇愁", target: "Afogar as Mágoas", domain: "skill", aliases: ["Beber para Esquecer", "Afogar Mágoas"] },
+  // Termos/nomes específicos do jogo vêm de projects/<slug>/language_pack.json
+  // (defaultGlossary); o núcleo só carrega controles genéricos.
 ];
 
-const CJK_ANY = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/;
+export const CJK_ANY = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/;
+
+/** Limite real do nome do falante (o mesmo de splitSpeakerLine e pivotSpeakerName). */
+export const SPEAKER_NAME_MAX = 60;
 
 /** `<falante>：corpo` — o nome sai ANTES de mascarar e de chamar os modelos. */
-export const PREFIX_RE = /^\s*([^:：\n]{1,24})\s*[:：]\s*/;
+export const PREFIX_RE = new RegExp(`^\\s*([^:：\\n]{1,${SPEAKER_NAME_MAX}})\\s*[:：]\\s*`);
 
-/** Nomes de falante já consolidados (o glossário do projeto pode acrescentar mais). */
-export const SPEAKER_PTBR = {
-  "无面": "Sem Rosto",
-  "苏夜锦": "Yejin",
-  "苏夜鲤": "Xiao Li",
-  "小鲤": "Xiao Li",
-};
+/** Nomes de falante do projeto (language_pack.json -> speakers). */
+export const SPEAKER_PTBR = {};
 
 /** Separa prefixo de falante do corpo; prefixo com pontuação não é nome. */
 export function splitSpeakerLine(text) {
@@ -690,7 +710,7 @@ export function splitSpeakerLine(text) {
 export function pivotSpeakerName(text) {
   const raw = String(text ?? "");
   const at = raw.search(/[:：]/);
-  if (at <= 0 || at > 60) return "";
+  if (at <= 0 || at > SPEAKER_NAME_MAX) return "";
   const speaker = raw.slice(0, at).trim();
   const body = raw.slice(at + 1).trim();
   if (!body || !speaker || /[。！？，、；.!?,]/.test(speaker)) return "";
@@ -705,9 +725,10 @@ export function joinSpeakerLine(speaker, body) {
 }
 
 /** Nome canônico do falante: nome local -> glossário (zh ou en) -> prefixo EN. */
-export function canonicalSpeaker(speaker, pivotSpeaker = "", entries = []) {
+export function canonicalSpeaker(speaker, pivotSpeaker = "", entries = [], opts = {}) {
   const local = String(speaker ?? "").trim();
-  if (local && SPEAKER_PTBR[local]) return SPEAKER_PTBR[local];
+  const speakers = { ...(opts.speakers || {}), ...SPEAKER_PTBR };
+  if (local && speakers[local]) return speakers[local];
   for (const name of [local, String(pivotSpeaker ?? "").trim()].filter(Boolean)) {
     const hit = (entries || []).find((raw) => {
       const e = normalizeGlossaryEntry(raw);
@@ -722,14 +743,16 @@ export function canonicalSpeaker(speaker, pivotSpeaker = "", entries = []) {
 }
 
 /** Corrige homófonos conhecidos na origem antes de qualquer tradução. */
-export function normalizeSourceText(text, sourceLang = "en") {
+export function normalizeSourceText(text, sourceLang = "en", opts = {}) {
   let out = String(text ?? "");
   const applied = [];
   if (sourceLang !== "zh") return { text: out, applied, changed: false };
-  for (const fix of ZH_HOMOPHONE_FIXES) {
-    const next = out.replace(fix.pattern, fix.to);
+  const fixes = [...(opts.homophones || []), ...ZH_HOMOPHONE_FIXES];
+  for (const fix of fixes) {
+    const pattern = fix.pattern instanceof RegExp ? fix.pattern : new RegExp(fix.pattern, fix.flags || "g");
+    const next = out.replace(pattern, fix.to);
     if (next !== out) {
-      applied.push({ from: fix.pattern.source, to: fix.to, reason: fix.reason });
+      applied.push({ from: String(pattern), to: fix.to, reason: fix.reason || "" });
       out = next;
     }
   }
@@ -737,16 +760,20 @@ export function normalizeSourceText(text, sourceLang = "en") {
 }
 
 /** Base canônica de termos ZH (controles + entidades), sem sobrescrever o projeto. */
-export function mergeGlossaryDefaults(entries = [], sourceLang = "en") {
-  if (sourceLang !== "zh") return entries || [];
+export function mergeGlossaryDefaults(entries = [], sourceLang = "en", opts = {}) {
+  const pack = opts.pack || null;
+  const base = sourceLang === "zh"
+    ? [...DEFAULT_GLOSSARY_ZH, ...((pack && pack.defaultGlossary) || [])]
+    : [];
+  if (!base.length) return entries || [];
   const seen = new Set((entries || []).map((e) => String(e.source ?? "").toLowerCase()));
-  const extra = DEFAULT_GLOSSARY_ZH
-    .filter((e) => !seen.has(e.source.toLowerCase()))
+  const extra = base
+    .filter((e) => e && e.source && !seen.has(String(e.source).toLowerCase()))
     .map((e) => normalizeGlossaryEntry(e));
   return [...(entries || []), ...extra];
 }
 
-const MASK_RE = /<[^>]+>|\{[^}]+\}|%[sd]|\\n|\n/g;
+const MASK_RE = MASK_STRUCTURE_RE;
 const PH_TOKEN_RE = /__PH_(\d+)__/g;
 
 /** Troca tags/placeholders/quebras por __PH_n__ (o modelo vê texto, não markup). */
@@ -797,6 +824,7 @@ export function fixHighlightTags(source, translation, entries = []) {
   let out = String(translation ?? "");
   if (!sourceHighlights.length) return { text: out, moved: [] };
   const moved = [];
+  const edits = [];
   const tags = [...out.matchAll(/(<color=[^>]*>)([\s\S]*?)(<\/color>)/gi)];
   for (let i = 0; i < tags.length; i++) {
     const match = tags[i];
@@ -807,28 +835,27 @@ export function fixHighlightTags(source, translation, entries = []) {
       return [e.source, ...e.aliases].some((form) => form && sourceText.includes(form));
     });
     if (!entry) continue;
-    let inner = match[2];
+    const inner = match[2];
     if (inner.toLowerCase().includes(entry.target.toLowerCase())) {
       // Artigo preso dentro do destaque ('<color>o analógico direito</color>') sai
       // para fora da tag: o destaque cobre só o termo do glossário.
       const lead = /^\s*(o|a|os|as|um|uma|do|da|dos|das|no|na)\s+/i.exec(inner);
-      const at = lead ? out.indexOf(match[0]) : -1;
-      if (at >= 0) {
-        out = out.slice(0, at) + lead[1] + " " + match[1] + inner.slice(lead[0].length) + match[3] + out.slice(at + match[0].length);
+      if (lead) {
+        edits.push({ start: match.index, end: match.index + match[0].length,
+          text: lead[1] + " " + match[1] + inner.slice(lead[0].length) + match[3] });
         moved.push({ from: lead[1], to: "(fora da tag)" });
       }
       continue;
     }
     if (inner.replace(/[^\p{L}\p{N}]/gu, "").length > 3) continue; // não é conteúdo degenerado
-    const openAt = out.indexOf(match[0]);
-    if (openAt < 0) continue;
-    const before = out.slice(0, openAt);
+    const before = out.slice(0, match.index);
     const at = before.toLowerCase().lastIndexOf(entry.target.toLowerCase());
     if (at < 0) continue;
     if (before.slice(at + entry.target.length).trim()) continue; // termo não está colado na tag
-    out = `${before.slice(0, at)}${match[1]}${entry.target}${match[3]}` + out.slice(openAt + match[0].length);
+    edits.push({ start: at, end: match.index + match[0].length, text: `${match[1]}${entry.target}${match[3]}` });
     moved.push({ from: inner.trim(), to: entry.target });
   }
+  for (const e of edits.sort((a, b) => b.start - a.start)) out = out.slice(0, e.start) + e.text + out.slice(e.end);
   return { text: out, moved };
 }
 
@@ -851,9 +878,7 @@ export function selectGlossaryTerms(entries = [], sourceText = "", pivotText = "
   const matches = (form) => {
     if (!form) return false;
     if (CJK_ANY.test(form)) return String(sourceText).includes(form);
-    const capital = /^[A-ZÀ-Þ]/.test(form);
-    const probe = capital ? String(pivotText) : String(pivotText).toLowerCase();
-    return probe ? wordBoundaryRegex(capital ? form : form.toLowerCase(), "iu").test(probe) : false;
+    return pivotText ? wordBoundaryRegex(form, "iu").test(String(pivotText)) : false;
   };
   return (entries || [])
     .filter((raw) => {
@@ -891,15 +916,15 @@ export const DRAFT_SYSTEM_PROMPT =
   "Responda uma linha por fala, no formato 'N|tradução'.";
 
 export const POLISH_SYSTEM_PROMPT =
-  "Você é localizador profissional de jogos de ação sombria estilo soulslike/wuxia " +
-  "para português brasileiro. Sua tarefa é reescrever um rascunho de tradução " +
-  "automática em fala natural de brasileiro, mantendo fidelidade total ao original.\n" +
+  "Você é localizador profissional de jogos para português brasileiro. Sua tarefa é " +
+  "reescrever um rascunho de tradução automática em fala natural de brasileiro, " +
+  "mantendo fidelidade total ao original e o tom do projeto.\n" +
   "Regras obrigatórias:\n" +
   "1. Use [RASCUNHO_MT] como âncora de significado: não invente fatos, nomes ou relações que não estejam lá.\n" +
   "2. Consulte [ZH] para recuperar emoção, ironia, desprezo, urgência e registro.\n" +
   "3. Elimine calques literais e ordens sintáticas do chinês: nada de 'o irmão mais velho está aqui', 'pedra de sede de sangue'. Fale como um personagem brasileiro falaria em dublagem.\n" +
   "4. Frases curtas e secas, sem floreio, sem tom de novela. Tom: sombrio, marcial, ameaçador quando for o caso.\n" +
-  "15. Tom WUXIA / artes marciais clássico: português brasileiro natural, firme e respeitoso. PROIBIDO coloquialismo — nada de 'tá', 'pra', 'pro', 'tô', 'né', 'cê', 'vai pro saco', 'relaxa'. Prefira 'está', 'para', 'veja bem'.\n" +
+  "15. Registro firme e respeitoso: português brasileiro natural, PROIBIDO coloquialismo — nada de 'tá', 'pra', 'pro', 'tô', 'né', 'cê'. Prefira 'está', 'para', 'veja bem'.\n" +
   "16. CONCISÃO OBRIGATÓRIA: quando a fala trouxer [LIMITE], o corpo do texto (sem o nome do falante) NUNCA pode passar do número de caracteres informado — é uma legenda de UMA linha. Corte redundância sem perder o sentido do [ZH] ('barreira de proteção' → 'barreira'; 'no momento' → nada).\n" +
   "17. FIDELIDADE DE SUJEITO/PERSPECTIVA: quem fala, com quem fala e o parentesco vêm do [ZH] e do [RASCUNHO_MT]. Nunca inverta sujeito, ancestral/descendente, 'eu'/'você' nem quem pratica a ação.\n" +
   "5. Preserve exatamente todos os tokens __PH_n__, na mesma ordem relativa, sem duplicar, mover nem remover. Traduza o texto que fica entre os tokens: ele será reinserido dentro da tag original.\n" +
@@ -911,7 +936,12 @@ export const POLISH_SYSTEM_PROMPT =
   "11. Sujeito oculto: quando o falante comenta a própria ação ou estado sem pronome explícito no [ZH] (ex.: 终于出来了), conjugue o verbo em 1ª pessoa do singular em PT-BR ('Finalmente saí'), nunca em 3ª pessoa ('saiu').\n" +
   "12. Concisão: 1 ideograma ocupa ~2 colunas, então o PT-BR pode ter no máximo ~1,6x a largura do [ZH]. Corte artigo antes de comando/tecla ('aperte a tecla X' → 'aperte X'), advérbios vazios ('continuamente', 'realmente'), muletas ('você pode', 'por aqui') e fechos longos ('e depois termine com ele' → 'e finalize').\n" +
   "13. Quantidade: [ZH] '消耗<item>×n' é verbo + item + quantidade ('Consome <item> ×n'), nunca locução nominal ('do consumo de <item>').\n" +
-  "14. Modal 可以/能/会 + verbo é CAPACIDADE: a frase DEVE conter 'consegue/conseguem' (ou 'é capaz de') antes do verbo — nunca só o verbo no presente ('passam') nem no passado ('atravessaram'). Ex.: '这些魔物为什么可以毫发无伤地通过师门结界？' = 'Por que esses monstros conseguem atravessar a barreira da nossa seita sem um arranhão?'. 毫发无伤 = 'sem um arranhão' (não troque por outra metáfora); 师门 = 'nossa seita'.";
+  "14. Modal 可以/能/会 + verbo é CAPACIDADE: a frase DEVE conter 'consegue/conseguem' (ou 'é capaz de') antes do verbo — nunca só o verbo no presente nem no passado.";
+
+export const CONDENSE_SYSTEM_PROMPT =
+  "Você é localizador de jogos para português brasileiro. Reescreva a fala recebida em UMA linha pura, " +
+  "no formato final (sem numeração, sem prefixo de falante, sem comentários), cabendo no limite de caracteres " +
+  "informado. Preserve os marcadores __CT_n__ e o sentido original; nada de gíria ou contração coloquial.";
 
 export const REPAIR_SYSTEM_PROMPT =
   "Você é revisor de ESTRUTURA de strings de jogo. Recebe uma fala com tokens " +
@@ -941,7 +971,7 @@ export function buildPolishPrompt(items = [], glossary = []) {
     glossaryBlock(glossary),
     "",
     "Reescreva cada fala em português brasileiro natural, tom wuxia firme e respeitoso (dublagem de jogo marcial).",
-    "Sem gíria ou contração coloquial (tá, pra, pro, tô, né, cê). Sempre que houver [LIMITE], a fala INTEIRA (falante + corpo) precisa caber nele.",
+    "Sem gíria ou contração coloquial (tá, pra, pro, tô, né, cê). Sempre que houver [LIMITE], o CORPO da fala (sem o nome do falante) precisa caber nele.",
     "",
   ];
   items.forEach((item, i) => {
@@ -951,7 +981,7 @@ export function buildPolishPrompt(items = [], glossary = []) {
     if (Number(item.maxChars) > 0) {
       // Orçamento de UMA linha medido no jogo (qa_limits.singleLine): o corpo
       // sem o prefixo do falante não pode passar disso.
-      lines.push(`[LIMITE] corpo da fala: no máximo ${Number(item.maxChars)} caracteres, uma linha só, inclui espaços e pontuação.`);
+      lines.push(`[LIMITE] corpo da fala (sem o nome do falante): no máximo ${Number(item.maxChars)} caracteres, uma linha só, incluindo espaços e pontuação.`);
     } else if (bodyZh) {
       lines.push(`[LIMITE] até ${Math.round(visibleWidth(bodyZh) * 1.6)} colunas de largura (1 ideograma = 2 colunas).`);
     }

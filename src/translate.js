@@ -33,10 +33,13 @@ import {
   buildCondensePrompt,
   canonicalSpeaker,
   pivotSpeakerName,
+  CONDENSE_SYSTEM_PROMPT,
   cleanTagEdges,
   fixHighlightTags,
+  hasResidualCjk,
   glossaryMisses,
   joinSpeakerLine,
+  loadLanguagePack,
   maskStructure,
   mergeGlossaryDefaults,
   normalizeAliases,
@@ -67,19 +70,32 @@ function engineOf(ctx) {
 
 export { TRANSLATE_MODEL, UI_MODEL, GLOSSARY_MODEL, SUPPORTED_SOURCE_LANGS, SUPPORTED_TONES, buildGlossaryCandidates, validateTranslations, classifyTranslationTask };
 
-async function ollamaGenerate(prompt, model, host, options = {}) {
-  const payload = { model, prompt, stream: false, think: false };
+
+/** Tick assíncrono: durante pausa o event loop continua livre (servidor MCP responde). */
+async function progressTick(progress, payload) {
+  if (!progress) return;
+  if (typeof progress.tickAsync === "function") return progress.tickAsync(payload);
+  return progress.tick(payload);
+}
+export async function ollamaGenerate(prompt, model, host, options = {}) {
+  const payload = { model, prompt, stream: false, think: options.think === true };
   if (options.system) payload.system = options.system;
   const tuned = {};
   for (const key of ["temperature", "num_ctx", "num_predict"]) {
     if (options[key] !== undefined && options[key] !== null) tuned[key] = options[key];
   }
   if (Object.keys(tuned).length) payload.options = tuned;
-  const res = await fetch(`${host.replace(/\/$/, "")}/api/generate`, {
+  const post = (body) => fetch(`${host.replace(/\/$/, "")}/api/generate`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
+    body: JSON.stringify(body),
   });
+  let res = await post(payload);
+  // Rotas/modelos sem suporte ao campo `think` respondem 400: reenvia sem a chave.
+  if (res.status === 400 && Object.prototype.hasOwnProperty.call(payload, "think")) {
+    const { think: _think, ...rest } = payload;
+    res = await post(rest);
+  }
   if (!res.ok) throw new Error(`Ollama ${res.status}: ${(await res.text()).slice(0, 300)}`);
   const body = await res.json();
   const text = (body.response || "").trim();
@@ -238,6 +254,7 @@ export function rememberApproved(file, pairs, rejected = new Set(), meta = {}) {
     if (!source || !translation) continue;
     // Eco de prompt nunca vira memória (senão se autoperpetua em todo lote).
     if (PROMPT_ECHO_RE.test(String(translation))) continue;
+    if (pairs[i]?.translate !== false && hasResidualCjk(translation)) continue;
     const key = translationMemoryKey(source, pairs[i]);
     const cur = mem.get(key);
     if (cur && cur.translation === translation) continue;
@@ -373,12 +390,6 @@ export async function toolBuildGlossary(texts, opts = {}) {
  * glossaryPath default: glossary.json do projeto (aprovado pelo humano).
  * Roda QA puro no resultado e devolve `qa` (amostra p/ back-translation opcional).
  */
-const CJK_CHAR_RE = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/g;
-
-function cjkCount(text) {
-  return (String(text ?? "").match(CJK_CHAR_RE) || []).length;
-}
-
 /** Lê a saída numerada do modelo: aceita 'N|texto' e '[N] texto'. */
 export function parsePipedLines(raw, expected = 1) {
   const cleaned = String(raw ?? "").replace(/^```[a-zA-Z]*\n?/, "").replace(/\n?```$/, "").trim();
@@ -396,11 +407,13 @@ export function parsePipedLines(raw, expected = 1) {
 }
 
 /** Prepara um registro para o pipeline: falante fora, markup mascarado. */
-function preparePipelineRecord(record, index, entries, sourceLang) {
+function preparePipelineRecord(record, index, entries, sourceLang, pack = {}) {
   const parsed = splitSpeakerLine(record.source);
   const pivot = splitSpeakerLine(record.pivot || "");
-  const normalized = normalizeSourceText(parsed.body, sourceLang);
+  const normalized = normalizeSourceText(parsed.body, sourceLang, { homophones: pack.homophones || [] });
   const { masked, tokens } = maskStructure(normalized.text);
+  // [PIVOT_EN] sai mascarado como [ZH]: tag crua x __PH_n__ fazia o modelo copiar markup.
+  const pivotMasked = maskStructure(pivot.body || "").masked;
   return {
     index,
     table: record.table || "",
@@ -408,12 +421,12 @@ function preparePipelineRecord(record, index, entries, sourceLang) {
     field: record.field || "",
     source: record.source,
     bodyZh: normalized.text,
-    bodyEn: record.pivot || "",
+    bodyEn: pivotMasked,
     maskedBody: masked,
     tokens,
     // Origem ZH com falante => o prefixo do pivô é nome de personagem mesmo com
     // mais de 24 chars ("Seriously injured disciple:"); sem isso o nome sumia da fala.
-    speaker: canonicalSpeaker(parsed.speaker, pivot.speaker || (parsed.speaker ? pivotSpeakerName(record.pivot || "") : ""), entries),
+    speaker: canonicalSpeaker(parsed.speaker, pivot.speaker || (parsed.speaker ? pivotSpeakerName(record.pivot || "") : ""), entries, { speakers: pack.speakers || {} }),
     homophoneFixed: normalized.changed,
     hasColorTag: /<color=/i.test(String(record.source ?? "")),
     draft: "",
@@ -421,7 +434,7 @@ function preparePipelineRecord(record, index, entries, sourceLang) {
   };
 }
 
-const PROMPT_ECHO_RE = /\[(ZH|PIVOT_EN|RASCUNHO_MT|LIMITE)\]|^\s*#{2,3}\s*\d+\s*$/m;
+const PROMPT_ECHO_RE = /\[(ZH|PIVOT_EN|RASCUNHO_MT|LIMITE|ATUAL)\]|^\s*#{2,3}\s*\d+\s*$/m;
 const PH_LEFTOVER_RE = /__PH_\d+__/g;
 
 const GLOSSARY_REPAIR_SYSTEM_PROMPT =
@@ -476,7 +489,7 @@ async function repairGlossaryText(item, text, misses, cfg) {
     out = kept.join("\n").replace(/^Falante:\s*/i, "").replace(/^["“']([\s\S]*)["”']$/, "$1").trim();
   } catch { return ""; }
   if (!out || PROMPT_ECHO_RE.test(out)) return "";
-  if (!["zh", "ja"].includes(String(cfg.sourceLang || "")) && CJK_ANY_RE.test(out)) return "";
+  if (hasResidualCjk(out)) return "";
   return out;
 }
 
@@ -495,8 +508,6 @@ async function applyGlossaryRepair(item, text, cfg, stats) {
   }
   return text;
 }
-const CJK_ANY_RE = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/;
-
 /**
  * Teto de caracteres do CORPO da fala para superfícies de uma linha só
  * (`qa_limits.singleLine`): o prefixo `<Falante>: ` já ocupa parte das colunas.
@@ -526,11 +537,13 @@ async function enforceLineBudget(item, text, cfg, stats) {
   // com o prefixo reprovava toda fala e só 3 condensações passavam.
   if (!maxChars || !text || visibleWidth(text) <= maxChars) return text;
   stats.dialogOverBudget = (stats.dialogOverBudget || 0) + 1;
+  const prefix = item.speaker ? `${item.speaker}: ` : "";
+  const rawBody = prefix && String(text).startsWith(prefix) ? String(text).slice(prefix.length) : String(text);
   const miss = (value) => glossaryMisses({ source: item.source, pivot: item.bodyEn, translation: value }, cfg.entries || []);
   // Tags viram marcadores `__CT_n__`: o gemma 12B quebrava `<color=...>` ao
   // condensar e a comparação de assinatura rejeitava o resultado.
   const tags = String(text).match(TAG_SIG_RE) || [];
-  let masked = String(text);
+  let masked = rawBody;
   tags.forEach((tag, i) => { masked = masked.replace(tag, `__CT_${i}__`); });
   const restore = (value) => {
     let out = String(value || "");
@@ -550,9 +563,15 @@ async function enforceLineBudget(item, text, cfg, stats) {
     if (miss(finalText).length) return null;
     return finalText;
   };
+  const escSpeaker = item.speaker ? String(item.speaker).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") : "";
+  const stripSpeaker = (l) => {
+    let v = l.replace(/^\s*\d+\s*[|.]\s*/, "");
+    if (escSpeaker) v = v.replace(new RegExp(`^${escSpeaker}\\s*[:：]\\s*`, "i"), "");
+    return v.replace(/^Falante:\s*/i, "");
+  };
   const parse = (raw) => String(raw || "").replace(/\r/g, "")
     .split("\n").map((l) => l.trim()).filter(Boolean)
-    .map((l) => l.replace(/^\s*\d+\s*[|.]\s*/, "").replace(/^Falante:\s*/i, ""))
+    .map(stripSpeaker)
     .join(" ")
     .replace(/^["“']([\s\S]*)["”']$/, "$1").trim();
   // Até três tentativas, cada uma pedindo menos e partindo da fala anterior:
@@ -573,7 +592,7 @@ async function enforceLineBudget(item, text, cfg, stats) {
     try {
       raw = await cfg.generate(buildCondensePrompt(item, promptText, target, last ? { missing: bestWidth - maxChars } : {}), cfg.polishModel, cfg.host, {
         temperature: 0.2, num_ctx: Math.max(1024, Number(cfg.polishNumCtx) || 2048), num_predict: 400,
-        system: POLISH_SYSTEM_PROMPT,
+        system: CONDENSE_SYSTEM_PROMPT,
       });
       if (cfg.stats) cfg.stats.polishCalls = (cfg.stats.polishCalls || 0) + 1;
     } catch { break; }
@@ -594,8 +613,7 @@ async function enforceLineBudget(item, text, cfg, stats) {
   }
   // Último recurso determinístico: o 12B errou o alvo por poucos caracteres.
   // Corta em fronteira de palavra/frase, preservando tags e glossário.
-  const prefix = item.speaker ? `${item.speaker}: ` : "";
-  const bodyOnly = prefix && String(text).startsWith(prefix) ? String(text).slice(prefix.length) : text;
+  const bodyOnly = rawBody;
   const shrunk = shrinkToBudget(bodyOnly, maxChars, {
     source: item.source, pivot: item.bodyEn, entries: cfg.entries || [],
   });
@@ -617,7 +635,8 @@ function usableTranslationBody(text, item, sourceLang) {
   const body = String(text ?? "");
   if (!body.trim()) return false;
   if (PROMPT_ECHO_RE.test(body)) return false;
-  if (!["zh", "ja"].includes(String(sourceLang || "")) && CJK_ANY_RE.test(body)) return false;
+  if (item?.translate === false) return true;
+  if (hasResidualCjk(body)) return false;
   if (item?.tokens?.length && !structureStatus(body, item.tokens).ok) return false;
   return true;
 }
@@ -634,14 +653,7 @@ function finalizePipelineItem(item, body, entries) {
     : restored.text;
   const highlighted = fixHighlightTags(item.source, cleanTagEdges(cleaned), entries);
   const normalized = normalizeAliases(highlighted.text, entries, { ignoreCase: true });
-  const text = joinSpeakerLine(item.speaker, normalized.text);
-  return {
-    text,
-    cjk: cjkCount(text),
-    structureOk: !restored.missing.length && !stray.length,
-    stray,
-    aliases: normalized.replaced,
-  };
+  return joinSpeakerLine(item.speaker, normalized.text);
 }
 
 const LINE_BREAKS = new Set(["\\n", "\n"]);
@@ -711,7 +723,7 @@ async function repairPipelineItem(item, cfg) {
 
 /** Fase 1 (rascunho) -> descarga de VRAM -> Fase 2 (polimento por janela do id). */
 async function runTwoPhasePipeline(records, pending, cfg) {
-  const stats = {
+  const stats = { dialogShrunk: 0,
     draftCalls: 0, polishCalls: 0, windows: 0, retries: 0,
     repairs: { attempted: 0, fixed: 0, failed: 0, segmentSplit: 0 },
     speakers: { extracted: 0, normalized: 0 },
@@ -724,7 +736,7 @@ async function runTwoPhasePipeline(records, pending, cfg) {
     dialogOverBudget: 0, dialogCondensed: 0,
   };
   const started = Date.now();
-  const items = pending.map((index) => preparePipelineRecord(records[index], index, cfg.entries, cfg.sourceLang));
+  const items = pending.map((index) => preparePipelineRecord(records[index], index, cfg.entries, cfg.sourceLang, cfg.langPack || {}));
   stats.speakers.extracted = items.filter((item) => item.speaker).length;
   stats.homophones = items.filter((item) => item.homophoneFixed).length;
   const results = new Map();
@@ -766,7 +778,7 @@ async function runTwoPhasePipeline(records, pending, cfg) {
       item.draftFallback = !text;
     }
     // Fase 1 vale metade do lote: o item só está pronto depois do polimento.
-    progress?.tick({
+    await progressTick(progress, {
       current: Math.round((start + chunk.length) * 0.5),
       previewSource: chunk[chunk.length - 1].bodyZh,
       previewTarget: chunk[chunk.length - 1].draft,
@@ -831,11 +843,13 @@ async function runTwoPhasePipeline(records, pending, cfg) {
         }
       }
       if (!body) stats.rejectedOut++;
-      const out = finalizePipelineItem(item, body, cfg.entries);
-      const repairedGlossary = await applyGlossaryRepair(item, out.text, cfg, stats);
-      const finalText = await enforceLineBudget(item, repairedGlossary, repairCfg, stats);
-      stats.cjkResidual += out.cjk;
-      if (!out.structureOk) stats.structureFailed++;
+      let finalText = finalizePipelineItem(item, body, cfg.entries);
+      const repairedGlossary = await applyGlossaryRepair(item, finalText, repairCfg, stats);
+      finalText = await enforceLineBudget(item, repairedGlossary, repairCfg, stats);
+      // Recalcula pós-reparo: o reparo de glossário/teto pode ter corrigido (ou
+      // criado) CJK/estrutura; a telemetria tem de refletir o texto final.
+      stats.cjkResidual += hasResidualCjk(finalText) ? 1 : 0;
+      if (!finalText || /__PH_\d+__/.test(finalText) || (item.tokens || []).some((t) => !finalText.includes(t))) stats.structureFailed++;
       if (item.speaker) stats.speakers.normalized++;
       results.set(item.index, finalText);
       finalized.push([item.index, finalText]);
@@ -844,7 +858,7 @@ async function runTwoPhasePipeline(records, pending, cfg) {
     finalizedCount += finalized.length;
     // Fase 2 preenche a outra metade: 50% no início, 100% só na última janela
     // (sem o fator 0.5 o HUD marcava 100% na metade do polimento).
-    progress?.tick({
+    await progressTick(progress, {
       current: Math.min(items.length, Math.round(items.length * 0.5 + finalizedCount * 0.5)),
       previewSource: window[window.length - 1].bodyZh,
       previewTarget: finalized.length ? finalized[finalized.length - 1][1] : "",
@@ -857,7 +871,7 @@ async function runTwoPhasePipeline(records, pending, cfg) {
 
 /** Passe único (fallback): mesmo tratamento de falante/markup, sem Fase 2 em lote. */
 async function runSinglePass(records, batches, cfg) {
-  const stats = {
+  const stats = { dialogShrunk: 0,
     calls: 0, retries: 0, repaired: 0, forcedPolish: 0,
     speakers: { extracted: 0, normalized: 0 }, homophones: 0, cjkResidual: 0, structureFailed: 0,
   };
@@ -866,7 +880,7 @@ async function runSinglePass(records, batches, cfg) {
   let done = 0;
   cfg.progress?.setStage({ stage: "Passe único — Tradução", activeModel: cfg.polishModel, total: totalItems });
   for (const batch of batches) {
-    const prepared = batch.map((record) => preparePipelineRecord(record, record.index, cfg.entries, cfg.sourceLang));
+    const prepared = batch.map((record) => preparePipelineRecord(record, record.index, cfg.entries, cfg.sourceLang, cfg.langPack || {}));
     dialogBudget(prepared, cfg.qaSlots);
     stats.speakers.extracted += prepared.filter((item) => item.speaker).length;
     stats.homophones += prepared.filter((item) => item.homophoneFixed).length;
@@ -901,17 +915,17 @@ async function runSinglePass(records, batches, cfg) {
         stats.calls += repairCfg.stats.polishCalls;
         if (repaired) { value = repaired; stats.repaired++; }
       }
-      const out = finalizePipelineItem(item, value, cfg.entries);
-      const repairedGlossary = await applyGlossaryRepair(item, out.text, cfg, stats);
-      const finalText = await enforceLineBudget(item, repairedGlossary, cfg, stats);
-      stats.cjkResidual += out.cjk;
-      if (!out.structureOk) stats.structureFailed++;
+      let finalText = finalizePipelineItem(item, value, cfg.entries);
+      const repairedGlossary = await applyGlossaryRepair(item, finalText, cfg, stats);
+      finalText = await enforceLineBudget(item, repairedGlossary, { ...cfg, stats }, stats);
+      stats.cjkResidual += hasResidualCjk(finalText) ? 1 : 0;
+      if (!finalText || /__PH_\d+__/.test(finalText) || (item.tokens || []).some((t) => !finalText.includes(t))) stats.structureFailed++;
       if (item.speaker) stats.speakers.normalized++;
       results.set(item.index, finalText);
     }
     done += prepared.length;
     const last = prepared[prepared.length - 1];
-    cfg.progress?.tick({
+    await progressTick(cfg.progress, {
       current: done,
       previewSource: last ? last.bodyZh : "",
       previewTarget: last ? (results.get(last.index) || "") : "",
@@ -959,9 +973,11 @@ export async function toolTranslateTexts(texts, opts = {}) {
   const pivotLang = opts.pivotLang || (records.some((r) => r.pivot) ? "en" : "");
   const { entries: projectEntries } = loadGlossary(opts.glossaryPath || ctx.dirs.glossary);
   // Base canônica ZH (controles + entidades) sem sobrescrever o glossário do projeto.
-  const entries = mergeGlossaryDefaults(projectEntries, sourceLang);
+  const langPack = ctx.legacy ? { speakers: {}, defaultGlossary: [], homophones: [] } : loadLanguagePack(path.dirname(path.dirname(ctx.dirs.glossary)));
+  const entries = mergeGlossaryDefaults(projectEntries, sourceLang, { pack: langPack });
   const glossary = entries.filter((e) => e.source).map((e) => ({
     source: e.source, target: e.target, translate: e.translate !== false, aliases: e.aliases || [],
+    ...(e.mandatory === true ? { mandatory: true } : {}),
   }));
   const glossaryMap = new Map(entries.map((e) => [String(e.source).toLowerCase(), e]));
   const host = opts.host || CONFIG.ollamaHost;
@@ -997,7 +1013,10 @@ export async function toolTranslateTexts(texts, opts = {}) {
   records.forEach((r, i) => {
     const key = translationRecordKey(r);
     if (forceRetranslate) { resume.delete(key); return; }
-    if (resume.has(key)) { translations[i] = resume.get(key); source[i] = "resume"; return; }
+    // Retomada com CJK residual/eco de prompt não conta como pronta: reprocessa.
+    if (resume.has(key) && !hasResidualCjk(resume.get(key)) && !PROMPT_ECHO_RE.test(String(resume.get(key)))) {
+      translations[i] = resume.get(key); source[i] = "resume"; return;
+    }
     const hit = memory.get(translationMemoryKey(r.source, r)) || memory.get(translationMemoryKey(r.source));
     if (hit?.translation && !PROMPT_ECHO_RE.test(String(hit.translation))) {
       translations[i] = hit.translation;
@@ -1025,13 +1044,16 @@ export async function toolTranslateTexts(texts, opts = {}) {
   try {
     if (pending.length && pipelineMode === "2phase") {
       pipeline = await runTwoPhasePipeline(records, pending, {
-        entries, sourceLang, host, generate, unload,
+        entries, sourceLang, langPack, host, generate, unload,
         draftModel, polishModel, windowSize, polishNumCtx, polishTemperature,
         qaSlots: loadQaLimits(engineOf(ctx), ctx.slug).slots,
         progress,
         onProgress: (finalized) => {
           if (!resumeFile) return;
-          for (const [idx, text] of finalized) resume.set(translationRecordKey(records[idx]), text);
+          for (const [idx, text] of finalized) {
+            if (!text || hasResidualCjk(text) || PROMPT_ECHO_RE.test(String(text))) { resume.delete(translationRecordKey(records[idx])); continue; }
+            resume.set(translationRecordKey(records[idx]), text);
+          }
           saveResume(resumeFile, resume);
         },
       });
@@ -1041,7 +1063,7 @@ export async function toolTranslateTexts(texts, opts = {}) {
         ? buildStructuredTranslationPrompt(batch, { sourceLang, pivotLang: pivotLang || "en", glossary, tone })
         : buildTranslationPrompt(batch.map((b) => b.source), { sourceLang, glossary, tone });
       pipeline = await runSinglePass(records, batches, {
-        entries, sourceLang, host, generate, polishModel, model,
+        entries, sourceLang, langPack, host, generate, polishModel, model,
         polishNumCtx, polishTemperature, buildPrompt, progress,
         qaSlots: loadQaLimits(engineOf(ctx), ctx.slug).slots,
       });
@@ -1058,6 +1080,7 @@ export async function toolTranslateTexts(texts, opts = {}) {
   const pairs = records.map((r, i) => ({
     source: r.source, translation: translations[i], table: r.table, id: r.id, field: r.field, kind: r.kind,
     pivot: r.pivot, occurrence: r.occurrence, index: i,
+    ...(r.translate === false ? { translate: false } : {}),
   }));
   const review = reviewPairs(pairs, {
     sourceLang, glossary, glossaryMap,
@@ -1084,8 +1107,11 @@ export async function toolTranslateTexts(texts, opts = {}) {
     remembered = rememberApproved(ctx.dirs.translationMemory, pairs, errorIdx, { model, sourceLang, tone });
     // QA error NÃO barra o write-back: o texto antigo (estourado, com gíria) é
     // pior que o novo; a linha vai para `needs_review` de qualquer forma.
+    // Erro bloqueante de QA não entra no `translate_resume.json` — senão a
+    // retomada reprovaria a mesma string boa como se já estivesse aprovada.
+    for (const idx of errorIdx) resume.delete(translationRecordKey(records[idx]));
     for (const p of pairs) {
-      if (!p.translation) continue;
+      if (!p.translation || errorIdx.has(p.index)) continue;
       resume.set(translationRecordKey(records[p.index]), p.translation);
     }
     resumePath = saveResume(resumeFile, resume);
@@ -1184,12 +1210,14 @@ export async function toolReviewTranslation(pairs, opts = {}) {
     source: String(p.source ?? p.text ?? p.original ?? ""),
     pivot: String(p.pivot ?? ""),
     translation: String(p.translation ?? p.target ?? ""),
+    ...(p.translate === false ? { translate: false } : {}),
   })).filter((p) => p.source || p.translation);
   if (!withTranslation.length) throw new Error("pairs vazio (esperava [{source, translation}]).");
   const ctx = projectContext(opts.projectSlug ?? opts.project);
   const { entries } = loadGlossary(opts.glossaryPath || ctx.dirs.glossary);
   const glossary = entries.filter((e) => e.source).map((e) => ({
     source: e.source, target: e.target, translate: e.translate !== false, aliases: e.aliases || [],
+    mandatory: e.mandatory === true,
   }));
   const glossaryMap = new Map(entries.map((e) => [String(e.source).toLowerCase(), e]));
   // Cascata declarativa antes do QA: corrige o que já é regra conhecida.

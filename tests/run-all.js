@@ -131,6 +131,7 @@ for (const base of ["engines", path.join("tests", "fixtures")]) {
   const pm = await import("../src/project-manager.js");
   const tslug = `test-validate-${process.pid}`;
   pm.createProject({ name: "Validate", slug: tslug, activate: false });
+  if (fs.existsSync(path.join(root, "projects", "bloodyspell", "language_pack.json"))) fs.copyFileSync(path.join(root, "projects", "bloodyspell", "language_pack.json"), path.join(root, "projects", tslug, "language_pack.json"));
   const r = textkit.toolValidatePatch(dir, { projectSlug: tslug });
   assert(!r.ok && r.issues.some((i) => i.kind === "tag-mismatch"));
   ok("validate_patch (detecta tag quebrada)");
@@ -451,6 +452,7 @@ for (const base of ["engines", path.join("tests", "fixtures")]) {
   const slug = `test-active-${process.pid}`;
   fs.rmSync(path.join(root, "projects", slug), { recursive: true, force: true });
   pm.createProject({ name: "Ativo", slug, activate: false });
+  if (fs.existsSync(path.join(root, "projects", "bloodyspell", "language_pack.json"))) fs.copyFileSync(path.join(root, "projects", "bloodyspell", "language_pack.json"), path.join(root, "projects", slug, "language_pack.json"));
   const prev = pm.readActiveSlug();
   pm.setActiveProject(slug);
   assert(pm.readActiveSlug() === slug);
@@ -480,6 +482,7 @@ for (const base of ["engines", path.join("tests", "fixtures")]) {
   const slug = `test-py-${process.pid}`;
   fs.rmSync(path.join(root, "projects", slug), { recursive: true, force: true });
   pm.createProject({ name: "Py Mirror", slug, activate: false });
+  if (fs.existsSync(path.join(root, "projects", "bloodyspell", "language_pack.json"))) fs.copyFileSync(path.join(root, "projects", "bloodyspell", "language_pack.json"), path.join(root, "projects", slug, "language_pack.json"));
   const r = spawnSync(py, [...base, path.join("scripts", "project_paths.py"), "--project", slug, "--json"], { encoding: "utf8", cwd: root });
   assert(r.status === 0, (r.stderr || r.stdout).slice(0, 300));
   const out = JSON.parse(r.stdout.trim().split("\n").pop());
@@ -1056,6 +1059,7 @@ function runPy(code, args = []) {
   const slug = `test-review-sev-${process.pid}`;
   fs.rmSync(path.join(root, "projects", slug), { recursive: true, force: true });
   pm.createProject({ name: "Review Severity", slug, activate: false });
+  if (fs.existsSync(path.join(root, "projects", "bloodyspell", "language_pack.json"))) fs.copyFileSync(path.join(root, "projects", "bloodyspell", "language_pack.json"), path.join(root, "projects", slug, "language_pack.json"));
   const bad = await tr.toolReviewTranslation(
     [{ source: "Use {0} now", translation: "Use agora", table: "UITable", id: "x", field: "ui_en" }],
     { projectSlug: slug },
@@ -1202,6 +1206,7 @@ function runPy(code, args = []) {
   const slug = `test-log-${process.pid}`;
   fs.rmSync(path.join(root, "projects", slug), { recursive: true, force: true });
   pm.createProject({ name: "Telemetry", slug, activate: false });
+  if (fs.existsSync(path.join(root, "projects", "bloodyspell", "language_pack.json"))) fs.copyFileSync(path.join(root, "projects", "bloodyspell", "language_pack.json"), path.join(root, "projects", slug, "language_pack.json"));
   logger.logEvent(slug, { stage: "01_extract", severity: "info", code: "I_SURFACES_LOCATED", message: "ok" });
   logger.logEvent(slug, {
     stage: "05_review", severity: "error", code: "E_CJK_RESIDUAL",
@@ -1743,6 +1748,8 @@ function runPy(code, args = []) {
   const slug = `test-2phase-${process.pid}`;
   fs.rmSync(path.join(root, "projects", slug), { recursive: true, force: true });
   pm.createProject({ name: "Two Phase", slug, activate: false });
+  // Fixture simula o projeto bloodyspell: dados de jogo vivem no language_pack do projeto.
+  fs.copyFileSync(path.join(root, "projects", "bloodyspell", "language_pack.json"), path.join(root, "projects", slug, "language_pack.json"));
   const records = [
     { table: "Dialog", id: "20006", field: "content", source: "无面：这一代到处是陷阱", pivot: "Faceless: This generation is full of traps." },
     { table: "Dialog", id: "20006", field: "content", source: "苏夜锦：<color=#42CE00FF>终于出来了</color>", pivot: "Yejin: <color=#42CE00FF>Finally out</color>" },
@@ -1811,6 +1818,7 @@ function runPy(code, args = []) {
   const slug = `test-structure-${process.pid}`;
   fs.rmSync(path.join(root, "projects", slug), { recursive: true, force: true });
   pm.createProject({ name: "Structure", slug, activate: false });
+  if (fs.existsSync(path.join(root, "projects", "bloodyspell", "language_pack.json"))) fs.copyFileSync(path.join(root, "projects", "bloodyspell", "language_pack.json"), path.join(root, "projects", slug, "language_pack.json"));
   const zhLine = (text, fragment) => new RegExp(`\\[ZH\\] ${fragment}(\\r?\\n|$)`).test(text);
   const generate = async (prompt, model, host, opts = {}) => {
     if (opts.system === guide.DRAFT_SYSTEM_PROMPT) return "1|Use o item e continue";
@@ -1831,7 +1839,10 @@ function runPy(code, args = []) {
 // 65. blindagens: glossário base ZH, aliases case-insensitive, bordas de tag e 1ª pessoa
 {
   const guide = await import("../src/translation-guide.js");
-  const zhDefaults = guide.mergeGlossaryDefaults([], "zh");
+  // Termos do Bloody Spell agora vivem no language_pack do projeto (nucleo generico).
+  const bspack = guide.loadLanguagePack(path.join(root, "projects", "bloodyspell"));
+  const zhDefaults = guide.mergeGlossaryDefaults([], "zh", { pack: bspack });
+  assert(guide.mergeGlossaryDefaults([], "zh").every((e) => !["无面", "苏夜锦", "嗜血印"].includes(e.source)), "nucleo herdou termos do Bloody Spell");
   assert(zhDefaults.some((e) => e.source === "右摇杆" && e.target === "analógico direito"), JSON.stringify(zhDefaults.map((e) => e.source)));
   assert(zhDefaults.some((e) => e.source === "左摇杆" && e.target === "analógico esquerdo"));
   for (const [src, tgt] of [["无面", "Sem Rosto"], ["苏夜锦", "Yejin"], ["灵虚教", "Seita Lingxu"], ["嗜血印", "Selo Sanguinário"], ["小鲤", "Xiao Li"], ["上河村", "Aldeia Shanghe"]]) {
@@ -1859,7 +1870,7 @@ function runPy(code, args = []) {
   assert(articleIn.text === "Sem Rosto: Pressione o <color=#42CE00FF>analógico direito</color> para travar", articleIn.text);
   const untouched = guide.fixHighlightTags("<color=red>X</color>", "<color=red>X</color> para atacar", zhDefaults);
   assert(untouched.text === "<color=red>X</color> para atacar" && untouched.moved.length === 0);
-  assert(guide.normalizeSourceText("这一代有陷阱", "zh").text === "这一带有陷阱");
+  assert(guide.normalizeSourceText("这一代有陷阱", "zh", { homophones: bspack.homophones }).text === "这一带有陷阱");
   assert(guide.normalizeSourceText("这一代人", "zh").text === "这一代人", "'esta geração' não é homófono");
   assert(guide.normalizeSourceText("这一代有陷阱", "en").text === "这一代有陷阱", "normalização só vale para ZH");
   assert(/1ª pessoa do singular/.test(guide.POLISH_SYSTEM_PROMPT) && /<color=/.test(guide.POLISH_SYSTEM_PROMPT), "prompt sem regra de pessoa/tag");
@@ -2927,13 +2938,15 @@ makeNsisFixture();
   assert(guide.classifyTranslationTask([{ table: "Dialog", id: "1", field: "content", source: "这是一段很长的对白，需要文学化的处理。" }]) === "literary");
   assert(guide.classifyTranslationTask([{ table: "UITable", id: "1", field: "ui_en", source: "Start" }, { table: "MsgTips", id: "2", field: "text", source: "Pause" }]) === "ui");
   assert(guide.classifyTranslationTask([{ table: "controls", id: "3", field: "keys", source: "LB" }]) === "ui");
-  // Falante do pivô com mais de 24 chars continua sendo nome (o PREFIX_RE não corta).
-  assert(guide.splitSpeakerLine("Seriously injured disciple:Why can they pass?").speaker === "", "PREFIX_RE limita a 24 chars de propósito");
+  // PREFIX_RE alinhado a SPEAKER_NAME_MAX (60): nome de 26 chars é reconhecido como falante.
+  assert(guide.splitSpeakerLine("Seriously injured disciple:Why can they pass?").speaker === "Seriously injured disciple", "PREFIX_RE alinhado a SPEAKER_NAME_MAX");
+  assert(guide.splitSpeakerLine("x".repeat(61) + ":corpo").speaker === "", "nome acima de 60 chars não é falante");
   assert(guide.pivotSpeakerName("Seriously injured disciple:Why can they pass?") === "Seriously injured disciple");
   assert(guide.pivotSpeakerName("Notice: patch 1.2") === "Notice" && guide.pivotSpeakerName("sem dois pontos") === "");
   const slug = `test-routing-${process.pid}`;
   fs.rmSync(path.join(root, "projects", slug), { recursive: true, force: true });
   pm.createProject({ name: "Routing", slug, activate: false });
+  if (fs.existsSync(path.join(root, "projects", "bloodyspell", "language_pack.json"))) fs.copyFileSync(path.join(root, "projects", "bloodyspell", "language_pack.json"), path.join(root, "projects", slug, "language_pack.json"));
   const calls = [];
   const generate = async (prompt, model, host, opts = {}) => {
     calls.push({ model, system: opts.system });
@@ -3494,7 +3507,7 @@ makeNsisFixture();
   assert(/inpaintEngine: z\.enum\(\["band", "lama", "propainter"\]\)/.test(fonte),
     "schema de translate_video sem band/lama/propainter");
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  assert.strictEqual(pkg.version, "0.39.2", pkg.version);
+  assert.strictEqual(pkg.version, "0.40.0", pkg.version);
   assert(/block_start/.test(pyVideo) && /block_end/.test(pyVideo),
     "band_cues sem corte no fim real do bloco (fade antecipado sobre texto antigo)");
   assert(/def validate_band_coverage\(/.test(pyVideo)
@@ -3541,7 +3554,7 @@ makeNsisFixture();
   assert(/def source_lang_of\(/.test(pyVideo) && /--source-lang", idioma/.test(pyVideo),
     "traducao do video sem conversao do idioma do OCR (ch -> zh): legenda automatica ficaria no original");
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  assert.strictEqual(pkg.version, "0.39.2", pkg.version);
+  assert.strictEqual(pkg.version, "0.40.0", pkg.version);
   ok("translate_video: zero resquício da legenda original fora da tarja nos frames de transição/fade");
 }
 
@@ -3600,7 +3613,7 @@ makeNsisFixture();
   const out = JSON.parse((r2.stdout || "").trim().split("\n").pop());
   assert(out.ok === false && /launch-game/.test(out.error), JSON.stringify(out));
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  assert.strictEqual(pkg.version, "0.39.2", pkg.version);
+  assert.strictEqual(pkg.version, "0.40.0", pkg.version);
   ok("visual_qa_capture: 31ª tool registrada, validação/segurança e self-test offline das 7 regras");
 }
 
@@ -3633,6 +3646,7 @@ makeNsisFixture();
     `sys.path.insert(0, ${JSON.stringify(path.join(root, "scripts"))})`,
     "import progress_tracker as pt",
     "os.environ.pop('AUTOLOCALIZE_NO_HUD', None)",
+    "os.environ.pop('npm_lifecycle_event', None)",
     "def boom(cmd):",
     "    raise OSError('pythonw ausente')",
     `r = pt.ensure_hud(${JSON.stringify(file)}, spawn=boom)`,
@@ -3717,6 +3731,7 @@ makeNsisFixture();
   const slug = `test-continue-${process.pid}`;
   fs.rmSync(path.join(root, "projects", slug), { recursive: true, force: true });
   pm.createProject({ name: "Continuar", slug, activate: false });
+  if (fs.existsSync(path.join(root, "projects", "bloodyspell", "language_pack.json"))) fs.copyFileSync(path.join(root, "projects", "bloodyspell", "language_pack.json"), path.join(root, "projects", slug, "language_pack.json"));
   const projDir = path.join(root, "projects", slug);
   const bat = path.join(projDir, "continuar_traducao.bat");
   assert(fs.existsSync(bat), "createProject deve criar continuar_traducao.bat");
@@ -3738,6 +3753,376 @@ makeNsisFixture();
   ok("HUD Pausar/Continuar: controle pause/resume, health paused, continuar_traducao.bat automático e launcher");
 }
 
-const TOTAL = 112;
+// 113. Auditoria F1/F2: CJK/kana, skipQa, placeholders sem colisão, glossário sem encadeamento
+{
+  const guide = await import("../src/translation-guide.js");
+  assert(guide.hasResidualCjk("Olá テスト。"), "kana/pontuação CJK deve ser residual");
+  assert(guide.hasResidualCjk("ok 「x」"), "pontuação CJK deve ser residual");
+  assert(!guide.hasResidualCjk("Olá “mundo” — normal"), "aspas curvas não são CJK");
+  const lit = guide.checkLiteralness("中文原文", "Olá テスト", { field: "content" });
+  assert(lit.some((i) => i.kind === "cjk-residual"), JSON.stringify(lit));
+  const st = textkit.checkStructural([{ table: "T", id: "1", field: "content", source: "中文原文", translation: "Olá テスト" }]);
+  assert(st.issues.some((i) => i.kind === "cjk-residual"), JSON.stringify(st.issues));
+  const hidden = textkit.checkStructural([
+    { table: "T", id: "1", field: "description", source: "a", translation: "Uma descrição longa e igual", skipQa: true },
+    { table: "T", id: "2", field: "description", source: "b", translation: "Uma descrição longa e igual", skipQa: true },
+  ]);
+  assert(!hidden.issues.some((i) => i.kind === "duplicate-description"), "skipQa deve valer em duplicate-description");
+  const raw = "valor \u00010\u0001 e {nome} e 10 20";
+  const prot = textkit.protectPlaceholders(raw);
+  assert.strictEqual(textkit.restorePlaceholders(prot.protected, prot.tokens), raw);
+  const numeric = textkit.protectPlaceholders("tem 10 e 20 itens");
+  assert.strictEqual(numeric.tokens.length, 0);
+  assert.strictEqual(textkit.restorePlaceholders(numeric.protected, numeric.tokens), "tem 10 e 20 itens");
+  const gf = path.join(root, "temp", `glossary-chain-${process.pid}.json`);
+  fs.writeFileSync(gf, JSON.stringify({ entries: [{ source: "alfa", target: "beta" }, { source: "beta", target: "gama" }] }), "utf8");
+  assert.strictEqual(textkit.applyGlossary("alfa", gf, {}).text, "beta");
+  fs.rmSync(gf, { force: true });
+  ok("auditoria F1/F2: CJK/kana, skipQa, placeholders sem colisão e glossário sem encadeamento");
+}
+
+// 114. Auditoria F3: parseTableXml robusto, dedup e tableNameParts
+{
+  const tables = await import("../src/tables.js");
+  const xml = `<root><item name='Espada' id='7'/><item id="1" Content="Oi"><content>a &gt; b</content><content><![CDATA[Olá & <b>]]></content><desc><color=red>Oi</color> mundo</desc><extra note="X>Y" id="2"/></item></root>`;
+  const nodes = tables.parseTableXml(xml);
+  const nameNode = nodes.find((n) => n.field === "name" && n.text === "Espada");
+  assert(nameNode && nameNode.id === "7", JSON.stringify(nodes));
+  const cd = nodes.find((n) => n.text === "Olá & <b>");
+  assert(cd && xml.slice(cd.start, cd.end) === "Olá & <b>", "CDATA preserva offsets");
+  const note = nodes.find((n) => n.field === "note");
+  assert(note && note.text === "X>Y" && note.id === "2", "atributo com > e id depois");
+  const desc = nodes.find((n) => n.field === "desc");
+  assert(desc && desc.text.includes("<color=red>Oi</color> mundo"), "rich-text inline preservado");
+  assert.strictEqual(tables.tableNameParts("item_ui").base, "item_ui");
+  assert.strictEqual(tables.tableNameParts("skill_hp").lang, "");
+  assert.deepStrictEqual(tables.tableNameParts("Dialog_EN"), { base: "Dialog", lang: "en" });
+  const upd = tables.applyTableUpdates(`<r><item id="1"><content>velho</content></item></r>`, [
+    { id: "1", field: "Content", translation: "novo" },
+    { id: "1", field: "content", translation: "novo" },
+  ]);
+  assert.strictEqual(upd.updated, 1);
+  assert(upd.xml.includes(">novo<"));
+  assert.strictEqual(upd.applied[0].field, "content");
+  ok("auditoria F3: parseTableXml (id case-insensitive, aspas simples, CDATA, rich-text, > em atributo), dedup e tableNameParts");
+}
+
+// 115. Auditoria F2: validate_patch recursivo, glossário com parênteses, tags, occurrence
+{
+  const pm = await import("../src/project-manager.js");
+  const slug = `test-valf2-${process.pid}`;
+  fs.rmSync(path.join(root, "projects", slug), { recursive: true, force: true });
+  pm.createProject({ name: "ValF2", slug, activate: false });
+  const ctx = pm.projectContext(slug);
+  fs.mkdirSync(path.join(ctx.dirs.translated, "tables"), { recursive: true });
+  fs.writeFileSync(path.join(ctx.dirs.glossary), JSON.stringify({ entries: [{ source: "Dragon (blue)", target: "Dragão (azul)" }] }), "utf8");
+  fs.writeFileSync(path.join(ctx.dirs.translated, "tables", "T.xml"), `<r><item id="1"><content>Dragon (blue) <br/></content><name><icon x="1"/>Ok</name></item></r>`, "utf8");
+  fs.writeFileSync(path.join(ctx.dirs.translated, "translation_memory.json"), JSON.stringify({ entries: { a: { source: "中文", translation: "中文" } } }), "utf8");
+  const r = textkit.toolValidatePatch(ctx.dirs.translated, { projectSlug: slug, auditBuild: false, checkGlossary: true });
+  assert(!r.issues.some((i) => i.kind === "cjk-residual"), "artefato interno não pode gerar cjk-residual");
+  assert(r.issues.some((i) => i.kind === "glossary-divergence" && i.file === "tables/T.xml"), JSON.stringify(r.issues));
+  assert(!r.issues.some((i) => i.kind === "tag-mismatch"), "br/item não podem gerar falso tag-mismatch");
+  assert.strictEqual(r.growthChecked, false);
+  const sup = textkit.suppressQaIssues([{ table: "T", id: "1", field: "content", occurrence: 1, kind: "cjk-residual" }],
+    [{ table: "T", id: "1", field: "content", occurrence: 0 }], [{ id: "Q1", suppress: true, checkType: "cjk-residual" }]);
+  assert.strictEqual(sup.issues.length, 1, "occurrence diferente não suprime");
+  const sup2 = textkit.suppressQaIssues([{ table: "T", id: "1", field: "content", occurrence: 1, kind: "cjk-residual" }],
+    [{ table: "T", id: "1", field: "content", occurrence: 1 }], [{ id: "Q1", suppress: true, checkType: "cjk-residual" }]);
+  assert.strictEqual(sup2.issues.length, 0);
+  const rp = textkit.reviewPairs([
+    { table: "T", id: "1", field: "description", source: "alpha one", translation: "Uma descrição longa idêntica para teste" },
+    { table: "T", id: "2", field: "description", source: "beta two", translation: "Uma descrição longa idêntica para teste" },
+  ], { glossary: [], qaRules: [{ id: "Q2", suppress: true, checkType: "duplicate-description" }] });
+  assert.strictEqual(rp.structural.length, 0, "estrutural suprimido some do resultado");
+  fs.rmSync(path.join(root, "projects", slug), { recursive: true, force: true });
+  ok("auditoria F2: validate_patch recursivo em tables/*.xml, glossário com parênteses, tags e occurrence na supressão");
+}
+
+// 116. Auditoria F2/F3: sync bloqueia CJK/placeholder, arquivo ausente, auditTableSync e tableCjkResidual
+{
+  const tables = await import("../src/tables.js");
+  const dir = path.join(root, "temp", `tables-sync-${process.pid}`);
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "Dialog_en.xml"), `<r><content id="1">Old</content></r>`, "utf8");
+  const rep = tables.syncTranslationsToTables(dir, [
+    { table: "Dialog_en", id: "1", field: "content", translation: "Olá" },
+    { table: "Dialog_en", id: "1", field: "content", translation: "Olá テスト" },
+    { table: "Dialog_en", id: "1", field: "content", source: "{nome} oi", translation: "Sem chave" },
+    { table: "Falta", id: "1", field: "content", translation: "X" },
+  ]);
+  assert(rep.blocked >= 2, JSON.stringify(rep));
+  assert(fs.readFileSync(path.join(dir, "Dialog_en.xml"), "utf8").includes("Olá"));
+  assert(rep.files.some((f) => f.missingFile === true && f.table === "Falta"));
+  assert(rep.missed.some((m) => m.missingFile === true));
+  const memory = path.join(dir, "translation_memory.json");
+  fs.writeFileSync(memory, JSON.stringify({ entries: {
+    a: { table: "Dialog_en.xml", id: "1", field: "content", source: "Old", translation: "Outro" },
+    b: { table: "Dialog_en.xml", id: "1", field: "extra", source: "Src", translation: "X" },
+  } }), "utf8");
+  const au = tables.auditTableSync(dir, memory);
+  assert(au.diverged.length >= 1, JSON.stringify(au));
+  fs.writeFileSync(path.join(dir, "Dialog_en.xml"), `<r><content id="1">Olá</content><content id="1">Olá</content></r>`, "utf8");
+  fs.writeFileSync(path.join(dir, "Kana.xml"), `<r><content id="1">Olá テスト。 「x」</content></r>`, "utf8");
+  const res = tables.tableCjkResidual(dir);
+  assert(res.some((n) => n.table === "Kana"), JSON.stringify(res));
+  fs.writeFileSync(memory, JSON.stringify({ entries: { a: { table: "Dialog_en", id: "1", field: "content", source: "Old", translation: "Olá" } } }), "utf8");
+  const au2 = tables.auditTableSync(dir, memory);
+  assert(au2.missingNodes.length >= 1, JSON.stringify(au2));
+  fs.rmSync(dir, { recursive: true, force: true });
+  ok("auditoria F2/F3: sync bloqueia CJK/placeholder, arquivo ausente, auditTableSync e tableCjkResidual");
+}
+
+// 117. Auditoria F4: taxa em lote retomado, pausa assíncrona, .bat gerenciado
+{
+  const trackerMod = await import("../src/progress-tracker.js");
+  const dir = fs.mkdtempSync(path.join(root, "temp", "trk-"));
+  const pfile = path.join(dir, "progress.json");
+  const tr = trackerMod.createProgressTracker({ progressFile: pfile, taskType: "text_batch", total: 10, current: 5 });
+  tr.tick({ current: 6 });
+  let st = trackerMod.readProgress(pfile);
+  assert.strictEqual(st.startCurrent, 5);
+  assert.strictEqual(st.percent, 60);
+  assert(st.itemsPerMin > 0, JSON.stringify(st));
+  fs.writeFileSync(`${pfile}.control.json`, JSON.stringify({ action: "pause" }), "utf8");
+  const pending = tr.tickAsync({ current: 7 });
+  await new Promise((r) => setTimeout(r, 500));
+  st = trackerMod.readProgress(pfile);
+  assert.strictEqual(st.status, "paused", "tickAsync deve pausar sem travar o loop");
+  assert.strictEqual(st.current, 7);
+  let loopAlive = false;
+  await new Promise((r) => setTimeout(() => { loopAlive = true; r(); }, 100));
+  assert(loopAlive, "event loop continua livre durante pausa");
+  fs.writeFileSync(`${pfile}.control.json`, JSON.stringify({ action: "resume" }), "utf8");
+  await pending;
+  st = trackerMod.readProgress(pfile);
+  assert.strictEqual(st.status, "running");
+  tr.finish();
+  const slug = `test-bat-${process.pid}`;
+  const pdir = path.join(root, "projects", slug);
+  fs.rmSync(pdir, { recursive: true, force: true });
+  fs.mkdirSync(pdir, { recursive: true });
+  fs.writeFileSync(path.join(pdir, trackerMod.CONTINUE_BAT_NAME), "echo custom\r\n", "utf8");
+  trackerMod.ensureContinueBat(slug);
+  assert(fs.readFileSync(path.join(pdir, trackerMod.CONTINUE_BAT_NAME), "utf8").includes("custom"));
+  fs.writeFileSync(path.join(pdir, trackerMod.CONTINUE_BAT_NAME), "rem AutoLocalize-MCP: gerado antigo\r\ncontinuar_traducao\r\n", "utf8");
+  trackerMod.ensureContinueBat(slug);
+  const batTxt = fs.readFileSync(path.join(pdir, trackerMod.CONTINUE_BAT_NAME), "utf8");
+  assert(batTxt.includes("continue_batch.py") && batTxt.includes(`"${slug}"`), batTxt);
+  fs.rmSync(pdir, { recursive: true, force: true });
+  fs.rmSync(dir, { recursive: true, force: true });
+  ok("auditoria F4: taxa em lote retomado (startCurrent), pausa assíncrona sem travar o loop, .bat gerenciado");
+}
+
+// 118. Auditoria F5: continue_batch selftest, slug inválido e continue.json corrompido
+{
+  const pyExe = fs.existsSync(path.join(root, "tools", "env", "Scripts", "python.exe"))
+    ? path.join(root, "tools", "env", "Scripts", "python.exe") : "python";
+  const script = path.join(root, "scripts", "continue_batch.py");
+  const sel = spawnSyncCore(pyExe, [script, "--selftest"], { encoding: "utf8", cwd: root });
+  assert.strictEqual(sel.status, 0, sel.stderr || sel.stdout);
+  const sj = JSON.parse((sel.stdout || "").trim().split("\n").pop());
+  assert(sj.ok && sj.checks >= 16, JSON.stringify(sj));
+  const badSlug = spawnSyncCore(pyExe, [script, "..", "--dry"], { encoding: "utf8", cwd: root });
+  assert.strictEqual(badSlug.status, 2, `slug inválido deve sair 2: ${badSlug.stdout}`);
+  const slug = `test-cb-${process.pid}`;
+  const pdir = path.join(root, "projects", slug);
+  fs.rmSync(pdir, { recursive: true, force: true });
+  fs.mkdirSync(pdir, { recursive: true });
+  fs.writeFileSync(path.join(pdir, "continue.json"), "{bad", "utf8");
+  const badCfg = spawnSyncCore(pyExe, [script, slug, "--dry"], { encoding: "utf8", cwd: root });
+  assert.strictEqual(badCfg.status, 2, badCfg.stdout);
+  fs.rmSync(pdir, { recursive: true, force: true });
+  ok("auditoria F5: continue_batch selftest (lock, pid, slug), slug inválido e continue.json inválido");
+}
+
+// 119. Auditoria F6: unity-validate-build selftest, manifesto corrompido e vazio
+{
+  const pyExe = fs.existsSync(path.join(root, "tools", "env", "Scripts", "python.exe"))
+    ? path.join(root, "tools", "env", "Scripts", "python.exe") : "python";
+  const script = path.join(root, "scripts", "unity-validate-build.py");
+  const st = spawnSyncCore(pyExe, [script, "--selftest"], { encoding: "utf8", cwd: root });
+  assert.strictEqual(st.status, 0, st.stderr || st.stdout);
+  const sel = JSON.parse((st.stdout || "").trim().split("\n").pop());
+  assert(sel.ok && sel.cmapFmt4 && sel.shortText, JSON.stringify(sel));
+  const tmp = fs.mkdtempSync(path.join(root, "temp", "uvb-"));
+  const bad = path.join(tmp, "bad.json");
+  fs.writeFileSync(bad, "{bad", "utf8");
+  const r1 = spawnSyncCore(pyExe, [script, "--build", tmp, "--manifest", bad], { encoding: "utf8", cwd: root });
+  assert.strictEqual(r1.status, 2, `manifesto corrompido deve falhar: ${r1.status} ${r1.stderr}`);
+  const empty = path.join(tmp, "empty.json");
+  fs.writeFileSync(empty, JSON.stringify({ tables: {} }), "utf8");
+  const r2 = spawnSyncCore(pyExe, [script, "--build", tmp, "--manifest", empty], { encoding: "utf8", cwd: root });
+  assert(r2.status === 1 || /expected vazio/.test(r2.stdout || ""), `manifesto vazio deve falhar: ${r2.status} ${r2.stdout}`);
+  fs.rmSync(tmp, { recursive: true, force: true });
+  ok("auditoria F6: unity-validate-build selftest (fmt4/slot curto), manifesto corrompido e vazio falham");
+}
+
+// 120. Auditoria F4: HUD mantém fallback de texto sem miniatura e trata estado missing
+{
+  const pyExe = fs.existsSync(path.join(root, "tools", "env", "Scripts", "python.exe"))
+    ? path.join(root, "tools", "env", "Scripts", "python.exe") : "python";
+  const code = [
+    "import sys, os, json",
+    "sys.path.insert(0, os.path.join(os.getcwd(), 'scripts'))",
+    "import progress_hud as h",
+    "class W:",
+    "    def __init__(self): self.opts={}; self.packed=False",
+    "    def configure(self, **k): self.opts.update(k)",
+    "    def pack(self, **k): self.packed=True",
+    "    def pack_forget(self): self.packed=False",
+    "hud = object.__new__(h.ProgressHud)",
+    "hud.thumb_label=W(); hud.orig_caption=W(); hud.orig_label=W(); hud.tgt_caption=W(); hud.tgt_label=W(); hud.preview_caption=W()",
+    "hud._thumb_key=None; hud._thumb_ref=None",
+    "hud._load_thumb=lambda p: False",
+    "hud._render_preview({'previewImagePath': sys.argv[1], 'previewSource':'Origem', 'previewTarget':'Destino'})",
+    "fallback = hud.orig_label.opts.get('text')=='Origem' and not hud.thumb_label.packed",
+    "print(json.dumps({'fallback': fallback, 'missing': h.health(None)['state']=='missing'}))",
+  ].join("\n");
+  const r = spawnSyncCore(pyExe, ["-c", code, path.join(root, "scripts", "progress_hud.py")], { encoding: "utf8", cwd: root });
+  assert.strictEqual(r.status, 0, r.stderr || r.stdout);
+  const out = JSON.parse((r.stdout || "").trim().split("\n").pop());
+  assert(out.fallback && out.missing, JSON.stringify(out));
+  ok("auditoria F4: HUD mantém fallback de texto sem miniatura e health missing");
+}
+
+// 121. Auditoria F7: schemas das tools expõem parâmetros e config documentada
+{
+  const idx = fs.readFileSync(path.join(root, "src", "index.js"), "utf8");
+  assert(idx.includes("reuseAss: z.string().optional()"));
+  assert(idx.includes("scan: z.boolean().optional()") && idx.includes("rebuildAccents: z.boolean().optional()") && idx.includes("allowResize: z.boolean().optional()"));
+  assert(idx.includes("apply_glossary\", { text: z.string(), field: z.string().optional(), table: z.string().optional(), projectSlug: z.string().optional() }"));
+  assert(idx.includes('task: z.enum(["ui", "literary"]).optional()'));
+  assert(idx.includes("occurrence: z.number().optional()"));
+  assert(idx.includes("syncManifest: a.syncManifest === true"));
+  assert(idx.includes("Projetos isolados (4 tools)"));
+  const desc = (fs.readFileSync(path.join(root, "package.json"), "utf8").split("\n").find((l) => l.includes('"description"')) || "");
+  assert(!desc.includes("pristino (--reset-from)"), "menção morta a --reset-from no package.json");
+  const llm = JSON.parse(fs.readFileSync(path.join(root, "config", "llm.json"), "utf8"));
+  assert(typeof llm._note === "string" && llm._note.includes("translateDraftModel"));
+  ok("auditoria F7: schemas expõem reuseAss/scan/rebuildAccents/allowResize/projectSlug/task/occurrence/syncManifest e config documentada");
+}
+
+// 122. Correção v0.40.0: think: false por padrão + retry sem a chave think em HTTP 400
+{
+  const tr = await import("../src/translate.js");
+  assert.strictEqual(typeof tr.ollamaGenerate, "function", "ollamaGenerate deve ser exportado para teste");
+  const realFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    calls.push(body);
+    if (calls.length === 1) return { ok: false, status: 400, text: async () => "unknown field think" };
+    return { ok: true, status: 200, json: async () => ({ response: "Olá" }) };
+  };
+  try {
+    const out = await tr.ollamaGenerate("Oi", "modelo-teste", "http://127.0.0.1:1");
+    assert.strictEqual(out, "Olá");
+    assert.deepStrictEqual(calls.map((c) => c.think), [false, undefined], JSON.stringify(calls));
+    assert(!("think" in calls[1]), "retry não pode reenviar a chave think");
+    calls.length = 0;
+    globalThis.fetch = async (url, init) => {
+      calls.push(JSON.parse(init.body));
+      return { ok: true, status: 200, json: async () => ({ response: "ok" }) };
+    };
+    await tr.ollamaGenerate("Oi", "modelo-teste", "http://127.0.0.1:1", { think: true });
+    assert.strictEqual(calls[0].think, true, "think explícito true ainda é respeitado");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  ok("correção v0.40.0: think: false por padrão e retry sem a chave think em HTTP 400");
+}
+
+// 123. Correção v0.40.0: language_pack.json carregado e aviso explícito quando ausente
+{
+  const guide = await import("../src/translation-guide.js");
+  const dir = fs.mkdtempSync(path.join(root, "temp", "langpack-"));
+  const withPack = path.join(dir, "com-pack");
+  fs.mkdirSync(withPack, { recursive: true });
+  fs.writeFileSync(path.join(withPack, "language_pack.json"), JSON.stringify({
+    speakers: { "无面": "Sem Rosto" },
+    defaultGlossary: [{ source: "嗜血印", target: "Selo Sanguinário", domain: "item" }],
+    homophones: [{ pattern: "这一代(?![人代])", flags: "g", to: "这一带", reason: "teste" }],
+  }), "utf8");
+  const loaded = guide.loadLanguagePack(withPack);
+  assert.strictEqual(loaded.speakers["无面"], "Sem Rosto");
+  assert(loaded.defaultGlossary.some((e) => e.source === "嗜血印" && e.target === "Selo Sanguinário"), JSON.stringify(loaded));
+  assert.strictEqual(guide.normalizeSourceText("这一代有陷阱", "zh", loaded).text, "这一带有陷阱");
+  const emptyDir = path.join(dir, "sem-pack");
+  fs.mkdirSync(emptyDir, { recursive: true });
+  const warnings = [];
+  const realWarn = console.warn;
+  console.warn = (...args) => warnings.push(args.join(" "));
+  let missing;
+  try {
+    missing = guide.loadLanguagePack(emptyDir);
+  } finally {
+    console.warn = realWarn;
+  }
+  assert.deepStrictEqual(missing, { speakers: {}, defaultGlossary: [], homophones: [] });
+  assert(warnings.some((w) => w.includes("language_pack.json")), JSON.stringify(warnings));
+  for (const slug of ["bloodyspell", "gujian-1", "xuan-yuan-sword-gate-of-firmament-ptbr"]) {
+    const pack = guide.loadLanguagePack(path.join(root, "projects", slug));
+    assert(Object.keys(pack.speakers).length > 0 && pack.defaultGlossary.length > 0 && pack.homophones.length > 0, `${slug}: ${JSON.stringify(pack)}`);
+  }
+  fs.rmSync(dir, { recursive: true, force: true });
+  ok("correção v0.40.0: language_pack.json carregado e aviso explícito quando ausente");
+}
+
+// 124. Correção v0.40.0: selectGlossaryTerms detecta termo CJK ausente do pivô EN
+{
+  const guide = await import("../src/translation-guide.js");
+  const entries = [
+    { source: "嗜血印", target: "Selo Sanguinário", mandatory: true },
+    { source: "无面", target: "Sem Rosto" },
+    { source: "Sword", target: "Espada" },
+  ];
+  const picked = guide.selectGlossaryTerms(entries, "嗜血印的力量", "The power of the Bloody Seal");
+  assert(picked.some((e) => e.source === "嗜血印"), JSON.stringify(picked));
+  assert.strictEqual(picked.filter((e) => e.source === "嗜血印").length, 1, "termo não pode duplicar");
+  assert(!picked.some((e) => e.source === "无面"), "termo ausente da origem não entra");
+  assert(!picked.some((e) => e.source === "Sword"), "termo EN ausente do pivô não entra");
+  const pivotOnly = guide.selectGlossaryTerms(entries, "无面", "Sword of the faceless");
+  assert(pivotOnly.some((e) => e.source === "Sword") && pivotOnly.some((e) => e.source === "无面"), JSON.stringify(pivotOnly));
+  ok("correção v0.40.0: selectGlossaryTerms detecta termo CJK mesmo sem o termo no pivô EN");
+}
+
+// 125. Correção v0.40.0: translate:false com CJK não bloqueia checkStructural/sync/memória
+{
+  const trMod = await import("../src/translate.js");
+  const tables = await import("../src/tables.js");
+  const lit = textkit.checkStructural([
+    { table: "T", id: "1", field: "content", source: "LB", translation: "LB 中文", translate: false },
+    { table: "T", id: "2", field: "content", source: "Sword", translation: "Espada 剑" },
+  ]);
+  assert.strictEqual(lit.issues.filter((i) => i.kind === "cjk-residual").length, 1, JSON.stringify(lit.issues));
+  assert(lit.issues.find((i) => i.kind === "cjk-residual").id === "2");
+  const rp = textkit.reviewPairs([
+    { table: "T", id: "1", field: "content", source: "LB", translation: "LB 中文" },
+  ], { glossary: [{ source: "LB", target: "LB", translate: false }], glossaryMap: new Map([["lb", { source: "LB", target: "LB", translate: false }]]) });
+  assert(!rp.issues.some((i) => i.kind === "cjk-residual"), JSON.stringify(rp.issues));
+  const dir = fs.mkdtempSync(path.join(root, "temp", "translate-false-"));
+  const xmlFile = path.join(dir, "Dialog_en.xml");
+  fs.writeFileSync(xmlFile, `<r><item id="1"><content>Old1</content></item><item id="2"><content>Old2</content></item></r>`, "utf8");
+  const rep = tables.syncTranslationsToTables(dir, [
+    { table: "Dialog_en", id: "1", field: "content", source: "Old1", translation: "LB 中文", translate: false },
+    { table: "Dialog_en", id: "2", field: "content", source: "Old2", translation: "Espada 剑" },
+  ]);
+  assert.strictEqual(rep.updated, 1, JSON.stringify(rep));
+  assert.strictEqual(rep.blocked, 1, JSON.stringify(rep));
+  const xml = fs.readFileSync(xmlFile, "utf8");
+  assert(xml.includes("<content>LB 中文</content>"));
+  assert(xml.includes("<content>Old2</content>"));
+  const memFile = path.join(dir, "translation_memory.json");
+  const mem = trMod.rememberApproved(memFile, [
+    { source: "LB", translation: "LB 中文", translate: false },
+    { source: "Sword", translation: "Espada 剑" },
+  ]);
+  assert.strictEqual(mem.added, 1, JSON.stringify(mem));
+  fs.rmSync(dir, { recursive: true, force: true });
+  ok("correção v0.40.0: translate:false com CJK não bloqueia checkStructural/sync/memória");
+}
+
+const TOTAL = 125;
 assert.strictEqual(pass, TOTAL, `esperava ${TOTAL} testes, rodei ${pass}`);
 console.log(`\n${pass}/${TOTAL} testes passaram.`);

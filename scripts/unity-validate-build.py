@@ -21,6 +21,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import struct
 import sys
 
@@ -48,11 +49,19 @@ def _load_scene_labels():
     return mod
 
 
-SCENE_LABELS = _load_scene_labels()
+_SCENE_LABELS = None
+
+
+def scene_labels():
+    """Carrega o extrator de rotulos sob demanda (--selftest nao depende dele)."""
+    global _SCENE_LABELS
+    if _SCENE_LABELS is None:
+        _SCENE_LABELS = _load_scene_labels()
+    return _SCENE_LABELS
 
 CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
 # Pontuação chinesa de fato (as aspas tipográficas “ ” ‘ ’ são PT-BR legítimo).
-CN_PUNCT_RE = re.compile(r"[。，、；：！？（）：]")
+CN_PUNCT_RE = re.compile(r"[。，、；：！？（）「」『』【】《》\u3040-\u30ff]")
 PT_ACCENTS = "áàâãéêíóôõúüçÁÀÂÃÉÊÍÓÔÕÚÜÇ"
 
 
@@ -98,7 +107,7 @@ def slot_text(path, ident, limit=4096):
         return None
     if not text.strip():
         return None
-    if any(ord(ch) < 32 and ch not in "\n\t" for ch in text):
+    if any(ord(ch) < 32 and ch not in "\r\n\t" for ch in text):
         return None
     return text.rstrip(" ")
 
@@ -113,7 +122,9 @@ def slot_by_text(path, text, limit=4096):
     envelheceu.
     """
     raw = str(text or "").encode("utf-8")
-    if not raw or len(raw) > limit:
+    # Textos curtos ("Sim", "OK", "1") aparecem em qualquer byte do arquivo e
+    # geram falso positivo; o fallback exige um rotulo de verdade.
+    if not raw or len(raw) < 4 or len(raw) > limit:
         return None
     try:
         with open(path, "rb") as fh:
@@ -130,6 +141,8 @@ def slot_by_text(path, text, limit=4096):
             continue
         size = struct.unpack_from("<I", data, i - 4)[0]
         if not (len(raw) <= size <= limit):
+            continue
+        if i + size > len(data):
             continue
         if data[i + len(raw):i + size].strip(b" ") != b"":
             continue
@@ -167,6 +180,7 @@ def ttf_codepoints(data):
             return set()
         n_sub = struct.unpack_from(">H", data, cmap_off + 2)[0]
         best = None
+        best_score = -1
         for i in range(n_sub):
             rec = cmap_off + 4 + i * 8
             if rec + 8 > len(data):
@@ -176,17 +190,30 @@ def ttf_codepoints(data):
             if sub + 2 > len(data):
                 continue
             fmt = struct.unpack_from(">H", data, sub)[0]
-            if fmt == 12 and (platform, encoding) in ((3, 10), (0, 4), (0, 6)):
+            if fmt not in (4, 12):
+                continue
+            score = 0
+            if (platform, encoding) in ((3, 10), (0, 4), (0, 6)):
+                score = 4
+            elif (platform, encoding) in ((0, 3), (3, 1)):
+                score = 3
+            elif platform == 0:
+                score = 2
+            else:
+                score = 1
+            if fmt == 12:
+                score += 1
+            if score > best_score:
                 best = (fmt, sub)
-                break
-            if fmt == 4 and best is None:
-                best = (fmt, sub)
+                best_score = score
         if best is None:
             return set()
         fmt, sub = best
         if fmt == 4:
             seg_x2 = struct.unpack_from(">H", data, sub + 6)[0]
             seg = seg_x2 // 2
+            if seg <= 0:
+                return set()
             ends = struct.unpack_from(f">{seg}H", data, sub + 14)
             starts = struct.unpack_from(f">{seg}H", data, sub + 16 + seg_x2)
             deltas = struct.unpack_from(f">{seg}h", data, sub + 16 + seg_x2 * 2)
@@ -195,15 +222,14 @@ def ttf_codepoints(data):
             for i in range(seg):
                 if ends[i] == 0xFFFF:
                     continue
+                ro = struct.unpack_from(">H", data, range_off_pos + i * 2)[0]
                 for code in range(starts[i], min(ends[i], 0xFFFE) + 1):
                     if code < 0x20:
                         continue
-                    if deltas[i] != 0:
+                    if ro == 0:
+                        # idRangeOffset 0: glyphId = (code + idDelta) & 0xFFFF
                         glyph = (code + deltas[i]) & 0xFFFF
                     else:
-                        ro = struct.unpack_from(">H", data, range_off_pos + i * 2)[0]
-                        if ro == 0:
-                            continue
                         addr = range_off_pos + i * 2 + ro + (code - starts[i]) * 2
                         if addr + 2 > len(data):
                             continue
@@ -220,9 +246,11 @@ def ttf_codepoints(data):
             if rec + 12 > len(data):
                 break
             start, end, glyph = struct.unpack_from(">III", data, rec)
-            if glyph == 0:
+            if start > end or glyph == 0:
                 continue
-            for code in range(start, min(end, 0x10FFFF) + 1):
+            # Limita o intervalo (cmap corrompido nao pode varrer 1M de codepoints).
+            end = min(end, 0x10FFFF, start + 0x10000)
+            for code in range(start, end + 1):
                 points.add(code)
         return points
     except Exception:
@@ -269,6 +297,10 @@ def ttf_blank_glyphs(data: bytes, chars: str = PT_ACCENTS) -> list:
         return []
     try:
         tt = _TTFont(_io.BytesIO(data))
+        # OTF (CFF/CFF2) nao guarda contorno em `glyf`: nao da para dizer que a
+        # celula e vazia por aqui, entao nao marca blankGlyphs.
+        if "glyf" not in tt or "CFF " in tt or "CFF2" in tt:
+            return []
         cmap = tt.getBestCmap()
         out = []
         for ch in chars:
@@ -285,6 +317,7 @@ def ttf_blank_glyphs(data: bytes, chars: str = PT_ACCENTS) -> list:
 def font_coverage(fonts, chars=PT_ACCENTS):
     """Melhor fonte cobre quais acentos do PT-BR (cmap TTF ou tabela do Font asset)."""
     best = None
+    defective = []
     for entry in fonts or []:
         if isinstance(entry, (tuple, list)):
             name, data, points = entry[0], entry[1], set()
@@ -297,21 +330,33 @@ def font_coverage(fonts, chars=PT_ACCENTS):
         present = [c for c in chars if ord(c) in points]
         missing = [c for c in chars if ord(c) not in points]
         blank = ttf_blank_glyphs(data, chars) if data else []
+        blank_set = set(blank)
+        drawn = len([c for c in present if c not in blank_set])
         cand = {"font": name, "glyphs": len(points), "present": "".join(present), "missing": "".join(missing),
                 "coverage": round(len(present) / len(chars), 3),
-                "blankGlyphs": "".join(blank)}
-        if best is None or len(present) > len(best["present"]):
+                "blankGlyphs": "".join(blank), "drawn": drawn}
+        if blank:
+            defective.append({"font": name, "blankGlyphs": "".join(blank)})
+        if best is None or (drawn, len(present)) > (best["drawn"], len(best["present"])):
             best = cand
     if best is None:
-        return {"status": "unknown", "detail": "nenhuma tabela de glifos legivel (cmap TTF/OTF ou Font asset)", "chars": chars}
-    if not best["missing"] and not best.get("blankGlyphs"):
+        return {"status": "unknown", "detail": "nenhuma tabela de glifos legivel (cmap TTF/OTF ou Font asset)",
+                "chars": chars, "defective": defective}
+    if not best["present"]:
+        best["status"] = "missing"
+        best["detail"] = f"nenhuma fonte cobre os acentos PT-BR ({chars})"
+    elif not best["missing"] and not best.get("blankGlyphs"):
         best["status"] = "ok"
     elif best["missing"]:
         best["status"] = "partial"
+        if best.get("blankGlyphs"):
+            best["detail"] = (f"sem glifo: {best['missing']}; glifo sem contorno: "
+                              f"{best['blankGlyphs']} em {best['font']}")
     else:
         best["status"] = "partial"
         best["detail"] = ("glifo presente no cmap mas sem contorno (letra sai em branco): "
                           f"{best['blankGlyphs']} em {best['font']}")
+    best["defective"] = defective
     return best
 
 
@@ -416,15 +461,21 @@ def selftest():
                            "driftCount": len(accent_metric_drift(rects(14, -1)))}])
     detected = sorted({d["char"] for d in ruim["sample"]})
     # Registro ausente em tabela releida = problema; tabela sem leitor = aviso.
-    esperado = {("recursos.assets", "0x10", "label"): {"injected": True},
-                ("sem_leitor", "1", "value"): {"injected": True},
-                ("tabela", "2", "value"): {"injected": True},
-                ("prefab.assets", "3", "label"): {"injected": False}}
-    lido = {("recursos.assets", "0x10", "label"): "Padrão", ("tabela", "3", "value"): "x"}
+    esperado = {("recursos.assets", "0x10", "label", 0): {"injected": True},
+                ("sem_leitor", "1", "value", 0): {"injected": True},
+                ("tabela", "2", "value", 0): {"injected": True},
+                ("prefab.assets", "3", "label", 0): {"injected": False}}
+    lido = {("recursos.assets", "0x10", "label", 0): "Padrão",
+            ("tabela", "3", "value", 0): "x"}
     faltando, nao_lidas, pendentes = classify_missing(esperado, lido, {"recursos.assets", "tabela"})
+    esperado_occ = {("tabela", "5", "content", 0): {"injected": True},
+                    ("tabela", "5", "content", 1): {"injected": True}}
+    lido_occ = {("tabela", "5", "content", 0): "A", ("tabela", "5", "content", 1): "B"}
+    f_occ, u_occ, p_occ = classify_missing(esperado_occ, lido_occ, {"tabela"})
     classif_ok = ([m["id"] for m in faltando] == ["2"]
                   and [u["table"] for u in nao_lidas] == ["sem_leitor"]
-                  and [p["table"] for p in pendentes] == ["prefab.assets"])
+                  and [p["table"] for p in pendentes] == ["prefab.assets"]
+                  and not f_occ and not u_occ and not p_occ)
     # Leitura direta do slot (u32 + utf-8 no offset do manifesto).
     import tempfile
     fd, slot_path = tempfile.mkstemp(suffix=".bin")
@@ -436,11 +487,24 @@ def selftest():
     # Fallback por texto: o id fossil nao acha o slot, o texto da traducao acha.
     fallback_ok = (slot_by_text(slot_path, "Voltar") == 8
                    and slot_by_text(slot_path, "Nao existe") is None)
+    # Texto curto nao pode dar falso positivo no fallback por texto.
+    with open(slot_path, "wb") as fh:
+        fh.write(b"\0\0\0\0" + struct.pack("<I", 1) + b"1" + b"\0\0\0\0" + struct.pack("<I", 4) + b"Sim ")
+    short_ok = slot_by_text(slot_path, "1") is None and slot_by_text(slot_path, "Sim") is None
     os.unlink(slot_path)
+    # cmap formato 4 com idRangeOffset == 0: glyphId = code + idDelta.
+    sub = (struct.pack(">HHHHHHH", 4, 32, 0, 4, 0, 0, 0)
+           + struct.pack(">HH", 0x43, 0xFFFF) + struct.pack(">H", 0)
+           + struct.pack(">HH", 0x41, 0xFFFF) + struct.pack(">hh", 0, 0)
+           + struct.pack(">HH", 0, 0))
+    cmap = struct.pack(">HH", 0, 1) + struct.pack(">HHI", 3, 1, 12) + sub
+    ttf = (struct.pack(">IHHHH", 0x00010000, 1, 0, 0, 0)
+           + b"cmap" + struct.pack(">III", 0, 28, len(cmap)) + cmap)
+    fmt4_ok = ttf_codepoints(ttf) == {0x41, 0x42, 0x43}
     result = {
         "ok": (ruim["status"] == "drift" and "á" in detected
                and bom["status"] == "ok" and bom["drift"] == 0 and classif_ok and slot_ok
-               and fallback_ok),
+               and fallback_ok and short_ok and fmt4_ok),
         "driftStatus": ruim["status"],
         "detected": detected,
         "cleanStatus": bom["status"],
@@ -450,6 +514,8 @@ def selftest():
         "pending": [p["table"] for p in pendentes],
         "slot": slot_ok,
         "textFallback": fallback_ok,
+        "shortText": short_ok,
+        "cmapFmt4": fmt4_ok,
     }
     # ensure_ascii mantém o teste independente do console (á -> \u00e1)
     print(json.dumps(result))
@@ -460,8 +526,8 @@ def serialized_files(env):
     return [x for x in env.files.values() if hasattr(x, "objects")]
 
 
-def collect_fonts(env, build_root, extra_dirs=()):
-    """Font assets Unity (m_CharacterRects = bitmap) e TTF/OTF soltos no jogo."""
+def collect_fonts(env, asset_file=""):
+    """Font assets Unity (m_CharacterRects = bitmap) do .assets."""
     fonts = []
     objects = [obj for sf in serialized_files(env) for obj in sf.objects.values()]
     for obj in objects:
@@ -482,10 +548,18 @@ def collect_fonts(env, build_root, extra_dirs=()):
             if not isinstance(raw, (bytes, bytearray)) or len(raw) < 100:
                 raw = b""
             if codepoints or raw:
-                fonts.append({"name": f"asset:{getattr(data, 'm_Name', obj.path_id)}",
+                nm = str(getattr(data, "m_Name", "") or "")
+                fonts.append({"name": f"asset:{asset_file}:{obj.path_id}:{nm or obj.path_id}",
+                              "file": asset_file, "path_id": obj.path_id,
                               "data": bytes(raw), "codepoints": codepoints})
         except Exception:
             continue
+    return fonts
+
+
+def collect_font_files(build_root, extra_dirs=()):
+    """TTF/OTF soltos em build_root/extra_dirs (uma varredura por rodada)."""
+    fonts = []
     for root in [build_root, *extra_dirs]:
         if not root or not os.path.isdir(root):
             continue
@@ -496,20 +570,40 @@ def collect_fonts(env, build_root, extra_dirs=()):
                     path = os.path.join(base, name)
                     try:
                         with open(path, "rb") as fh:
-                            fonts.append({"name": path, "data": fh.read(), "codepoints": set()})
+                            fonts.append({"name": path, "file": path, "path_id": None,
+                                          "data": fh.read(), "codepoints": set()})
                     except Exception:
                         continue
     return fonts
 
 
 def read_manifest(path):
+    """None = nao informado; ilegivel/corrompido levanta OSError/ValueError."""
     if not path or not os.path.exists(path):
         return None
+    with open(path, encoding="utf-8") as fh:
+        doc = json.load(fh)
+    return doc if isinstance(doc, dict) else None
+
+
+def write_manifest_atomic(path, manifest):
+    """Backup `.bak` + escrita atomica (`.tmp` + os.replace)."""
+    if os.path.exists(path):
+        try:
+            shutil.copy2(path, path + ".bak")
+        except OSError:
+            pass
+    tmp = "%s.%d.tmp" % (path, os.getpid())
     try:
-        with open(path, encoding="utf-8") as fh:
-            return json.load(fh)
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(manifest, fh, ensure_ascii=False, indent=1)
+        os.replace(tmp, path)
     except Exception:
-        return None
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def classify_missing(expected, found_text, scanned_tables):
@@ -528,6 +622,8 @@ def classify_missing(expected, found_text, scanned_tables):
         if key in found_text:
             continue
         row = {"table": key[0], "id": key[1], "field": key[2]}
+        if len(key) >= 4:
+            row["occurrence"] = key[3]
         if (entry or {}).get("injected") is False:
             pending.append(row)
         elif key[0] in scanned_tables:
@@ -538,11 +634,19 @@ def classify_missing(expected, found_text, scanned_tables):
 
 
 def manifest_entries(manifest):
+    """Uma linha por (table,id,field,occurrence); `occurrences` expande as chaves."""
     rows = []
     for table, ids in (manifest or {}).get("tables", {}).items():
         for ident, fields in (ids or {}).items():
             for field, meta in (fields or {}).items():
-                rows.append({"table": table, "id": str(ident), "field": str(field), **(meta or {})})
+                meta = meta or {}
+                try:
+                    n = max(1, int(meta.get("occurrences") or 1))
+                except (TypeError, ValueError):
+                    n = 1
+                for occ in range(n):
+                    rows.append({**meta, "table": table, "id": str(ident), "field": str(field),
+                                 "occurrence": occ})
     return rows
 
 
@@ -557,8 +661,12 @@ def main():
     ap.add_argument("--font-dir", action="append", default=[])
     ap.add_argument("--max-cjk-report", type=int, default=50)
     ap.add_argument("--sync-manifest", action="store_true",
-                    help="sincroniza entradas do manifesto cujo binario ja tem traducao valida")
+                    help="sincroniza entradas do manifesto (injected) a partir do binario; somente leitura por padrao")
+    ap.add_argument("--resync-manifest", action="store_true",
+                    help="ressincronizacao explicita: permite atualizar `translation` do manifesto")
     a = ap.parse_args()
+    if a.resync_manifest:
+        a.sync_manifest = True
 
     try:
         import UnityPy
@@ -566,14 +674,40 @@ def main():
         print(f"ERRO: UnityPy indisponivel ({exc})", file=sys.stderr)
         raise SystemExit(2)
 
-    manifest = read_manifest(a.manifest)
+    manifest = None
+    if a.manifest:
+        if not os.path.exists(a.manifest):
+            print(f"ERRO: manifesto nao encontrado: {a.manifest}", file=sys.stderr)
+            raise SystemExit(2)
+        try:
+            manifest = read_manifest(a.manifest)
+        except (OSError, ValueError) as exc:
+            print(f"ERRO: manifesto ilegivel/corrompido ({a.manifest}): {exc}", file=sys.stderr)
+            raise SystemExit(2)
+        if not isinstance(manifest, dict) or not manifest:
+            print(f"ERRO: manifesto vazio ou invalido: {a.manifest}", file=sys.stderr)
+            raise SystemExit(2)
     entries = manifest_entries(manifest)
-    expected = {(e["table"], e["id"], e["field"]): e for e in entries}
+    expected = {(e["table"], e["id"], e["field"], int(e.get("occurrence") or 0)): e for e in entries}
     # path_id dos objetos cujo manifesto guarda lista de opcoes (Modo Foto): so
     # esses MonoBehaviour precisam ser varridos com find_lists.
     option_paths = {k[1].split(":", 1)[0] for k in expected
                     if k[0] == "PhotoMode" and ":" in k[1]}
     assets = sorted(iter_assets(a.build))
+    scene_paths = sorted(iter_scenes(a.build))
+    all_paths = assets + scene_paths
+    name_counts = {}
+    for p in all_paths:
+        b = os.path.basename(p)
+        name_counts[b] = name_counts.get(b, 0) + 1
+
+    def rel_key(p):
+        return os.path.relpath(p, a.build).replace(os.sep, "/")
+
+    def table_name_for(p):
+        b = os.path.basename(p)
+        return rel_key(p) if name_counts.get(b, 0) > 1 else b
+
     result = {
         "ok": True,
         "build": os.path.abspath(a.build),
@@ -590,6 +724,15 @@ def main():
         "fontCoverage": {"status": "unknown"},
         "fontMetricDrift": {"status": "unknown"},
     }
+    if a.manifest and not expected:
+        result["ok"] = False
+        result["error"] = "manifesto sem registros (expected vazio)"
+        if a.json:
+            os.makedirs(os.path.dirname(os.path.abspath(a.json)), exist_ok=True)
+            with open(a.json, "w", encoding="utf-8") as fh:
+                json.dump(result, fh, ensure_ascii=False, indent=1)
+        print(json.dumps(result, ensure_ascii=False))
+        raise SystemExit(1)
     if not assets:
         result["ok"] = False
         result["error"] = "nenhum .assets encontrado no build"
@@ -600,8 +743,28 @@ def main():
     found_text = {}
     all_fonts = []
     all_font_metrics = []
-    # Texto extraido por chave (tabela pode repetir id+campo em varios nos).
+    # Texto extraido por chave (tabela pode repetir id+campo em varios nos):
+    # cada ocorrencia tem a propria chave (table, id, field, occurrence).
     texts_by_key = {}
+    occ_seen = {}
+
+    def add_found(table, ident, field, text, occurrence=None):
+        table = str(table or "")
+        ident = str(ident if ident is not None else "")
+        field = str(field or "")
+        triple = (table, ident, field)
+        if occurrence is None:
+            occ = occ_seen.get(triple, 0)
+            occ_seen[triple] = occ + 1
+        else:
+            occ = int(occurrence)
+            occ_seen[triple] = max(occ_seen.get(triple, 0), occ + 1)
+        key = (table, ident, field, occ)
+        found_text[key] = text or ""
+        texts_by_key.setdefault(key, set()).add(str(text or ""))
+        seen.add(key)
+        return key
+
     for path in assets:
         try:
             env = UnityPy.load(path)
@@ -626,10 +789,7 @@ def main():
                 per_asset["textAssets"] += 1
                 per_asset["records"] += len(recs)
                 for rec in recs:
-                    key = (name, str(rec.get("id") or ""), str(rec.get("field") or ""))
-                    found_text[key] = rec.get("text") or ""
-                    texts_by_key.setdefault(key, set()).add(str(rec.get("text") or ""))
-                    seen.add(key)
+                    add_found(name, rec.get("id"), rec.get("field"), rec.get("text"))
             elif obj.type.name == "MonoBehaviour":
                 raw = obj.get_raw_data()
                 if str(obj.path_id) in option_paths:
@@ -638,10 +798,7 @@ def main():
                     # conferia os `photo-option` e o manifesto os reportava como
                     # nao injetados (179 no Bloody Spell) mesmo ja estando em PT.
                     for rec in photo_option_records(raw, "PhotoMode", path, path_id=obj.path_id):
-                        key = ("PhotoMode", rec["id"], rec["field"])
-                        found_text[key] = rec.get("text") or ""
-                        texts_by_key.setdefault(key, set()).add(str(rec.get("text") or ""))
-                        seen.add(key)
+                        add_found("PhotoMode", rec["id"], rec["field"], rec.get("text"))
                 parsed = locate_tabular_tables(raw)
                 if parsed is None:
                     continue
@@ -653,10 +810,7 @@ def main():
                 per_asset["monobehaviourTables"] += 1
                 per_asset["records"] += len(recs)
                 for rec in recs:
-                    key = (name, rec["id"], rec["field"])
-                    found_text[key] = rec.get("text") or ""
-                    texts_by_key.setdefault(key, set()).add(str(rec.get("text") or ""))
-                    seen.add(key)
+                    add_found(name, rec["id"], rec["field"], rec.get("text"))
         # Rotulos de UILabel fora de cena: o manifesto guarda
         # `table=<arquivo>.assets`, id=0x<offset>, field=label (o mesmo extrator de
         # cena rodou sobre o .assets). Sem esta releitura eles entravam em
@@ -664,43 +818,39 @@ def main():
         try:
             with open(path, "rb") as fh:
                 blob = fh.read()
-            labels = SCENE_LABELS.find_labels(blob)
+            labels = scene_labels().find_labels(blob)
         except Exception:
             labels = []
-        asset_table = os.path.basename(path)
-        label_recs = SCENE_LABELS.label_records(labels, asset_table, path)
+        asset_table = table_name_for(path)
+        label_recs = scene_labels().label_records(labels, asset_table, path)
         per_asset["labels"] = len(label_recs)
         per_asset["records"] += len(label_recs)
         for rec in label_recs:
-            key = (asset_table, rec["id"], rec["field"])
-            found_text[key] = rec.get("text") or ""
-            texts_by_key.setdefault(key, set()).add(str(rec.get("text") or ""))
-            seen.add(key)
-        all_fonts.extend(collect_fonts(env, a.build, a.font_dir))
+            add_found(asset_table, rec["id"], rec["field"], rec.get("text"))
+        all_fonts.extend(collect_fonts(env, path))
         all_font_metrics.extend(collect_font_metrics(env))
         result["assets"].append(per_asset)
 
     # 0b) rótulos de cena (level*): o manifesto guarda esses registros e antes eles
     #     nem eram relidos — entravam em `missing` e derrubavam o veredito.
-    for path in sorted(iter_scenes(a.build)):
+    for path in scene_paths:
         try:
             with open(path, "rb") as fh:
                 blob = fh.read()
         except Exception:
             continue
-        table = os.path.basename(path)
-        recs = SCENE_LABELS.label_records(SCENE_LABELS.find_labels(blob), table, path)
-        recs += SCENE_LABELS.tip_records(SCENE_LABELS.find_tips(blob), table, path)
+        table = table_name_for(path)
+        recs = scene_labels().label_records(scene_labels().find_labels(blob), table, path)
+        recs += scene_labels().tip_records(scene_labels().find_tips(blob), table, path)
         result["assets"].append({"file": path, "scene": True, "records": len(recs)})
         for rec in recs:
-            key = (table, rec["id"], rec["field"])
-            found_text[key] = rec.get("text") or ""
-            texts_by_key.setdefault(key, set()).add(str(rec.get("text") or ""))
-            seen.add(key)
+            add_found(table, rec["id"], rec["field"], rec.get("text"))
+    # Fontes TTF/OTF soltas: uma varredura so, fora do loop dos .assets.
+    all_fonts.extend(collect_font_files(a.build, a.font_dir))
 
     # 1) contagem por tabela (manifest x extraido)
     by_table = {}
-    for table, ident, field in seen:
+    for table, ident, field, _occ in seen:
         by_table[table] = by_table.get(table, 0) + 1
     result["checks"]["recordCounts"] = {
         "byTable": by_table,
@@ -713,8 +863,11 @@ def main():
     # devolve todo rótulo, mas o offset é estável (injeção preserva o tamanho).
     # `.assets` e `level*` por nome de tabela: o id do manifesto vale para os dois
     # (rótulos de prefab no resources.assets, rótulos de cena).
-    file_paths = {os.path.basename(p): p for p in iter_assets(a.build)}
-    file_paths.update({os.path.basename(p): p for p in iter_scenes(a.build)})
+    file_paths = {}
+    for p in all_paths:
+        file_paths[rel_key(p)] = p
+    for p in all_paths:
+        file_paths.setdefault(os.path.basename(p), p)
     for key in expected:
         if key in found_text:
             continue
@@ -749,7 +902,9 @@ def main():
         # tem outra, o manifesto ficou velho entre builds — sincroniza e avisa em
         # vez de reprovar o pacote. Texto vazio / CJK no binario continua erro.
         valido = [v for v in sorted(values) if v and not CJK_RE.search(v) and not CN_PUNCT_RE.search(v)]
-        if a.sync_manifest and valido and manifest is not None:
+        # Qualquer texto sem CJK pode ser o idioma original (nao traduzido): o
+        # manifesto so muda com ressincronizacao explicita; senao continua mismatch.
+        if a.resync_manifest and valido and manifest is not None:
             bucket = ((manifest.get("tables") or {}).get(key[0]) or {}).get(key[1])
             if isinstance(bucket, dict) and isinstance(bucket.get(key[2]), dict):
                 bucket[key[2]]["translation"] = valido[0]
@@ -768,6 +923,12 @@ def main():
         for key, entry in expected.items():
             if key not in found_text or (entry or {}).get("injected") is not False:
                 continue
+            translation = str((entry or {}).get("translation") or "").strip()
+            if not translation or CJK_RE.search(translation) or CN_PUNCT_RE.search(translation):
+                continue
+            values = {str(v).strip() for v in texts_by_key.get(key, set())}
+            if translation not in values:
+                continue
             bucket = ((manifest.get("tables") or {}).get(key[0]) or {}).get(key[1])
             if isinstance(bucket, dict) and isinstance(bucket.get(key[2]), dict):
                 bucket[key[2]]["injected"] = True
@@ -775,8 +936,7 @@ def main():
                 injected_synced.append({"table": key[0], "id": key[1], "field": key[2]})
     if (synced or injected_synced) and a.manifest:
         try:
-            with open(a.manifest, "w", encoding="utf-8") as fh:
-                json.dump(manifest, fh, ensure_ascii=False, indent=1)
+            write_manifest_atomic(a.manifest, manifest)
         except Exception as exc:  # noqa: BLE001
             result["manifestWriteError"] = str(exc)[:200]
     result["checks"]["structure"] = {
@@ -799,21 +959,28 @@ def main():
     }
 
     # 3) CJK residual apenas no texto que deveria estar traduzido
-    def coluna_referencia(table, field):
-        """Coluna/tabela em inglês é referência do jogo, não superfície PT-BR.
-
-        `Dialog_en` e o campo `ui_en` guardam o inglês original do jogo, que já
-        vem com pontuação de largura total ("Are there escaper？"). Contar isso
-        como CJK reprovava um pacote saudável (266 falsos positivos).
-        """
-        return (str(field or "").strip().lower().endswith("_en")
-                or str(table or "").strip().lower().endswith("_en"))
+    def coluna_referencia(table, field, entry=None):
+        """Registro explicitamente de referência (não superfície PT-BR) ou
+        coluna conhecida de referência (`ui_en`, `source_en`, `en`). Sufixo
+        `_en` NÃO basta: `loadParallelTableRecords` grava o PT em `Dialog_en`."""
+        entry = entry or {}
+        if entry.get("reference") is True or entry.get("translate") is False:
+            return True
+        fl = str(field or "").strip().lower()
+        return fl in ("ui_en", "source_en", "en")
 
     cjk_samples = []
     translated = with_accents = 0
     cjk_count = 0
     cjk_ignored = 0
-    for key in expected:
+    if not expected and not a.manifest:
+        # Sem manifesto: ainda varre os textos extraidos (cobertura parcial).
+        result["checks"]["coverage"] = {
+            "partial": True, "scannedKeys": len(texts_by_key),
+            "reason": "sem manifesto: varredura CJK parcial dos textos extraidos",
+        }
+    cjk_keys = list(expected) if expected else sorted(texts_by_key.keys())
+    for key in cjk_keys:
         texts = texts_by_key.get(key)
         if not texts:
             continue
@@ -824,7 +991,7 @@ def main():
                 break
         for text in texts:
             if CJK_RE.search(text) or CN_PUNCT_RE.search(text):
-                if coluna_referencia(key[0], key[2]):
+                if coluna_referencia(key[0], key[2], expected.get(key)):
                     cjk_ignored += 1
                     continue
                 cjk_count += 1
@@ -837,7 +1004,8 @@ def main():
     # 4) fonte cobre os acentos?
     uniq = {}
     for font in all_fonts:
-        uniq[font["name"]] = font
+        # Nomes iguais em arquivos/path_ids diferentes nao podem se colapsar.
+        uniq[(font.get("file"), font.get("path_id"), font.get("name"))] = font
     if uniq:
         result["fontCoverage"] = font_coverage(list(uniq.values()))
     # 5) métrica dos acentuados: célula CJK = avanço/bearing fora da letra base
@@ -845,6 +1013,8 @@ def main():
     result["fontMetricDrift"] = metric_summary(all_font_metrics)
 
     if expected and (missing or mismatched) or cjk_count:
+        result["ok"] = False
+    if result.get("fontCoverage", {}).get("status") in ("partial", "missing"):
         result["ok"] = False
     result["injectedFound"] = translated
 

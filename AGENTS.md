@@ -7,9 +7,10 @@ roda o teste final dentro do jogo. Execute o pipeline abaixo do início ao fim,
 > **Regra permanente de Git (v0.14.7+):** ao concluir qualquer correção, melhoria
 > ou integração e confirmar `npm test` **100%**, rode `git status`, faça `git add`
 > **somente** dos arquivos versionáveis do MCP (`src/`, `scripts/`, `core/`,
-> `engines/`, `tests/`, `AGENTS.md`, `README.md`, `STATUS.md`, `ROADMAP.md`,
-> `package.json`), `git commit` e `git push` para o GitHub **no mesmo fluxo**,
-> sem esperar pedido manual. Nunca inclua `projects/`, `temp/`, `node_modules/`
+> `engines/`, `config/`, `tests/`, `AGENTS.md`, `README.md`, `STATUS.md`,
+> `ROADMAP.md`, `package.json`), `git commit` e `git push` para o GitHub **no
+> mesmo fluxo**, sem esperar pedido manual. `config/llm.json` é versionável
+> (configuração padrão do MCP). Nunca inclua `projects/`, `temp/`, `node_modules/`
 > nem binários de jogo.
 >
 > **Regra permanente de sincronização (v0.14.7+):** toda alteração em tools,
@@ -133,7 +134,15 @@ Sem alternância de modo: a chave `"model"` em `config/llm.json` (padrão
 modelo. `src/config.js` (`resolveLlmModel`, `CONFIG.llmModel`) e
 `scripts/translation_prompt.py` (`resolve_llm_model`, espelho) são a fonte
 única; `TRANSLATE_MODEL`, `VISION_MODEL`, `UI_MODEL` e `GLOSSARY_MODEL` valem o
-mesmo perfil. Todas as chamadas de lote enviam `think: false`.
+mesmo perfil. Todas as chamadas de lote enviam `think: false` (padrão do
+`ollamaGenerate`; `think: true` só com opção explícita). Em HTTP 400 de
+rota/modelo que não reconhece o campo, o pedido é reenviado **sem a chave
+`think`**. O rascunho (Fase 1) e o polimento (Fase 2) NÃO seguem
+`config/llm.json`/`LLM_MODEL`: vêm de `TRANSLATE_DRAFT_MODEL` e
+`TRANSLATE_POLISH_MODEL` (env) ou dos campos `draftModel`/`polishModel` de
+`translate_texts`; `"model"` em `config/llm.json` afeta só
+`translateModel`/`translateUiModel`/`translateGlossaryModel`. A configuração
+completa de variáveis está na tabela `Config` do `README.md`.
 
 **Revisão é manual (regra do agente):** o `qwen3-vl-8b-gpu` é o padrão da
 ferramenta para imagem e texto, mas toda saída de tradução — inclusive a MT em
@@ -209,8 +218,9 @@ no build; nenhuma saída de modelo entra no jogo sem essa revisão.
 
 ## 5. Tradução Estruturada em Lote
 
-13. `translate_texts(records, projectSlug, sourceLang, pivotLang, pipelineMode?)` com
-    os registros `{table, id, field, source, pivot}`:
+13. `translate_texts(records, projectSlug, sourceLang, pivotLang, pipelineMode?, task?)` com
+    os registros `{table, id, field, source, pivot}` (`task` opcional `ui`/`literary`
+    força o roteamento de modelos; sem ele, `classifyTranslationTask` decide):
     - **pipeline em 2 fases é o padrão** (`pipelineMode: "2phase"`):
       1. `<falante>：` sai do texto **antes** de mascarar (`splitSpeakerLine`);
          o modelo recebe só o corpo e o nome canônico PT-BR volta no fim;
@@ -230,10 +240,11 @@ no build; nenhuma saída de modelo entra no jogo sem essa revisão.
     - **4 blindagens**: saída com eco de prompt (`[ZH]`/`[PIVOT_EN]`/
       `[RASCUNHO_MT]`) ou CJK residual num projeto de origem ZH é recusada por
       `usableTranslationBody` e cai para o rascunho/reparo (nunca vai para o XML
-      nem para a memória; o nome do falante do pivô acima de 24 chars também é
-      preservado; sobra `__PH_n__` alucinada vira espaço); homófono `这一代` →
-      `这一带` no [ZH] antes da Fase 1 +
-      glossário base ZH (controles/entidades, o projeto vence); toda linha com
+      nem para a memória; o nome do falante do pivô até 60 chars (`SPEAKER_NAME_MAX`) também é
+      preservado; sobra `__PH_n__` alucinada vira espaço); homófonos e glossário
+      base do projeto vêm de `projects/<slug>/language_pack.json` (lido por
+      `loadLanguagePack`; ex.: `这一代` → `这一带` no [ZH] antes da Fase 1) — o
+      núcleo não guarda termos de jogo, só controles genéricos; toda linha com
       `<color=` passa pela Fase 2, com bordas internas limpas
       (`<color=...> texto </color>` → `<color=...>texto</color>`) e o termo do
       glossário devolvido para dentro da tag se o modelo a esvaziar; sujeito
@@ -248,9 +259,9 @@ no build; nenhuma saída de modelo entra no jogo sem essa revisão.
       aceita se `glossaryMisses` concordar (`pipeline.glossaryRepairs`);
     - **teto de UMA linha** (`qa_limits.slot.singleLine`): o prompt de polimento
       recebe `[LIMITE] corpo da fala: no máximo N caracteres` (N = `maxColumns`
-      − prefixo `Falante: `) e, se o corpo final ainda passar, até 3 condensações
-      encadeadas (`buildCondensePrompt`, a última com “faltam N caracteres”) e,
-      se o 12B ainda errar o alvo, um corte determinístico (`shrinkToBudget`, em
+      − prefixo `Falante: `) e, se o corpo final ainda passar, até 3 condensações encadeadas + uma de
+      “faltam N caracteres” (`buildCondensePrompt`, até 4 chamadas) e, se o 12B
+      ainda errar o alvo, um corte determinístico (`shrinkToBudget`, em
       fronteira de palavra, preservando `<color>`/glossário). Só é aceito o que
       couber, sem eco/CJK e sem perder termo obrigatório
       (`pipeline.dialogOverBudget`/`dialogCondensed`/`dialogShrunk`);
@@ -396,10 +407,13 @@ no build; nenhuma saída de modelo entra no jogo sem essa revisão.
       issue `manifest-pending` (`W_MANIFEST_PENDING`), nunca erro;
     - `unverified` — tabela do manifesto sem leitor: issue `manifest-unverified`
       (`W_MANIFEST_UNVERIFIED`), nunca erro.
-    `--sync-manifest` (usado pelo `validate_patch`) atualiza a entrada do manifesto
-    quando o binário já tem tradução válida (sem CJK) e o manifesto ficou para trás
-    — cada caso sai em `structure.syncedManifest`; texto vazio ou CJK no binário
-    continua sendo `mismatched`. Aspas tipográficas (`“ ” ‘ ’`) deixaram de contar
+    `validate_patch` audita em modo somente-leitura (`syncManifest: false` por
+    padrão). A promoção `injected: false` → `true` só acontece com
+    `syncManifest: true` (`--sync-manifest`) quando o binário já tem o texto
+    esperado, igual e sem CJK/pontuação — cada caso sai em
+    `structure.syncedManifest`/`syncedInjected`; texto vazio, diferente ou CJK no
+    binário continua sendo `mismatched`. Mudar `translation` no manifesto exige
+    `--resync-manifest` explícito. Aspas tipográficas (`“ ” ‘ ’`) deixaram de contar
     como pontuação chinesa no `cjk`.
 19b-ter. **Rótulo de cena: fonte única, `id` re-derivado, `missed` por causa
     (v0.18.6).** Quatro regras que o build de offsets e a auditoria passaram a
@@ -525,9 +539,11 @@ no build; nenhuma saída de modelo entra no jogo sem essa revisão.
 20. **`validate_patch(projectSlug)` depois do build** — reextrai o `.assets`
     empacotado e confirma contagem/estrutura, ausência de CJK e cobertura de
     glifos (`ç ã õ á é …`) nos arquivos de fonte do jogo
-    (**coluna de referência em inglês não conta como CJK:** tabela terminada em
-    `_en` ou campo `ui_en` guarda o inglês do jogo, que já traz pontuação de
-    largura total (`Are there escaper？`); a checagem `cjk` os omite e devolve
+    (**coluna de referência em inglês não conta como CJK:** registro marcado
+    `reference:true`/`translate:false` ou coluna conhecida (`ui_en`, `source_en`,
+    `en`) guarda o inglês do jogo, que já traz pontuação de largura total
+    (`Are there escaper？`); sufixo `_en` de tabela ou campo NÃO basta — o PT
+    também mora em `Dialog_en`. A checagem `cjk` os omite e devolve
     `ignoredReference` — Bloody Spell: 153 omitidos, 113 reais no PhotoMode)
     (`W_FONT_MISSING_GLYPH` quando faltar, com `suggestedAction` recomendando a
     tool de correção).
@@ -988,9 +1004,13 @@ janela.
 Pausar/Continuar, que grava `{"action": "pause"|"resume"}` em
 `<progress>.control.json` (atômico). O tracker (JS e Python) escreve
 `canPause: true`; ao ver `pause`, termina o item atual, grava
-`status: "paused"`/`stage: "Pausado — aguarde Continuar no HUD"`, fica em laço
-atualizando `updatedAt` e só volta a `running` no `resume` (tempo pausado sai de
-itens/min/ETA; `control.json` é removido ao retomar e no início de cada lote).
+`status: "paused"`/`stage: "Pausado — aguarde Continuar no HUD"`, grava
+heartbeat ~30 s (nunca 4x/s) e só volta a `running` no `resume` (tempo pausado
+sai de itens/min/ETA; `control.json` é removido ao retomar e no início de cada
+lote). No JS os laços assíncronos usam `tickAsync`/`waitIfPausedAsync` (o event
+loop não trava na pausa; o `tick` síncrono continua para compatibilidade). Taxa e
+ETA de lote retomado (`current > 0`) usam `startCurrent` (só o avanço desta
+sessão).
 `health()`/`progressHealth()` classificam `paused` (PID vivo) como `paused`, não
 `stalled`; `dead` continua fechando em erro. `AUTOLOCALIZE_NO_HUD` não afeta a
 pausa. Todo projeto criado por `createProject` e todo lote com `projectSlug`
@@ -999,12 +1019,30 @@ ganha `projects/<slug>/continuar_traducao.bat`, que chama
 launcher lê `projects/<slug>/continue.json`
 (`{"title", "command": [...] | "...", "cwd"}`; tokens `{python}`, `{root}`,
 `{slug}`, `{project}`), recusa iniciar se já há lote com PID vivo no
-`progress.json` (só garante o HUD), remove `control.json`/lock `.hud.pid`
-órfãos e executa o comando no console; `--dry` mostra o comando resolvido e
-`--selftest` não abre nada. No Gujian: `continue.json` → `temp/gujian/run_mt_hy_all.py`.
+`progress.json` (PID vivo e executor plausível `python*`/`pypy*`/`node*`; só
+garante o HUD), usa lock exclusivo atômico `logs/batch.lock`, valida `slug` e
+`command`, marca `error` progresso de PID morto, remove `control.json`/lock
+`.hud.pid` órfãos e executa o comando no console; `--dry` mostra o comando
+resolvido (JSON também quando há lote ativo) e `--selftest` não abre nada. No Gujian: `continue.json` → `temp/gujian/run_mt_hy_all.py`.
 (v0.39.1) O lock `.hud.pid` só conta como vivo se o PID ainda for um processo
 Python (`pid_is_python`/`pidIsPython`); PID reciclado pelo Windows para outro
 `.exe` é órfão e o HUD abre de novo (`ensure_hud`, `ensureHud`, `prepare`).
+
+**Auditoria v0.40.0 (parâmetros e isolamento).** `validate_patch` expõe
+`syncManifest` (default `false`: auditoria somente-leitura; `--sync-manifest`
+só promove `injected` quando o texto encontrado == o esperado e sem CJK, e
+`translation` só muda com `--resync-manifest` explícito); `translate_video`
+expõe `reuseAss`; `patch_font` expõe `scan`/`rebuildAccents`/`allowResize`;
+`apply_glossary` aceita `projectSlug`; `translate_texts` aceita `task`
+(`ui`/`literary`); `translationRecord` aceita `occurrence`. Dados do jogo
+(glossário base, falantes e homófonos do Bloody Spell) vivem no
+`projects/<slug>/language_pack.json` do projeto ativo, lido por
+`loadLanguagePack` — o núcleo não herda termos de outro projeto. Os erros
+bloqueantes de QA (`placeholder-mismatch`, `cjk-residual`, vazio) não entram no
+`translate_resume.json` nem no write-back XML; `restorePlaceholders` é passe
+único; `parseTableXml` é consciente de aspas/CDATA/rich-text; `tableNameParts`
+usa allowlist de idiomas; o HUD trata estado `missing`, mantém o fallback de
+texto sem Pillow e faz `_finalized` resetar quando volta a `running`.
 
 **Lote vivo (v0.31.0).** O `progress.json` leva `pid` (quem escreve) e a janela
 não depende de o lote terminar para fechar:
@@ -1030,3 +1068,16 @@ O evento que fecha precisa ter **o mesmo `code`** e o mesmo alvo de chave
 `table`/`id`/`field`. Depois de revalidar o build, confira
 `openIssues(readEvents(slug))` vazio antes de rodar `build_nsis_installer`
 (sem `force`).
+
+## 9. Testes
+
+`npm test` (`tests/run-all.js`) roda **125 testes** sem GPU e sem rede. Os testes
+1–112 cobrem projeto, extração, tradução, QA, build, fontes, vídeo, HUD e
+launcher. Os testes **113–125** cobrem a auditoria v0.40.0: CJK/kana e `skipQa`,
+`parseTableXml`, `validate_patch` recursivo/`occurrence`/`syncManifest: false`,
+sync de tabelas, pausa assíncrona, `continue_batch.py`, `unity-validate-build.py`,
+fallback do HUD, schemas e `Config`, `think: false` com retry sem a chave `think`
+em HTTP 400, `language_pack.json` carregado/ausente com aviso,
+`selectGlossaryTerms` por origem CJK e `translate: false` com CJK no
+QA/write-back/memória. O total precisa bater com `package.json`, `STATUS.md`,
+`README.md`, `ROADMAP.md` e `AUDITORIA_v0.40.0.md`.

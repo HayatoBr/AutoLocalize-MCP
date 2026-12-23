@@ -1503,6 +1503,7 @@ export function toolPatchFont(input = {}) {
   if (input.donorFont) args.push("--donor-font", input.donorFont);
   if (Array.isArray(input.fontNames) && input.fontNames.length) args.push("--font-names", ...input.fontNames.map(String));
   if (input.includeTmp === true) args.push("--include-tmp");
+  if (input.scan === true) args.push("--scan");
   if (input.allowResize === true) args.push("--allow-resize");
   if (input.rebuildAccents === true) args.push("--rebuild-accents");
   if (dryRun) args.push("--dry-run"); else args.push("--apply");
