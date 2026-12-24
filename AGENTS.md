@@ -439,9 +439,11 @@ no build; nenhuma saída de modelo entra no jogo sem essa revisão.
       tradução já no slot (build repetido sobre cena traduzida); `missed` fica só
       com `notFound`, que é perda de verdade.
 19b-quater. **Rótulos `UILabel` de prefab no `.assets`** (`kind=assets-ui`, ex.:
-    Modo Foto) são injetados pelo `build_offset_patch` por **`id`** e **antes** do
-    `patch_font` (o atlas muda o tamanho do objeto e desloca offsets), exigindo
-    `sizePreserved` e `overflow == 0`; o manifesto marca `injected: true`
+    Modo Foto) são injetados pelo `build_offset_patch` por **`id`** (com queda para
+    busca pelo texto de origem) e **depois** do `patch_font`/texturas extras,
+    que reescrevem o `.assets` inteiro e apagavam os rótulos de
+    `sharedassets0.assets` (`fontExtraAssets`); exigem `sizePreserved` e
+    `overflow == 0`; o manifesto marca `injected: true`
     (`I_ASSETS_LABELS`) e a auditoria promove `injected: false` → `true` quando o
     binário comprova o texto. Detalhe/limites: catálogo da engine, §5.1.
     **Padding alinhado (v0.27.6):** uma tradução pode ser **maior** que o texto de
@@ -508,13 +510,17 @@ no build; nenhuma saída de modelo entra no jogo sem essa revisão.
 19d. **Literais do `Assembly-CSharp.dll`** (dicas de carregamento, popup de sync,
     atalhos): reescrever **no mesmo tamanho** (`scripts/unity-dll-strings.py` +
     `05_review/dll_strings_pt.json`), senão os `ldstr` seguintes deslocam.
-    **Literal curto demais para o PT (v0.21.0):** nome de cena chinês
-    (`'.试炼场'`, 4 caracteres) não cabe "Treino". O `apply` agora **realoca**:
-    uma tradução mais curta do mesmo mapa deixa de receber o preenchimento de
-    espaços, o texto novo vira uma entrada `#US` completa na folga e o operando
-    do `ldstr` (token `0x70xxxxxx`) é reescrito para o novo offset
-    (`relocated`/`compacted` no relatório). Sem folga suficiente, o literal é
-    recusado (`noRoom`) em vez de escrever por cima de outro. **DLLs extras
+    **Literal curto demais para o PT (v0.21.0) e heap remontado:** nome de
+    cena chinês (`'.试炼场'`, 4 caracteres) não cabe "Treino". O `apply` não
+    depende mais de folga por literal: **remonta o heap `#US` inteiro em ordem**
+    (cada literal vira uma entrada `#US` original ou traduzida, cauda zerada) e
+    reescreve todos os tokens `ldstr` `0x70xxxxxx` do arquivo; o total só precisa
+    caber no mesmo `size` do heap (sem fragmentação). Uma tradução mais curta do
+    mapa deixa de receber preenchimento de espaços e financia as maiores
+    (`relocated` no relatório = todas as entradas que mudaram; `noRoom`/`tooLong`
+    recusam só quando o heap todo não fecha). O prefixo comprimido do `#US` foi
+    corrigido para corpo >= 0x80 e `us_strings` conta refs numa varredura (apply
+    real no Bloody Spell em ~2,3 s). **DLLs extras
     (v0.26.0):** o editor da Oficina roda `GameServer_Data/Managed/
     Assembly-CSharp.dll`, com literais próprios (`'1.主角音效'`, lista de
     monstros). `project.json -> dllExtra: ["<caminho relativo>"]` copia o

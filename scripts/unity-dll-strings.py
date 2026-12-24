@@ -108,22 +108,37 @@ def scan_heap(data, base, size):
 
 
 def us_strings(data):
-    """Lista [{offset, bytes, text, refs}] do heap `#US`."""
+    """Lista [{offset, bytes, text, refs}] do heap `#US`.
+
+    A contagem de referências varre o arquivo UMA vez (o byte alto do token
+    `ldstr` é 0x70), não uma vez por literal: o heap tem milhares de entradas e
+    o `data.count` por entrada deixava o build lento em O(n²).
+    """
     _sections, md = parse_pe(data)
     base, size = parse_streams(data, md)["#US"]
     out = scan_heap(data, base, size)
+    wanted = {0x70000000 | e["offset"] for e in out}
+    counts = {}
+    pos = data.find(b"\x70")
+    while pos != -1:
+        if pos >= 3:
+            v = struct.unpack_from("<I", data, pos - 3)[0]
+            if v in wanted:
+                counts[v] = counts.get(v, 0) + 1
+        pos = data.find(b"\x70", pos + 1)
     for e in out:
-        e["refs"] = data.count(struct.pack("<I", 0x70000000 | e["offset"]))
+        e["refs"] = counts.get(0x70000000 | e["offset"], 0)
     return out
 
 
 def _cint_write(value: int) -> bytes:
-    """Inteiro comprimido do CLI (mesmo formato do prefixo de tamanho do #US)."""
+    """Inteiro comprimido do CLI (bits altos primeiro, como o `_cint` lê)."""
     if value < 0x80:
         return bytes([value])
     if value < 0x4000:
-        return bytes([0x80 | (value & 0x3F), value >> 6])
-    return bytes([0xC0 | (value & 0x3F), (value >> 6) & 0x7F, value >> 13])
+        return bytes([0x80 | (value >> 8), value & 0xFF])
+    return bytes([0xC0 | ((value >> 24) & 0x1F), (value >> 16) & 0xFF,
+                  (value >> 8) & 0xFF, value & 0xFF])
 
 
 def us_entry(text: str) -> bytes:
@@ -132,21 +147,21 @@ def us_entry(text: str) -> bytes:
     return _cint_write(len(body)) + body
 
 
-def replace(data, entries, mapping, base=0, relocate=True):
+def replace(data, entries, mapping, base=0, relocate=True, size=None):
     """Reescreve os literais mapeados; devolve (bytes, relatório).
 
-    Tradução maior que o original é recusada **no lugar**, mas com ``relocate``
-    pode ir para o espaço liberado por outra tradução mais curta: o literal
-    doador passa a ocupar só o texto novo (sem o preenchimento de espaços) e o
-    texto maior vira uma entrada `#US` completa naquela folga, com o operando do
-    `ldstr` (token `0x70xxxxxx`) reescrito para o novo offset. Sem isso literal
-    chinês curto (`'.试炼场'`, `'音效'`) nunca cabe em PT-BR.
+    Com ``relocate`` o heap `#US` inteiro é remontado em ordem: cada literal
+    vira uma entrada ``us_entry`` com o texto original ou a tradução e todo
+    token `ldstr` (`0x70xxxxxx`) do arquivo é reescrito para o novo offset. O
+    heap mantém o mesmo tamanho (a cauda vira zero), então o ganho das
+    traduções curtas fica contíguo e disponível para as longas, sem
+    fragmentação: basta o total caber. Sem ``relocate``, só reescreve no
+    mesmo lugar com padding de espaços (tradução maior é recusada).
     """
     applied, missing, too_long, ambiguous = 0, [], [], []
     relocated, no_room, compacted = [], [], []
     buf = bytearray(data)
-    donors = []       # (folga_bytes, offset_da_folga, entrada_doadora, texto_novo)
-    pending = []      # traduções maiores: resolvidas depois das curtas
+    found = {}
     for original, translation in mapping.items():
         hits = [e for e in entries if e["text"] == original]
         if not hits:
@@ -154,63 +169,79 @@ def replace(data, entries, mapping, base=0, relocate=True):
             continue
         if len(hits) > 1:
             ambiguous.append({"text": original, "count": len(hits)})
-        if len(translation) > len(original):
-            pending.append((original, translation, hits))
-            continue
-        padded = translation + " " * (len(original) - len(translation))
-        payload = padded.encode("utf-16-le")
-        for e in hits:
-            start = base + e["data_off"]
-            buf[start:start + len(payload)] = payload
-            applied += 1
-            if relocate and len(hits) == 1 and len(translation) < len(original):
-                old_total = (e["data_off"] - e["offset"]) + e["bytes"]
-                compact = us_entry(translation)
-                free = old_total - len(compact)
-                if free >= 6:
-                    donors.append((free, e["offset"] + len(compact), e, translation))
-    donors.sort(key=lambda d: -d[0])
-    for original, translation, hits in pending:
-        entry = us_entry(translation)
-        slot = None
-        for i, (free, off, donor_entry, donor_text) in enumerate(donors):
-            if free >= len(entry):
-                slot = i
-                break
-        if slot is None or len(hits) > 1:
-            too_long.append({"text": original, "translation": translation,
-                             "max": len(original), "got": len(translation)})
-            if slot is None:
+        found[original] = (translation, hits)
+    if not relocate:
+        for original, (translation, hits) in found.items():
+            if len(translation) > len(original):
+                too_long.append({"text": original, "translation": translation,
+                                 "max": len(original), "got": len(translation)})
                 no_room.append(original)
-            continue
-        free, off, donor_entry, donor_text = donors.pop(slot)
-        # o doador perde o preenchimento: passa a declarar só o texto traduzido
-        compact = us_entry(donor_text)
-        buf[base + donor_entry["offset"]:base + donor_entry["offset"] + len(compact)] = compact
-        compacted.append({"text": donor_entry["text"], "translation": donor_text})
-        buf[base + off:base + off + len(entry)] = entry
-        # o resto da região do doador vira byte 0 (entrada `#US` vazia): leitor que
-        # percorre o heap em sequência continua sincronizado; nada referencia ali
-        tail = base + off + len(entry)
-        region_end = base + donor_entry["offset"] + (donor_entry["data_off"] - donor_entry["offset"]) + donor_entry["bytes"]
-        for i in range(tail, region_end):
-            buf[i] = 0
-        for e in hits:
-            old_token = struct.pack("<I", 0x70000000 | e["offset"])
-            new_token = struct.pack("<I", 0x70000000 | off)
-            pos = bytes(buf).find(old_token)
-            patched = 0
-            while pos != -1:
-                buf[pos:pos + 4] = new_token
-                patched += 1
-                pos = bytes(buf).find(old_token, pos + 4)
-            relocated.append({"text": original, "translation": translation,
-                              "tokens": patched, "offset": off})
-            applied += 1
+                continue
+            padded = translation + " " * (len(original) - len(translation))
+            payload = padded.encode("utf-16-le")
+            for e in hits:
+                start = base + e["data_off"]
+                buf[start:start + len(payload)] = payload
+                applied += 1
+        return bytes(buf), {"applied": applied, "missing": missing,
+                            "tooLong": too_long, "ambiguous": ambiguous,
+                            "relocated": relocated, "noRoom": no_room,
+                            "compacted": compacted}
+    if size is None:
+        size = max((e["offset"] + (e["data_off"] - e["offset"]) + e["bytes"]
+                    for e in entries), default=0)
+    heap = bytearray(b"\x00")
+    new_off = {}
+    for e in entries:
+        tr = found.get(e["text"])
+        text = tr[0] if tr is not None else e["text"]
+        new_off[e["offset"]] = len(heap)
+        heap += us_entry(text)
+    if len(heap) > size:
+        for original, (translation, hits) in found.items():
+            if len(translation) > len(original):
+                too_long.append({"text": original, "translation": translation,
+                                 "max": len(original), "got": len(translation)})
+                no_room.append(original)
+        return bytes(buf), {"applied": 0, "missing": missing,
+                            "tooLong": too_long, "ambiguous": ambiguous,
+                            "relocated": relocated, "noRoom": no_room,
+                            "compacted": compacted,
+                            "heapBytes": len(heap), "heapSize": size}
+    # tokens ldstr fora da região do heap apontam para os offsets novos
+    rewrites = {}
+    for old, new in new_off.items():
+        if new != old:
+            rewrites[0x70000000 | old] = struct.pack("<I", 0x70000000 | new)
+    tok_hits = {}
+    heap_lo, heap_hi = base, base + size
+    pos = buf.find(b"\x70")
+    while pos != -1:
+        start = pos - 3
+        if start >= 0 and not (heap_lo <= start < heap_hi):
+            v = struct.unpack_from("<I", buf, start)[0]
+            rep = rewrites.get(v)
+            if rep is not None:
+                buf[start:start + 4] = rep
+                tok_hits[v] = tok_hits.get(v, 0) + 1
+        pos = buf.find(b"\x70", pos + 1)
+    buf[base:base + size] = heap + b"\x00" * (size - len(heap))
+    for original, (translation, hits) in found.items():
+        offs = [new_off[e["offset"]] for e in hits]
+        changed = any(new_off[e["offset"]] != e["offset"] for e in hits)
+        tokens = sum(tok_hits.get(0x70000000 | e["offset"], 0) for e in hits)
+        if changed or tokens:
+            row = {"text": original, "translation": translation,
+                   "offset": offs[0], "tokens": tokens}
+            if len(offs) > 1:
+                row["offsets"] = offs
+            relocated.append(row)
+        applied += len(hits)
     return bytes(buf), {"applied": applied, "missing": missing,
                         "tooLong": too_long, "ambiguous": ambiguous,
                         "relocated": relocated, "noRoom": no_room,
-                        "compacted": compacted}
+                        "compacted": compacted,
+                        "heapBytes": len(heap), "heapSize": size}
 
 
 def cmd_selftest(a):
@@ -221,6 +252,12 @@ def cmd_selftest(a):
         heap += bytes([len(body)]) + body
     entries = scan_heap(heap, 0, len(heap))
     assert [e["text"] for e in entries] == ["Hello", "Tip: ok text agora", "Nada", "Tree"], entries
+    # prefixo comprimido de 2 bytes (corpo >= 0x80) tem de ida e volta
+    longo = "x" * 70
+    blob = b"\x00" + us_entry(longo)
+    assert scan_heap(blob, 0, len(blob))[0]["text"] == longo
+    blob = b"\x00" + us_entry("y" * 9000)
+    assert scan_heap(blob, 0, len(blob))[0]["text"] == "y" * 9000
     # código falso: ldstr (0x72) + token do literal "Tree"
     token = struct.pack("<I", 0x70000000 | entries[3]["offset"])
     data = bytearray(b"\x72" + token) + bytearray(heap)
@@ -229,21 +266,36 @@ def cmd_selftest(a):
     new, rep = replace(data, entries,
                        {"Tip: ok text agora": "Curto", "Tree": "Arvore"}, base=base)
     assert rep["applied"] == 2 and not rep["tooLong"], rep
-    assert rep["relocated"] and rep["relocated"][0]["tokens"] == 1, rep
-    # o token antigo sumiu e o novo aponta para o texto realocado
-    new_off = rep["relocated"][0]["offset"]
+    moved = {r["text"]: r for r in rep["relocated"]}
+    assert moved.get("Tree") and moved["Tree"]["tokens"] == 1, rep
+    # o token antigo sumiu e o novo aponta para o texto no offset novo
+    new_off = moved["Tree"]["offset"]
     assert token not in bytes(new), "token antigo continuou no arquivo"
     assert struct.pack("<I", 0x70000000 | new_off) in bytes(new)
     again = {e["offset"]: e["text"] for e in scan_heap(new, base, len(new) - base)}
     assert again.get(new_off) == "Arvore", again
     assert again.get(entries[0]["offset"]) == "Hello", again
-    # sem espaço livre: recusa em vez de escrever por cima de outro literal
+    # heap pequeno demais para o total: recusa em vez de cortar outro literal
     _n, rep2 = replace(data, entries, {"Nada": "Um texto bem maior que dois"}, base=base)
     assert rep2["tooLong"] and "Nada" in rep2["noRoom"], rep2
     _n, rep3 = replace(data, entries, {"Sumiu": "x"}, base=base)
     assert rep3["missing"] == ["Sumiu"], rep3
+    # traduções maiores usam o total liberado pelas curtas, sem fragmentar
+    heap2 = bytearray(b"\x00")
+    for text in ("Doador curto", "Este texto doador e bem comprido para liberar espaco",
+                 "Um", "Dois"):
+        heap2 += us_entry(text)
+    entries2 = scan_heap(heap2, 0, len(heap2))
+    new2, rep4 = replace(heap2, entries2,
+                         {"Este texto doador e bem comprido para liberar espaco": "Doador",
+                          "Um": "Texto maior um", "Dois": "Texto maior dois"},
+                         base=0)
+    assert not rep4["tooLong"] and len(rep4["relocated"]) == 2, rep4
+    again2 = {e["text"] for e in scan_heap(new2, 0, len(new2))}
+    assert {"Doador curto", "Doador", "Texto maior um", "Texto maior dois"} <= again2, again2
     print(json.dumps({"ok": True, "entries": len(entries),
-                      "relocated": rep["relocated"][0]["translation"]}, ensure_ascii=False))
+                      "relocated": moved["Tree"]["translation"],
+                      "packed": len(rep4["relocated"])}, ensure_ascii=False))
     return 0
 
 
@@ -273,7 +325,8 @@ def cmd_apply(a):
         mapping = {r["original"]: r["translation"] for r in mapping if r.get("original")}
     data = open(a.dll, "rb").read()
     entries = us_strings(data)
-    new, report = replace(data, entries, mapping, base=parse_streams(data, parse_pe(data)[1])["#US"][0])
+    base, heap_size = parse_streams(data, parse_pe(data)[1])["#US"]
+    new, report = replace(data, entries, mapping, base=base, size=heap_size)
     report.update({"ok": not report["missing"] and not report["tooLong"],
                    "dll": a.dll, "entries": len(mapping), "dryRun": bool(a.dry_run),
                    "bytesBefore": len(data), "bytesAfter": len(new)})
@@ -282,39 +335,31 @@ def cmd_apply(a):
         os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
         with open(out, "wb") as fh:
             fh.write(new)
-        # relê e confere que cada tradução está no offset original
-        check = us_strings(open(out, "rb").read())
+        # relê e confere: tradução em cada offset novo + heap preservado
+        raw_out = open(out, "rb").read()
+        check = us_strings(raw_out)
         by_off = {e["offset"]: e for e in check}
         wrong = []
         moved = {r["text"]: r for r in report.get("relocated") or []}
-        compacted = {c["text"]: c["translation"] for c in report.get("compacted") or []}
         for original, translation in mapping.items():
-            if original in compacted:
-                # doador da folga: ficou só com o texto, sem preenchimento
-                for e in entries:
-                    if e["text"] == original and by_off.get(e["offset"], {}).get("text") != compacted[original]:
-                        wrong.append({"offset": e["offset"], "expected": compacted[original],
-                                      "got": by_off.get(e["offset"], {}).get("text")})
+            hits = [e for e in entries if e["text"] == original]
+            if not hits:
                 continue
-            if original in moved:
-                # realocado: confere lendo o offset que o token aponta agora
-                for e in entries:
-                    if e["text"] != original:
-                        continue
-                    token = struct.pack("<I", 0x70000000 | e["offset"])
-                    if token in open(out, "rb").read():
-                        wrong.append({"offset": e["offset"], "expected": "token realocado"})
-                    target = by_off.get(moved[original]["offset"], {}).get("text")
-                    if target != translation:
-                        wrong.append({"offset": moved[original]["offset"], "expected": translation,
-                                      "got": target})
-                continue
-            if len(translation) > len(original):
-                continue
-            want = (translation + " " * (len(original) - len(translation)))
-            for e in entries:
-                if e["text"] == original and by_off.get(e["offset"], {}).get("text") != want:
-                    wrong.append({"offset": e["offset"], "expected": want})
+            r = moved.get(original)
+            offs = (r.get("offsets") or [r.get("offset")]) if r else [e["offset"] for e in hits]
+            for off in offs:
+                got = by_off.get(off, {}).get("text")
+                if got != translation:
+                    wrong.append({"offset": off, "expected": translation, "got": got})
+        want_counts, got_counts = {}, {}
+        for e in entries:
+            t = mapping.get(e["text"], e["text"])
+            want_counts[t] = want_counts.get(t, 0) + 1
+        for e in check:
+            got_counts[e["text"]] = got_counts.get(e["text"], 0) + 1
+        if want_counts != got_counts:
+            diff = sorted(set(want_counts) ^ set(got_counts))[:8]
+            wrong.append({"heap": "multiset divergente", "diff": diff})
         report["verify"] = "ok" if not wrong else "falhou"
         report["wrong"] = wrong
         if wrong:

@@ -687,168 +687,6 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
         if (limitesLargura.fail === true) throw new Error(msg);
       }
     }
-    // Rótulos UILabel de PREFAB dentro dos .assets (kind=assets-ui): mesmo layout
-    // `u32 + UTF-8` dos rótulos de cena, mas fora dos `level*`. Ficavam
-    // `injected: false` no manifesto (106 no Bloody Spell, Modo Foto) e a auditoria
-    // os reportava como pendência. A injeção roda AQUI, antes do patch de fonte:
-    // o atlas embutido desloca offsets, então o `id` do jsonl (offset da extração)
-    // só é válido neste ponto do build.
-    const idsPorAssets = new Map();
-    const porTabelaAsset = new Map();
-    {
-      const dir = path.join(ctx.dirs.baseDir, "03_translated");
-      if (fs.existsSync(dir)) {
-        for (const nome of fs.readdirSync(dir).sort()) {
-          if (!nome.endsWith(".jsonl") || nome === "qa_history.jsonl") continue;
-          const linhas = fs.readFileSync(path.join(dir, nome), "utf8").split(/\r?\n/).filter(Boolean);
-          for (const linha of linhas) {
-            let rec = null;
-            try { rec = JSON.parse(linha); } catch { continue; }
-            const tabela = String(rec?.table ?? "");
-            if (!/\.assets$/.test(tabela)) continue;
-            if (rec.source == null || rec.translation == null || rec.id == null) continue;
-            if (String(rec.translation) === String(rec.source)) continue;
-            const mapa = porTabelaAsset.get(tabela) || new Map();
-            porTabelaAsset.set(tabela, mapa);
-            const chave = String(rec.id);
-            const anterior = mapa.get(chave);
-            if (!anterior) {
-              mapa.set(chave, { id: rec.id, source: rec.source, translation: rec.translation, origin: nome });
-            } else if (String(anterior.translation) !== String(rec.translation)) {
-              conflitos.push({ table: tabela, source: String(rec.source).slice(0, 80),
-                kept: String(anterior.translation).slice(0, 80), keptFrom: anterior.origin,
-                ignored: String(rec.translation).slice(0, 80), ignoredFrom: nome });
-            }
-          }
-        }
-      }
-    }
-    for (const [tabela, mapa] of [...porTabelaAsset.entries()].sort()) {
-      const rel = path.join(dataDir, tabela);
-      const alvo = path.join(patchTree, rel);
-      if (!fs.existsSync(alvo)) {
-        assetsLabels.push({ table: tabela, ok: false, error: "assets nao encontrado no build" });
-        continue;
-      }
-      const slug = tabela.replace(/[^A-Za-z0-9_.-]+/g, "_");
-      const valuesFile = path.join(outDir, `assets_values_${slug}.json`);
-      fs.writeFileSync(valuesFile, JSON.stringify([...mapa.values()].map((v) => ({
-        id: v.id, source: v.source, translation: v.translation,
-      })), null, 1), "utf8");
-      const repFile = path.join(outDir, `assets_report_${slug}.json`);
-      const tmp = path.join(outDir, `assets_patched_${slug}`);
-      fs.rmSync(repFile, { force: true });
-      const runAssets = spawnSync(pickPython(), [path.join(PROJECT_ROOT, "scripts", "unity-scene-labels.py"),
-        "--src", alvo, "--out", tmp, "--table", tabela,
-        "--values", valuesFile, "--report", repFile,
-      ], { encoding: "utf8", cwd: PROJECT_ROOT, timeout: 30 * 60 * 1000 });
-      let rep = null;
-      try { rep = JSON.parse(fs.readFileSync(repFile, "utf8")); } catch { rep = null; }
-      if (!rep) {
-        fs.rmSync(tmp, { force: true });
-        const detalhe = ((runAssets.stderr || "") + (runAssets.stdout || "")).slice(-400);
-        throw new Error(`rotulos de ${tabela} falharam (exit ${runAssets.status}): ${detalhe}`);
-      }
-      const overflow = (rep.overflow || []).length;
-      if (overflow || rep.sizePreserved === false) {
-        fs.rmSync(tmp, { force: true });
-        assetsLabels.push({ table: tabela, ok: false, records: mapa.size, overflow,
-          error: overflow ? `${overflow} rotulo(s) maior(es) que o slot` : "tamanho do .assets mudou" });
-        continue;
-      }
-      fs.copyFileSync(tmp, alvo);
-      fs.rmSync(tmp, { force: true });
-      const ids = new Set([...(rep.appliedIds || []), ...(rep.unchangedIds || [])].map((i) => String(i)));
-      if (ids.size) idsPorAssets.set(tabela, ids);
-      assetsLabels.push({ table: tabela, ok: true, records: mapa.size,
-        applied: rep.applied || 0, unchanged: rep.unchanged || 0,
-        alreadyTranslated: (rep.alreadyTranslated || []).length,
-        missed: (rep.missed || []).length, ids: ids.size });
-    }
-    // Manifesto: o que o build acabou de pôr no .assets deixa de ser pendência.
-    if (idsPorAssets.size) {
-      const manifestFile = path.join(buildDir, "build_manifest.json");
-      let bm = null;
-      try { bm = JSON.parse(fs.readFileSync(manifestFile, "utf8")); } catch { bm = null; }
-      if (bm?.tables) {
-        for (const [tabela, ids] of idsPorAssets) {
-          const bucket = bm.tables[tabela];
-          if (!bucket) continue;
-          for (const id of ids) {
-            for (const entry of Object.values(bucket[id] || {})) {
-              if (!entry || entry.injected === true) continue;
-              entry.injected = true;
-              entry.injectedBy = "offset_patch";
-              assetsManifestSynced += 1;
-            }
-          }
-        }
-        if (assetsManifestSynced) {
-          let inj = 0;
-          for (const porId of Object.values(bm.tables)) {
-            for (const fields of Object.values(porId)) {
-              for (const e of Object.values(fields)) if (e?.injected) inj += (e.occurrences || 1);
-            }
-          }
-          bm.counts = { ...(bm.counts || {}), injected: inj };
-          fs.writeFileSync(manifestFile, JSON.stringify(bm, null, 1), "utf8");
-        }
-      }
-    }
-    if (assetsLabels.length) {
-      const inj = assetsLabels.reduce((s, a) => s + (a.applied || 0), 0);
-      logEvent(ctx.slug, {
-        stage: "06_build", severity: assetsLabels.every((a) => a.ok) ? "info" : "warning",
-        code: assetsLabels.every((a) => a.ok) ? CODES.ASSETS_LABELS : CODES.INJECT_SIZE_MISMATCH,
-        target: { file: patchTree },
-        message: `rótulos UILabel de prefab no .assets: ${inj} aplicado(s) em ${assetsLabels.length} arquivo(s)`
-          + ` · manifesto sincronizado em ${assetsManifestSynced} registro(s)`
-          + `${assetsLabels.some((a) => !a.ok) ? ` · falhas: ${assetsLabels.filter((a) => !a.ok).map((a) => `${a.table} (${a.error})`).join(", ")}` : ""}`,
-        auto_fixed: inj > 0,
-      });
-    }
-    // Propriedades de prefab que nao sao texto (posicao de um rotulo, etc.) vivem
-    // em 05_review/prefab_props.json, por .assets. Roda DEPOIS dos rotulos: o
-    // passo re-serializa o arquivo inteiro, e os `id` de rotulo sao offsets do
-    // estado anterior do mesmo passo de build.
-    const propsCfgPath = path.join(ctx.dirs.baseDir, "05_review", "prefab_props.json");
-    if (fs.existsSync(propsCfgPath)) {
-      let cfg = null;
-      try { cfg = JSON.parse(fs.readFileSync(propsCfgPath, "utf8")); }
-      catch (e) { throw new Error(`prefab_props.json invalido: ${e.message}`); }
-      for (const [tabela, props] of Object.entries(cfg || {})) {
-        if (!Array.isArray(props) || !props.length) continue;
-        const alvo = path.join(patchTree, dataDir, tabela);
-        if (!fs.existsSync(alvo)) throw new Error(`propriedades de prefab: ${tabela} nao esta no build`);
-        const slug = tabela.replace(/[^A-Za-z0-9_.-]+/g, "_");
-        const valuesFile = path.join(outDir, `props_values_${slug}.json`);
-        const repFile = path.join(outDir, `props_report_${slug}.json`);
-        const outFile = path.join(outDir, `props_patched_${slug}`);
-        fs.writeFileSync(valuesFile, JSON.stringify(props, null, 1), "utf8");
-        fs.rmSync(repFile, { force: true });
-        const runProps = spawnSync(pickPython(), [path.join(PROJECT_ROOT, "scripts", "unity-prefab-props.py"),
-          "--src", alvo, "--out", outFile, "--values", valuesFile, "--report", repFile, "--quiet"],
-        { encoding: "utf8", cwd: PROJECT_ROOT, timeout: 30 * 60 * 1000 });
-        let rep = null;
-        try { rep = JSON.parse(fs.readFileSync(repFile, "utf8")); } catch { rep = null; }
-        if (runProps.status !== 0 || !rep || !rep.ok) {
-          fs.rmSync(outFile, { force: true });
-          const detalhe = rep
-            ? JSON.stringify(rep.missed || rep.error).slice(0, 300)
-            : ((runProps.stderr || "") + (runProps.stdout || "")).slice(-400);
-          throw new Error(`propriedade de prefab em ${tabela} falhou: ${detalhe}`);
-        }
-        fs.copyFileSync(outFile, alvo);
-        fs.rmSync(outFile, { force: true });
-        logEvent(ctx.slug, {
-          stage: "06_build", severity: "info", code: CODES.ASSETS_LABELS,
-          target: { file: alvo },
-          message: `propriedades de prefab em ${tabela}: ${(rep.applied || []).length} aplicada(s)`
-            + ` (${(rep.applied || []).map((x) => `${x.field} ${x.from}->${x.to}`).join(", ")})`,
-          auto_fixed: true,
-        });
-      }
-    }
     // Literais C# do assembly: as dicas de carregamento, o popup de sincroniza-
     // ção e os atalhos do tutorial (' Next / ' End) estão em UTF-16 no heap #US
     // do Assembly-CSharp.dll, fora de TextAsset/tabela/rótulo de cena.
@@ -1090,6 +928,170 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
       uiTextures.push(...aplicadas.map((t) => `${t.name} (${String(nome)})`));
       // o mesmo .assets pode já ter entrado como full-file pelo patch de fonte
       if (!extraFontFiles.includes(String(nome))) args.push("--full-file", rel.split(path.sep).join("/"));
+    }
+    // Rótulos UILabel de PREFAB dentro dos .assets (kind=assets-ui): mesmo layout
+    // `u32 + UTF-8` dos rótulos de cena, mas fora dos `level*`. Ficavam
+    // `injected: false` no manifesto (106 no Bloody Spell, Modo Foto) e a auditoria
+    // os reportava como pendência. A injeção roda depois do patch de fonte e das
+    // texturas extras: esses passos reescrevem o `.assets` inteiro e apagavam os
+    // rótulos já injetados em `sharedassets0.assets` (fontExtraAssets). O `id` do
+    // jsonl (offset da extração) pode envelhecer; o injetor cai para a busca pelo
+    // texto de origem no arquivo final do build.
+    const idsPorAssets = new Map();
+    const porTabelaAsset = new Map();
+    {
+      const dir = path.join(ctx.dirs.baseDir, "03_translated");
+      if (fs.existsSync(dir)) {
+        for (const nome of fs.readdirSync(dir).sort()) {
+          if (!nome.endsWith(".jsonl") || nome === "qa_history.jsonl") continue;
+          const linhas = fs.readFileSync(path.join(dir, nome), "utf8").split(/\r?\n/).filter(Boolean);
+          for (const linha of linhas) {
+            let rec = null;
+            try { rec = JSON.parse(linha); } catch { continue; }
+            const tabela = String(rec?.table ?? "");
+            if (!/\.assets$/.test(tabela)) continue;
+            if (rec.source == null || rec.translation == null || rec.id == null) continue;
+            if (String(rec.translation) === String(rec.source)) continue;
+            const mapa = porTabelaAsset.get(tabela) || new Map();
+            porTabelaAsset.set(tabela, mapa);
+            const chave = String(rec.id);
+            const anterior = mapa.get(chave);
+            if (!anterior) {
+              mapa.set(chave, { id: rec.id, source: rec.source, translation: rec.translation, origin: nome });
+            } else if (String(anterior.translation) !== String(rec.translation)) {
+              conflitos.push({ table: tabela, source: String(rec.source).slice(0, 80),
+                kept: String(anterior.translation).slice(0, 80), keptFrom: anterior.origin,
+                ignored: String(rec.translation).slice(0, 80), ignoredFrom: nome });
+            }
+          }
+        }
+      }
+    }
+    for (const [tabela, mapa] of [...porTabelaAsset.entries()].sort()) {
+      const rel = path.join(dataDir, tabela);
+      const alvo = path.join(patchTree, rel);
+      if (!fs.existsSync(alvo)) {
+        assetsLabels.push({ table: tabela, ok: false, error: "assets nao encontrado no build" });
+        continue;
+      }
+      const slug = tabela.replace(/[^A-Za-z0-9_.-]+/g, "_");
+      const valuesFile = path.join(outDir, `assets_values_${slug}.json`);
+      fs.writeFileSync(valuesFile, JSON.stringify([...mapa.values()].map((v) => ({
+        id: v.id, source: v.source, translation: v.translation,
+      })), null, 1), "utf8");
+      const repFile = path.join(outDir, `assets_report_${slug}.json`);
+      const tmp = path.join(outDir, `assets_patched_${slug}`);
+      fs.rmSync(repFile, { force: true });
+      const runAssets = spawnSync(pickPython(), [path.join(PROJECT_ROOT, "scripts", "unity-scene-labels.py"),
+        "--src", alvo, "--out", tmp, "--table", tabela,
+        "--values", valuesFile, "--report", repFile,
+      ], { encoding: "utf8", cwd: PROJECT_ROOT, timeout: 30 * 60 * 1000 });
+      let rep = null;
+      try { rep = JSON.parse(fs.readFileSync(repFile, "utf8")); } catch { rep = null; }
+      if (!rep) {
+        fs.rmSync(tmp, { force: true });
+        const detalhe = ((runAssets.stderr || "") + (runAssets.stdout || "")).slice(-400);
+        throw new Error(`rotulos de ${tabela} falharam (exit ${runAssets.status}): ${detalhe}`);
+      }
+      const overflow = (rep.overflow || []).length;
+      if (overflow || rep.sizePreserved === false) {
+        fs.rmSync(tmp, { force: true });
+        assetsLabels.push({ table: tabela, ok: false, records: mapa.size, overflow,
+          error: overflow ? `${overflow} rotulo(s) maior(es) que o slot` : "tamanho do .assets mudou" });
+        continue;
+      }
+      fs.copyFileSync(tmp, alvo);
+      fs.rmSync(tmp, { force: true });
+      const ids = new Set([...(rep.appliedIds || []), ...(rep.unchangedIds || [])].map((i) => String(i)));
+      if (ids.size) idsPorAssets.set(tabela, ids);
+      assetsLabels.push({ table: tabela, ok: true, records: mapa.size,
+        applied: rep.applied || 0, unchanged: rep.unchanged || 0,
+        alreadyTranslated: (rep.alreadyTranslated || []).length,
+        missed: (rep.missed || []).length, ids: ids.size });
+    }
+    // Manifesto: o que o build acabou de pôr no .assets deixa de ser pendência.
+    if (idsPorAssets.size) {
+      const manifestFile = path.join(buildDir, "build_manifest.json");
+      let bm = null;
+      try { bm = JSON.parse(fs.readFileSync(manifestFile, "utf8")); } catch { bm = null; }
+      if (bm?.tables) {
+        for (const [tabela, ids] of idsPorAssets) {
+          const bucket = bm.tables[tabela];
+          if (!bucket) continue;
+          for (const id of ids) {
+            for (const entry of Object.values(bucket[id] || {})) {
+              if (!entry || entry.injected === true) continue;
+              entry.injected = true;
+              entry.injectedBy = "offset_patch";
+              assetsManifestSynced += 1;
+            }
+          }
+        }
+        if (assetsManifestSynced) {
+          let inj = 0;
+          for (const porId of Object.values(bm.tables)) {
+            for (const fields of Object.values(porId)) {
+              for (const e of Object.values(fields)) if (e?.injected) inj += (e.occurrences || 1);
+            }
+          }
+          bm.counts = { ...(bm.counts || {}), injected: inj };
+          fs.writeFileSync(manifestFile, JSON.stringify(bm, null, 1), "utf8");
+        }
+      }
+    }
+    if (assetsLabels.length) {
+      const inj = assetsLabels.reduce((s, a) => s + (a.applied || 0), 0);
+      logEvent(ctx.slug, {
+        stage: "06_build", severity: assetsLabels.every((a) => a.ok) ? "info" : "warning",
+        code: assetsLabels.every((a) => a.ok) ? CODES.ASSETS_LABELS : CODES.INJECT_SIZE_MISMATCH,
+        target: { file: patchTree },
+        message: `rótulos UILabel de prefab no .assets: ${inj} aplicado(s) em ${assetsLabels.length} arquivo(s)`
+          + ` · manifesto sincronizado em ${assetsManifestSynced} registro(s)`
+          + `${assetsLabels.some((a) => !a.ok) ? ` · falhas: ${assetsLabels.filter((a) => !a.ok).map((a) => `${a.table} (${a.error})`).join(", ")}` : ""}`,
+        auto_fixed: inj > 0,
+      });
+    }
+    // Propriedades de prefab que nao sao texto (posicao de um rotulo, etc.) vivem
+    // em 05_review/prefab_props.json, por .assets. Roda DEPOIS dos rotulos: o
+    // passo re-serializa o arquivo inteiro, e os `id` de rotulo sao offsets do
+    // estado anterior do mesmo passo de build.
+    const propsCfgPath = path.join(ctx.dirs.baseDir, "05_review", "prefab_props.json");
+    if (fs.existsSync(propsCfgPath)) {
+      let cfg = null;
+      try { cfg = JSON.parse(fs.readFileSync(propsCfgPath, "utf8")); }
+      catch (e) { throw new Error(`prefab_props.json invalido: ${e.message}`); }
+      for (const [tabela, props] of Object.entries(cfg || {})) {
+        if (!Array.isArray(props) || !props.length) continue;
+        const alvo = path.join(patchTree, dataDir, tabela);
+        if (!fs.existsSync(alvo)) throw new Error(`propriedades de prefab: ${tabela} nao esta no build`);
+        const slug = tabela.replace(/[^A-Za-z0-9_.-]+/g, "_");
+        const valuesFile = path.join(outDir, `props_values_${slug}.json`);
+        const repFile = path.join(outDir, `props_report_${slug}.json`);
+        const outFile = path.join(outDir, `props_patched_${slug}`);
+        fs.writeFileSync(valuesFile, JSON.stringify(props, null, 1), "utf8");
+        fs.rmSync(repFile, { force: true });
+        const runProps = spawnSync(pickPython(), [path.join(PROJECT_ROOT, "scripts", "unity-prefab-props.py"),
+          "--src", alvo, "--out", outFile, "--values", valuesFile, "--report", repFile, "--quiet"],
+        { encoding: "utf8", cwd: PROJECT_ROOT, timeout: 30 * 60 * 1000 });
+        let rep = null;
+        try { rep = JSON.parse(fs.readFileSync(repFile, "utf8")); } catch { rep = null; }
+        if (runProps.status !== 0 || !rep || !rep.ok) {
+          fs.rmSync(outFile, { force: true });
+          const detalhe = rep
+            ? JSON.stringify(rep.missed || rep.error).slice(0, 300)
+            : ((runProps.stderr || "") + (runProps.stdout || "")).slice(-400);
+          throw new Error(`propriedade de prefab em ${tabela} falhou: ${detalhe}`);
+        }
+        fs.copyFileSync(outFile, alvo);
+        fs.rmSync(outFile, { force: true });
+        logEvent(ctx.slug, {
+          stage: "06_build", severity: "info", code: CODES.ASSETS_LABELS,
+          target: { file: alvo },
+          message: `propriedades de prefab em ${tabela}: ${(rep.applied || []).length} aplicada(s)`
+            + ` (${(rep.applied || []).map((x) => `${x.field} ${x.from}->${x.to}`).join(", ")})`,
+          auto_fixed: true,
+        });
+      }
     }
     // Rótulos de cena de TODOS os 03_translated/*.jsonl (scene_ui_labels,
     // scene_labels_extra, loading_tips…): planilha fora do pipeline virava

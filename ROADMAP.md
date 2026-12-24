@@ -7,6 +7,40 @@
 >
 > Atual: **v0.40.0 · 31 tools · 126/126 testes**.
 
+## ✅ Heap `#US` remontado (pós-v0.40.0, Bloody Spell, 24/12/2026)
+
+**Sintoma:** capturas do usuário no Bloody Spell mostravam textos sem tradução
+("Do you dare to challenge my hand speed?", "消耗化魂契残页*1 / 按A开始游戏",
+"需要'Transfiguration 2' runeskill") e a varredura achou mais literais `#US`
+(passivas/eventos Rogue, minigames, PvP, tutorial, colecionáveis, avisos) que não
+cabiam nas folgas por literal.
+
+**Correção:** `scripts/unity-dll-strings.py apply` **remonta o heap `#US` inteiro
+em ordem** (cada literal vira entrada original ou traduzida, cauda zerada) e
+reescreve todos os tokens `ldstr` `0x70xxxxxx`; o total só precisa caber no mesmo
+`size`. Prefixo comprimido do `#US` corrigido para corpo >= 0x80 e `us_strings`
+conta refs numa varredura (apply real ~2,3 s). Mapa
+`projects/bloodyspell/05_review/dll_strings_pt.json` ampliado de 78 para 610
+entradas e 21 registros novos em `03_translated/assets_ui_labels.jsonl` (3
+rótulos de `resources.assets`, 2 ocorrências de cada um dos 9 diálogos em
+`sharedassets0.assets`).
+
+**Ordem dos rótulos (24/12/2026):** a injeção de `assets_ui_labels` rodava antes
+do patch de fonte e das texturas extras; o loop de `fontExtraAssets` recopiava o
+pristino sobre `sharedassets0.assets` e apagava os 18 rótulos já aplicados. O
+bloco foi movido para depois desses passos (o injetor cai para busca pelo texto de
+origem quando o `id`/offset envelhece), antes de `prefab_props` (que só toca
+`resources.assets`).
+
+**Verificado:** selftest do script OK (inclui prefixo longo e remontagem);
+dry-run no DLL pristino `applied=610, missing=0, tooLong=0, noRoom=0, ok=true`;
+teste direto dos 18 rótulos no `sharedassets0.assets` final: `applied=18,
+overflow=0, missed=0`; `npm test` 126/126. Rebuild/aplicação/instalador: ver
+`STATUS.md`.
+
+**Limitação:** heap fixo de 311.240 B (margem ~1,7 KB); `sharedassets24.assets`
+(rótulo `巫狰之心`) fica fora do backup/patch tree.
+
 ## ✅ HUD com Pausar/Continuar + `continuar_traducao.bat` automático por projeto (v0.39.0, 31 tools, 112 testes)
 
 > v0.39.1: lock do HUD com PID reciclado pelo Windows (processo vivo que não é

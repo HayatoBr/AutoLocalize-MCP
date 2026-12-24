@@ -117,9 +117,10 @@ mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta exter
   imagem inteira — inclusive para acrescentar créditos da tradução.
 - **Literal do DLL maior que o original** (v0.21.0): nome de cena em chinês com
   4 caracteres (`'.试炼场'`) não cabia "Treino". O `unity-dll-strings.py apply`
-  realoca: outra tradução mais curta do mapa abre mão do preenchimento, o texto
-  novo vira entrada `#US` na folga e o `ldstr` passa a apontar para lá
-  (`relocated`/`compacted`); sem folga, recusa (`noRoom`).
+  remonta o heap `#US` inteiro em ordem (entradas originais ou traduzidas) e
+  reescreve todos os tokens `ldstr` `0x70xxxxxx`; o total só precisa caber no
+  mesmo `size`. Traduções curtas financiam as maiores no mesmo heap
+  (`relocated` no relatório; `noRoom`/`tooLong` se o heap não fechar).
 - **Glifo sem contorno** (v0.20.1): fonte CJK pode listar `ô/ã/â/ç/õ` no
   `cmap` com a célula em branco — a letra some e fica o espaço ("Dem nio"). O
   `patch_font` agora só aceita doador cujo glifo **desenha**, usa as outras fontes
@@ -150,7 +151,7 @@ mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta exter
   carregamento, o popup de sincronização e os atalhos do tutorial
   (`' Next`/`' End`) não estão em `TextAsset`/tabela: são literais C# em UTF-16
   no heap `#US` do `Assembly-CSharp.dll`. `scripts/unity-dll-strings.py` os
-  traduz **no mesmo tamanho** e o `build_offset_patch` roda `patch_font` sobre o
+  remonta o heap `#US` e reescreve os tokens `ldstr`, e o `build_offset_patch` roda `patch_font` sobre o
   `.assets` do build (acentos `â ã ç ô õ` + métrica da letra base), entregando o
   arquivo inteiro em `files/` quando o growth não cabe num diff.
 - **Fontes do jogo** (v0.14.1, métricas v0.14.2): `patch_font` injeta os acentos
@@ -541,8 +542,9 @@ Toda string extraída de Unity carrega contexto e volta para o binário:
   intocada).
 - **Rótulo UILabel de prefab no `.assets` (v0.18.7)**: o `build_offset_patch`
   injeta também os registros de `03_translated/*.jsonl` cuja `table` termina em
-  `.assets` (rótulos de prefab, Modo Foto) — por `id`, antes do patch de fonte
-  (o atlas embutido desloca offsets) — e marca o manifesto (`I_ASSETS_LABELS`).
+  `.assets` (rótulos de prefab, Modo Foto) — por `id` (com busca pelo texto de
+  origem) depois do patch de fonte/texturas extras, que reescrevem o arquivo — e
+  marca o manifesto (`I_ASSETS_LABELS`).
   A auditoria passou a ler as listas de opções do Modo Foto
   (`photo_option_lists`) e a achar slot de `.assets` pelo texto quando o offset
   envelhece; `--sync-manifest` também promove `injected: false` → `true` quando o

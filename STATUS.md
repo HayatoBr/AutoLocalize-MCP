@@ -8,11 +8,18 @@
 
 ## Estado atual
 
-**Bloody Spell:** pacote de offsets v0.32.2 aplicado em
-`C:\Program Files (x86)\Steam\steamapps\common\BloodySpell` (`applied 2279`,
-`failed 0`, `verify-only` sem pendências; `resources.assets` MD5
-`37d59b6a7fd004f59cc58410eae37cbd`). Open: 113 opções do PhotoMode
-(`resources.assets`, campo `option`) ainda em chinês.
+**Bloody Spell:** pacote de offsets de 24/12/2026 (150 arquivos) aplicado em
+`C:\Program Files (x86)\Steam\steamapps\common\BloodySpell` (`applied 85560`,
+`failed 0`; `--verify-only`: `85560 unchanged`, `failed 0`). MD5 no build e no
+jogo: `resources.assets` `aa51bdcd0788ac9a38bb23c3981bf11b`,
+`sharedassets0.assets` `57da77ce15241772804d8299d0c65117`,
+`sharedassets1.assets` `7aecd66dd0dd0dc6c5483e63f842cc30`,
+`sharedassets2.assets` `bd5f3cfaafb16a8bcc5ae4c5014acb48`,
+`BloodySpell_Data/Managed/Assembly-CSharp.dll`
+`4d6a2123ae35e273ff92bb61134197da`. Instalador NSIS
+`06_build/installer/bloodyspell_PTBR_setup.exe` (150 `.pat`) MD5
+`0c93e5763beea6dcb03c6b4d5d689e5d`. Heap `#US` remontado (mapa 610) e 21
+rótulos novos (`assets-ui`). Open: nenhum.
 
 | Etapa | Pasta | O que entrega |
 | --- | --- | --- |
