@@ -970,6 +970,35 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
     for (const [tabela, mapa] of [...porTabelaAsset.entries()].sort()) {
       const rel = path.join(dataDir, tabela);
       const alvo = path.join(patchTree, rel);
+      // Rótulo de prefab num `.assets` que não é gerado pelas etapas de fonte/
+      // textura/textos deste build (ex.: `sharedassets24.assets`): ele entra no
+      // backup e na árvore do build, e cada build parte do pristino do backup.
+      // Só aceita o candidato (backup ou jogo) que ainda tem o texto de origem de
+      // TODOS os registros — senão o backup guardaria um arquivo já traduzido. O
+      // injetor continua exigindo `sizePreserved`, e o diff do offset patch
+      // carrega só os bytes do rótulo.
+      const geradosNoBuild = new Set(["resources.assets",
+        ...(Array.isArray(meta.fontExtraAssets) ? meta.fontExtraAssets : []),
+        ...(Array.isArray(meta.textureExtraAssets) ? meta.textureExtraAssets : [])].map(String));
+      if (!geradosNoBuild.has(tabela) && /^[A-Za-z0-9_.-]+\.assets$/.test(tabela) && meta.gameDir) {
+        const bk = path.join(backupTree, rel);
+        const candidatos = [bk, path.join(meta.gameDir, rel)];
+        let origem = "";
+        for (const cand of candidatos) {
+          if (!fs.existsSync(cand)) continue;
+          const bytes = fs.readFileSync(cand);
+          const temTodas = [...mapa.values()].every((v) => bytes.includes(Buffer.from(String(v.source), "utf8")));
+          if (temTodas) { origem = cand; break; }
+        }
+        if (origem) {
+          if (!fs.existsSync(bk)) {
+            fs.mkdirSync(path.dirname(bk), { recursive: true });
+            fs.copyFileSync(origem, bk);
+          }
+          fs.mkdirSync(path.dirname(alvo), { recursive: true });
+          fs.copyFileSync(bk, alvo);
+        }
+      }
       if (!fs.existsSync(alvo)) {
         assetsLabels.push({ table: tabela, ok: false, error: "assets nao encontrado no build" });
         continue;

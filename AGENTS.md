@@ -445,7 +445,13 @@ no build; nenhuma saída de modelo entra no jogo sem essa revisão.
     `sharedassets0.assets` (`fontExtraAssets`); exigem `sizePreserved` e
     `overflow == 0`; o manifesto marca `injected: true`
     (`I_ASSETS_LABELS`) e a auditoria promove `injected: false` → `true` quando o
-    binário comprova o texto. Detalhe/limites: catálogo da engine, §5.1.
+    binário comprova o texto. **`.assets` fora do build (pós-v0.40.0):** tabela
+    `.assets` de `assets-ui` que não é gerada por `fontExtraAssets`/
+    `textureExtraAssets`/`resources.assets` (ex.: `sharedassets24.assets`) é
+    trazida do backup (ou do jogo, se o arquivo ainda tiver o texto de origem de
+    todos os registros) para `_backup_jogo_original/` e para `06_build/patch/`, e
+    cada build parte do pristino do backup; o diff do offset patch leva só os
+    bytes dos rótulos. Detalhe/limites: catálogo da engine, §5.1.
     **Padding alinhado (v0.27.6):** uma tradução pode ser **maior** que o texto de
     origem se os 0..3 bytes de padding NUL do fim do slot (`u32+texto` alinhado a
     4) bastarem — é o caso de `默认` (6 B) → `Padrão` (7 B) nas legendas dos

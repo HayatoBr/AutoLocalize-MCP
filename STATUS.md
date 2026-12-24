@@ -8,18 +8,21 @@
 
 ## Estado atual
 
-**Bloody Spell:** pacote de offsets de 24/12/2026 (150 arquivos) aplicado em
-`C:\Program Files (x86)\Steam\steamapps\common\BloodySpell` (`applied 85560`,
-`failed 0`; `--verify-only`: `85560 unchanged`, `failed 0`). MD5 no build e no
-jogo: `resources.assets` `aa51bdcd0788ac9a38bb23c3981bf11b`,
-`sharedassets0.assets` `57da77ce15241772804d8299d0c65117`,
+**Bloody Spell:** pacote de offsets de 24/12/2026 (151 arquivos) aplicado em
+`C:\Program Files (x86)\Steam\steamapps\common\BloodySpell` (`applied 85562`,
+`failed 0`; `--verify-only`: `85562 unchanged`, `failed 0`). MD5 no build e no
+jogo: `resources.assets` `6d056392ed5bcbb39a1b4a6b96f94648`,
+`sharedassets0.assets` `bda1096e93842b05bd3bcd50bfd5dd96`,
 `sharedassets1.assets` `7aecd66dd0dd0dc6c5483e63f842cc30`,
 `sharedassets2.assets` `bd5f3cfaafb16a8bcc5ae4c5014acb48`,
+`sharedassets24.assets` `5e049098ba6198ac0707b6498e1b00e3` (rótulo `巫狰之心`
+→ `Coração Wu`, 2 ocorrências; backup pristino
+`aac202db1ef3ed61cd8ae95ab5c95ec1`),
 `BloodySpell_Data/Managed/Assembly-CSharp.dll`
 `4d6a2123ae35e273ff92bb61134197da`. Instalador NSIS
-`06_build/installer/bloodyspell_PTBR_setup.exe` (150 `.pat`) MD5
-`0c93e5763beea6dcb03c6b4d5d689e5d`. Heap `#US` remontado (mapa 610) e 21
-rótulos novos (`assets-ui`). Open: nenhum.
+`06_build/installer/bloodyspell_PTBR_setup.exe` (151 `.pat`) MD5
+`830d8850d37ccf52cbe3cf1a6bd8a2c9`. Heap `#US` remontado (mapa 610) e 23
+rótulos novos (`assets-ui`, inclui `sharedassets24.assets`). Open: nenhum.
 
 | Etapa | Pasta | O que entrega |
 | --- | --- | --- |

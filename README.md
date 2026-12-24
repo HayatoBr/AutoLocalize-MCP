@@ -544,7 +544,9 @@ Toda string extraída de Unity carrega contexto e volta para o binário:
   injeta também os registros de `03_translated/*.jsonl` cuja `table` termina em
   `.assets` (rótulos de prefab, Modo Foto) — por `id` (com busca pelo texto de
   origem) depois do patch de fonte/texturas extras, que reescrevem o arquivo — e
-  marca o manifesto (`I_ASSETS_LABELS`).
+  marca o manifesto (`I_ASSETS_LABELS`). Um `.assets` de rótulo que ainda não
+  está no build (ex.: `sharedassets24.assets`) entra no backup e na árvore do
+  build e cada build parte do pristino do backup.
   A auditoria passou a ler as listas de opções do Modo Foto
   (`photo_option_lists`) e a achar slot de `.assets` pelo texto quando o offset
   envelhece; `--sync-manifest` também promove `injected: false` → `true` quando o

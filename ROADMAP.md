@@ -38,8 +38,28 @@ teste direto dos 18 rótulos no `sharedassets0.assets` final: `applied=18,
 overflow=0, missed=0`; `npm test` 126/126. Rebuild/aplicação/instalador: ver
 `STATUS.md`.
 
-**Limitação:** heap fixo de 311.240 B (margem ~1,7 KB); `sharedassets24.assets`
-(rótulo `巫狰之心`) fica fora do backup/patch tree.
+**Rótulo `巫狰之心` em `sharedassets24.assets` (24/12/2026):** o arquivo é
+referenciado por `globalgamemanagers` e 139 `sharedassets*` (faz parte do pacote
+base). O rótulo vive em dois `MonoBehaviour` (`path_id` 708 e 717), slot
+`u32+UTF-8` de 12 B (`0x00a796b4`, `0x00a7991c`). O `build_offset_patch` passou a
+trazer para `_backup_jogo_original/` e `06_build/patch/` uma tabela `.assets` de
+`assets-ui` que não é gerada por `fontExtraAssets`/`textureExtraAssets`/
+`resources.assets`, partindo do pristino do backup a cada build; o backup só é
+criado do jogo se o arquivo ainda tiver o texto de origem de todos os registros.
+Tradução de 12 B `Coração Wu` (o `Coração Wuzheng` do DLL tem 17 B e não cabe;
+`sizePreserved`, `overflow=0`, `missed=0`). Diff de 2 trechos de 12 B; pacote
+85.562 entradas em 151 arquivos, instalador com 151 `.pat`.
+
+**Verificado:** teste direto no pristino (`applied=2`, `sizePreserved`, segunda
+passada sem reescrita); build `ok=true` (`sharedassets24.assets` 2/2); backup
+`aac202db…`; jogo restaurado e patch aplicado (`applied 85562`, `failed 0`,
+`--verify-only` 85562 unchanged; `sharedassets24.assets` do jogo = build
+`5e049098…`, 2× `Coração Wu`, 0× `巫狰之心`); auditoria read-only 148 assets:
+`mismatched 0`, `missing 0`, `cjk 1` (só `Dialog_en 30002`), `pendingNotInjected
+1049` iguais a antes; instalador NSIS `830d8850d37ccf52cbe3cf1a6bd8a2c9`
+(151 `.pat`).
+
+**Limitação:** heap `#US` fixo de 311.240 B (margem ~1,7 KB).
 
 ## ✅ HUD com Pausar/Continuar + `continuar_traducao.bat` automático por projeto (v0.39.0, 31 tools, 112 testes)
 
