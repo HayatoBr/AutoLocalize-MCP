@@ -7,6 +7,24 @@
 >
 > Atual: **v0.40.0 · 31 tools · 136/136 testes**.
 
+## ✅ Workspace organizado por projeto (pós-v0.40.0, 31 tools, 136 testes)
+
+**Mudança:** arquivos de trabalho saíram de `temp/` e `temp/gujian/` e foram para
+`projects/bloodyspell/work/{raiz,x,ilspy}` e `projects/gujian-1/work/` (com
+`raiz/` para os do Gujian que estavam soltos em `temp/`). `temp/` ficou só com
+pastas/arquivos de teste do MCP. `continue.json` do Gujian, scripts internos do
+Gujian e docs (`README`, `STATUS`, `ROADMAP`, `CHANGELOG`,
+`scripts/continue_batch.py`, `scripts/qa/setup_qa_session.py`) atualizados para
+`projects/gujian-1/work/`.
+
+**Verificado:** `temp/gujian` removido; raiz de `temp/` só com os 20 arquivos e
+as pastas de teste do MCP; Bloody `raiz` 1.259, `x` 110 (+5 pastas), `ilspy`
+1.720; Gujian `work` 213 itens (x 824, raiz 23); `continue.json` aponta para
+`projects/gujian-1/work/run_mt_hy_all.py`; `npm test` 136/136.
+
+**Próximo passo:** nada pendente desta organização; seguir o teste de `load_xu`
+no jogo e a tradução do Gujian.
+
 ## ✅ Falas de cena dos `level*` sem deslocar o layout (pós-v0.40.0, 31 tools, 136 testes)
 
 **Mudança:** `scripts/unity-scene-dialogs.py` mantém o `u32` original do slot da
@@ -248,7 +266,7 @@ lotes com `projectSlug`), apontando para `scripts/continue_batch.py <slug>`: ele
 lê `projects/<slug>/continue.json` (`command`, `title`, `cwd`; tokens `{python}`,
 `{root}`, `{slug}`, `{project}`), não deixa dois lotes vivos no mesmo projeto,
 limpa pausa/lock órfãos (ex.: depois de desligar o PC) e roda o comando. No
-Gujian, `continue.json` chama `temp/gujian/run_mt_hy_all.py` (loop sem bash,
+Gujian, `continue.json` chama `projects/gujian-1/work/run_mt_hy_all.py` (loop sem bash,
 mesmos marcadores `=== START`/`=== END`/`ALL DONE`, retomada por `src` já em
 `pt_all_mt.jsonl`). Teste 112 cobre controle pause/resume (Python com thread,
 JS com processo filho), health `paused`, criação do `.bat` e launcher real;
@@ -281,7 +299,7 @@ a validação real de vídeo/Unity fica para a rodada separada.
 
 ## ✅ HUD também em fluxo Python — `progress_tracker.py` abre a janela (v0.38.0, 31 tools, 111 testes)
 
-O lote em massa `hy-mt1.5` roda por script direto (`temp/gujian/mt_hy.py`), fora
+O lote em massa `hy-mt1.5` roda por script direto (`projects/gujian-1/work/mt_hy.py`), fora
 do MCP, e por isso não abria o HUD. `scripts/progress_tracker.py` agora tem
 `ensure_hud(progress_path)` (espelho do `ensureHud` do JS): chamado no
 `Progress.__init__`, dispensa a janela se já houver lock vivo, remove lock

@@ -257,7 +257,7 @@ def ensure_python(c):
         return dst
     src = c.qa_python or ""
     if not src:
-        leg = os.path.join(c.root, "temp", "gujian", "qa_python")
+        leg = os.path.join(c.root, "projects", "gujian-1", "work", "qa_python")
         if os.path.isfile(os.path.join(leg, "pythonw.exe")):
             src = leg
     if not src:
@@ -500,7 +500,7 @@ def cmd_status(c):
     say("runner 127.0.0.1:%d: %s" % (c.port, json.dumps(p, ensure_ascii=False) if p else "SEM RESPOSTA"))
     say("python do qa: %s" % (os.path.join(c.workdir, "python", "pythonw.exe")
                                 if os.path.isfile(os.path.join(c.workdir, "python", "pythonw.exe"))
-                                else "nao copiado (up copia de temp/gujian/qa_python ou do Python base)"))
+                                else "nao copiado (up copia de projects/gujian-1/work/qa_python ou do Python base)"))
     ss = steam_sessions()
     say("steam: %s" % (("sessoes %s" % ss) if ss else "nao esta rodando"))
     return 0

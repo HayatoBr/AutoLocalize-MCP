@@ -8,6 +8,10 @@
 
 ## Estado atual
 
+> **Workspace:** cada projeto guarda o trabalho em `projects/<slug>/work/`
+> (`bloodyspell/work/{raiz,x,ilspy}`; `gujian-1/work/` com `raiz/`). `temp/` só
+> tem pastas/arquivos de teste do MCP (`workspace`, `evidence`, `fake-*`, etc.);
+> `temp/gujian` não existe mais (conteúdo em `projects/gujian-1/work/`).
 **Bloody Spell:** pacote de offsets de 25/12/2026 (151 arquivos) aplicado em
 `C:\Program Files (x86)\Steam\steamapps\common\BloodySpell` (`applied 85554`,
 `failed 0`, `problems []`; `--verify-only`: `85554 unchanged`, `failed 0`) com a
@@ -158,7 +162,7 @@ remontado (mapa 610) e 23 rotulos novos (`assets-ui`, inclui
   `projectSlug`); o launcher `scripts/continue_batch.py` lê
   `projects/<slug>/continue.json`, recusa segundo lote vivo, limpa pausa/lock
   órfãos e roda o comando no console. No Gujian: `continue.json` chama
-  `temp/gujian/run_mt_hy_all.py`.
+  `projects/gujian-1/work/run_mt_hy_all.py`.
 - **Lock do HUD com PID reciclado (v0.39.1)**: `ensure_hud`/`ensureHud` (e o
   `prepare` do launcher) só aceitam o lock se o PID vivo ainda for um processo
   Python (`pid_is_python`/`pidIsPython`); PID reaproveitado por outro `.exe` é

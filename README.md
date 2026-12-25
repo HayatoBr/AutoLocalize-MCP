@@ -1042,7 +1042,7 @@ spawn vai para `<progress>.hud.log` em vez de sumir.
   (`command`, `title`, `cwd`; tokens `{python}`, `{root}`, `{slug}`, `{project}`),
   recusa iniciar um segundo lote vivo no mesmo projeto, limpa pausa/lock órfãos
   e roda o comando no console. Exemplo (Gujian): `command: ["{python}", "-X",
-  "utf8", "{root}/temp/gujian/run_mt_hy_all.py"]`.
+  "utf8", "{root}/projects/gujian-1/work/run_mt_hy_all.py"]`.
 - **Janela única**: lock `progress.json.hud.pid` com PID; o HUD remove o lock ao
 sair. Sem `tools/env`, cai para `pythonw` do PATH.
 - **Headless/diagnóstico**: `python scripts/progress_hud.py --progress-file <f>

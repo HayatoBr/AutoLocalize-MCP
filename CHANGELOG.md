@@ -6,6 +6,22 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**Pós-v0.40.0 (organização do workspace: trabalho de cada jogo em `projects/<slug>/work/`; 31 tools, 136 testes — 25/12/2026):**
+os arquivos de trabalho do Bloody Spell estavam em `temp/` (raiz) e em
+`temp/gujian/x` (pasta do Gujian 1), e o `temp/gujian` ficava fora de
+`projects/gujian-1`. Agora ficam em `projects/bloodyspell/work/` (`raiz/`: 1.259
+arquivos que estavam soltos em `temp/`; `x/`: 110 scripts/logs que estavam em
+`temp/gujian/x` + as pastas `uvb24`, `uvb_manifest_test`, `vpatch_check`,
+`zipcheck`, `l50test`; `ilspy/`: fonte decompilada) e `projects/gujian-1/work/`
+(conteúdo de `temp/gujian` + `raiz/` com 23 arquivos do Gujian que estavam em
+`temp/`). `temp/` fica só com pastas/arquivos de teste do MCP (`temp/workspace`,
+`temp/evidence`, `fake-*`, `p0-*`, `teste.zip`, `nsis_io_test*`, `vpatch_*`,
+`probe*.exe`, `syscall_test*`, `ui_obj.bin`, `styled-out.png`).
+`projects/gujian-1/continue.json`, 168 arquivos do Gujian (scripts/docs internos)
+e as menções a `temp/gujian` em README/STATUS/ROADMAP/CHANGELOG/scripts passaram
+a apontar para o novo caminho. Nenhum tool/parâmetro mudou; `work/` não é
+versionado.
+
 **Pós-v0.40.0 (falas de cena dos `level*`: `u32` original preservado + padding de espaço; 31 tools, 136 testes — 25/12/2026):**
 o `scripts/unity-scene-dialogs.py` gravava `u32 = len(tradução)` no início de cada
 fala (`u32 + UTF-8` em slot fixo) e enchia o resto do slot com NUL. O Unity lê o
@@ -163,13 +179,13 @@ também conhece `paused`). `createProject` e todo tracker com `projectSlug` cria
 (`command`, `title`, `cwd`; tokens `{python}`, `{root}`, `{slug}`, `{project}`),
 recusa segundo lote com PID vivo no mesmo projeto (só garante o HUD), limpa
 pausa/lock órfãos e roda o comando no console. No Gujian, `continue.json` chama o
-novo `temp/gujian/run_mt_hy_all.py` (loop sem bash, mesmos marcadores de log) e o
+novo `projects/gujian-1/work/run_mt_hy_all.py` (loop sem bash, mesmos marcadores de log) e o
 `.bat` foi gerado. Teste 112 novo (selftests Python, filho Node para o
 `resume`, `health paused`, `.bat` e launcher reais); `npm test` 112/112. A janela
 do HUD não foi vista visualmente pelo agente.
 
 **v0.38.0:** **HUD também em fluxo Python — `progress_tracker.py` abre a janela.**
-O lote em massa `hy-mt1.5` (`temp/gujian/mt_hy.py`) roda por script direto, sem
+O lote em massa `hy-mt1.5` (`projects/gujian-1/work/mt_hy.py`) roda por script direto, sem
 passar pelas tools do MCP, e por isso não abria o HUD (não havia
 `progress.json` nem `.hud.pid` no projeto). `scripts/progress_tracker.py` ganhou
 `ensure_hud(progress_path)` (espelho do `ensureHud` do JS, chamado no

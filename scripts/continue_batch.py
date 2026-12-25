@@ -5,7 +5,7 @@ Cada projeto descreve o próprio comando em `projects/<slug>/continue.json`:
 
     {
       "title": "MT hy-mt1.5 (todos os lotes)",
-      "command": ["{python}", "-X", "utf8", "{root}/temp/gujian/run_mt_hy_all.py"]
+      "command": ["{python}", "-X", "utf8", "{root}/projects/gujian-1/work/run_mt_hy_all.py"]
     }
 
 `command` pode ser lista (sem shell) ou string (shell). Tokens: `{python}`
