@@ -5,7 +5,8 @@ import crypto from "node:crypto";
 import zlib from "node:zlib";
 import { spawnSync } from "node:child_process";
 import { CONFIG, PROJECT_ROOT } from "./config.js";
-import { projectContext, initProject, selectProject, listProjectsDetailed, resolveNeedsReview, touchProject, writeProjectStatus, readCredits, registerStageTools, registerProjectTool } from "./project-manager.js";
+import { projectContext, initProject, selectProject, listProjectsDetailed, resolveNeedsReview, readNeedsReview, touchProject, writeProjectStatus, readCredits, registerStageTools, registerProjectTool } from "./project-manager.js";
+import { check, preflight } from "./preflight.js";
 import { loadQaLimits, reviewPairs } from "./textkit.js";
 import { auditTableSync } from "./tables.js";
 import { logEvent, CODES } from "./logger.js";
@@ -618,9 +619,8 @@ function buildStructuredPackage(ctx, values, opts = {}) {
 export function toolBuildOffsetPatch(projectSlug, opts = {}) {
   const dllExtraReports = [];
   const dllMetadataReports = [];
+  const dryRun = opts.dryRun === true;
   const ctx = projectContext(projectSlug ?? opts.project);
-  if (!ctx.legacy) registerStageTools(ctx.slug, "06_build");
-  const creditosOffsets = ctx.legacy ? { translator: "", tools: [] } : readCredits(ctx.slug);
   const meta = projectMeta(ctx);
   const buildDir = ctx.dirs.build;
   if (!fs.existsSync(buildDir)) throw new Error(`Sem 06_build para ${ctx.slug}: rode build_translation_patch antes.`);
@@ -630,6 +630,27 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
   const origAssets = opts.assetsOrig || path.join(buildDir, "_backup_jogo_original", dataDir, "resources.assets");
   const patchedAssets = opts.assetsPatched || path.join(buildDir, "patch", dataDir, "resources.assets");
   const outDir = path.join(buildDir, "offset_patch");
+  const manifestPreview = path.join(outDir, "patch_offsets.jsonl");
+  const preflightReport = preflight("build_offset_patch", [
+    check("projeto", true, ctx.legacy ? "modo legado (temp/workspace)" : ctx.slug),
+    check("06_build presente", true, buildDir),
+    check("assets original (backup)", fs.existsSync(origAssets), origAssets),
+    check("assets patchado", fs.existsSync(patchedAssets), patchedAssets),
+    check("saída planejada", true, manifestPreview),
+  ]);
+  if (dryRun) {
+    const tableAudit = auditTableSync(path.join(ctx.dirs.translated, "tables"), ctx.dirs.translationMemory);
+    const diverged = tableAudit.skipped ? 0 : tableAudit.diverged.length;
+    return {
+      ok: preflightReport.ok && diverged === 0, dryRun: true, slug: ctx.slug, preflight: preflightReport,
+      planned: { outDir, manifest: manifestPreview, origAssets, patchedAssets, dataDir, tableSyncDiverged: diverged },
+      message: `dry-run: pré-voo ${preflightReport.ok ? "ok" : "com pendências"}; patch de offsets seria gerado em ${manifestPreview}; nada foi escrito.`
+        + (diverged ? ` Atenção: ${diverged} divergência(s) memória x tabela XML.` : ""),
+      nextReminder: "Rode sem dryRun para gerar o patch de offsets; depois validate_patch(projectSlug, syncManifest: false).",
+    };
+  }
+  if (!ctx.legacy) registerStageTools(ctx.slug, "06_build");
+  const creditosOffsets = ctx.legacy ? { translator: "", tools: [] } : readCredits(ctx.slug);
   fs.mkdirSync(outDir, { recursive: true });
   // Antes de empacotar (v0.28.0): memória e tabela XML têm de contar a mesma
   // história — o build injeta o XML inteiro, nunca o texto que só vive na memória.
@@ -1539,7 +1560,7 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
     });
   }
   return {
-    ok: Boolean(report.entries), slug: ctx.slug,
+    ok: Boolean(report.entries), dryRun: false, slug: ctx.slug, preflight: preflightReport,
     manifest: manifestPath, leiaMe: path.join(outDir, "LEIA-ME_PTBR_offsets.txt"),
     applier: path.join(outDir, "aplicar_patch.py"), bat: path.join(outDir, "aplicar_patch.bat"),
     zip: zip || null, zipBytes, zipMd5,
@@ -1570,40 +1591,76 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
 }
 
 export function toolBuildPatch(workDir, outputPath, format = "auto", projectSlug, opts = {}) {
+  const dryRun = opts.dryRun === true;
   const ctx = projectContext(projectSlug);
-  if (!ctx.legacy) registerStageTools(ctx.slug, "06_build");
-  const creditos = ctx.legacy ? { translator: "", tools: [] } : readCredits(ctx.slug);
   const dir = workDir || ctx.dirs.translated;
   if (!fs.existsSync(dir)) throw new Error(`Pasta de trabalho nao encontrada: ${dir}`);
   let fmt = format;
   if (fmt === "auto") fmt = (outputPath || "").toLowerCase().endsWith(".pak") ? "pak" : "zip";
+  const meta = ctx.legacy ? {} : projectMeta(ctx);
   // Projeto real com tradução estruturada: manifesto + injecao nativa + árvore do jogo.
   // Com `workDir` explícito (fora de 03_translated do projeto) mantém o empacotamento
   // legado da pasta pedida (ex.: build de uma pasta avulsa em temp/).
   const workDirExplicito = Boolean(workDir) && path.resolve(workDir) !== path.resolve(ctx.dirs.translated);
-  if (!ctx.legacy && !workDirExplicito) {
+  const structuredPath = !ctx.legacy && !workDirExplicito;
+  const gameDir = meta.gameDir || CONFIG.gameDir || "";
+  const structuredPreview = structuredPath ? readStructuredTranslations(ctx) : [];
+  const hasTablesPreview = structuredPath && fs.existsSync(path.join(ctx.dirs.translated, "tables"));
+  const preflightReport = preflight("build_translation_patch", [
+    check("pasta de trabalho", true, dir),
+    check("formato", ["zip", "pak"].includes(fmt), fmt),
+    check("projeto", true, ctx.legacy ? "modo legado (temp/workspace)" : ctx.slug),
+    check("traduções para empacotar",
+      !structuredPath || structuredPreview.length > 0 || hasTablesPreview || opts.inject === true || opts.manifest === true,
+      structuredPath
+        ? `${structuredPreview.length} registro(s)${hasTablesPreview ? " + tables/*.xml" : ""}`
+        : `${fs.readdirSync(dir).length} arquivo(s) em ${dir}`),
+    check("gameDir", true, gameDir && fs.existsSync(gameDir)
+      ? gameDir : "ausente: injeção nativa será pulada (manifesto/árvore sem cópia do jogo)"),
+  ]);
+  const outPreview = outputPath || opts.out || (structuredPath
+    ? path.join(ctx.dirs.build, fmt === "pak" ? "mod_pt.pak" : `${ctx.slug || "patch"}_PTBR_patch.zip`)
+    : path.join(ctx.dirs.build, fmt === "pak" ? "mod_pt.pak" : "mod_pt.zip"));
+  if (dryRun) {
+    return {
+      ok: preflightReport.ok, dryRun: true, project: ctx.slug, preflight: preflightReport,
+      planned: {
+        workDir: dir, format: fmt, out: outPreview, structured: structuredPath,
+        records: structuredPreview.length, tablesXml: hasTablesPreview, inject: opts.inject !== false, gameDir,
+      },
+      message: `dry-run: pré-voo ${preflightReport.ok ? "ok" : "com pendências"}; ${fmt} seria gerado em ${outPreview}; nada foi gravado.`,
+      nextReminder: "Rode sem dryRun para gerar o build; depois build_offset_patch e validate_patch(syncManifest: false).",
+    };
+  }
+  if (!ctx.legacy) registerStageTools(ctx.slug, "06_build");
+  const creditos = ctx.legacy ? { translator: "", tools: [] } : readCredits(ctx.slug);
+  if (structuredPath) {
     // Patches declarativos (global -> engine -> projeto) antes de empacotar.
     const patched = applyPatches(ctx.slug);
     const structured = readStructuredTranslations(ctx);
     const hasTables = fs.existsSync(path.join(ctx.dirs.translated, "tables"));
     if (structured.length || hasTables || opts.inject === true || opts.manifest === true) {
-      return { ...buildStructuredPackage(ctx, structured, { ...opts, format: fmt, out: outputPath || opts.out }), patches: { applied: patched.applied, hits: patched.hits, stale: patched.stale } };
+      return {
+        ...buildStructuredPackage(ctx, structured, { ...opts, format: fmt, out: outputPath || opts.out }),
+        preflight: preflightReport,
+        patches: { applied: patched.applied, hits: patched.hits, stale: patched.stale },
+      };
     }
   }
   const out = outputPath || path.join(ctx.dirs.build, fmt === "pak" ? "mod_pt.pak" : "mod_pt.zip");
   fs.mkdirSync(path.dirname(out), { recursive: true });
   if (fmt === "pak") {
     const r = run(CONFIG.unrealPakTool, [`${dir}/*.*`, `-Create=${out}`], { timeout: 30*60*1000 });
-    if (!r.ok) return { ok: false, out, project: ctx.slug, message: `UnrealPakTool falhou ou ausente. Compacte ${dir} manualmente. Detalhe: ${(r.stderr||r.stdout).slice(0,1000)}` };
+    if (!r.ok) return { ok: false, out, project: ctx.slug, preflight: preflightReport, message: `UnrealPakTool falhou ou ausente. Compacte ${dir} manualmente. Detalhe: ${(r.stderr||r.stdout).slice(0,1000)}` };
     if (!ctx.legacy) writeProjectStatus(ctx.slug);
-    return { ok: true, out, project: ctx.slug, message: `Patch PAK gerado: ${out}` };
+    return { ok: true, dryRun: false, out, project: ctx.slug, preflight: preflightReport, message: `Patch PAK gerado: ${out}` };
   }
   let r;
   if (process.platform === "win32") r = run("powershell", ["-NoProfile","-Command", `Compress-Archive -Path '${dir}\\*' -DestinationPath '${out}' -Force`], { timeout: 10*60*1000 });
   else r = run("bash", ["-c", `cd '${dir}' && zip -r '${out}' .`], { timeout: 10*60*1000 });
   if (!r.ok) throw new Error(`Falha ao reempacotar: ${r.stderr||r.stdout}`);
   if (!ctx.legacy) writeProjectStatus(ctx.slug);
-  return { ok: true, out, project: ctx.slug, message: `Patch ZIP gerado: ${out}` };
+  return { ok: true, dryRun: false, out, project: ctx.slug, preflight: preflightReport, message: `Patch ZIP gerado: ${out}` };
 }
 
 // ---- Fontes: injeção de glifos PT-BR (patch_font) ----
@@ -1697,17 +1754,34 @@ export function toolPatchFont(input = {}) {
 export function toolResolveReview(input = {}) {
   const ctx = projectContext(input.projectSlug ?? input.project);
   if (ctx.legacy) throw new Error("resolve_review precisa de um projeto (projectSlug).");
-  const r = resolveNeedsReview(ctx.slug, {
+  const dryRun = input.dryRun === true;
+  const selector = {
     ids: input.ids, all: input.all === true, reason: input.reason, path: input.path, type: input.type, original: input.original,
-  });
-  logEvent(ctx.slug, {
-    stage: "05_review", severity: "info", code: "I_REVIEW_RESOLVED",
-    target: { file: ctx.dirs.needsReview },
-    message: `${r.removed ?? 0} item(ns) aprovado(s) removido(s) da fila · ${r.remaining ?? 0} restante(s)`,
-    auto_fixed: (r.removed || 0) > 0,
-  });
-  writeProjectStatus(ctx.slug);
-  return r;
+  };
+  const hasFilter = selector.all || (Array.isArray(selector.ids) && selector.ids.length > 0)
+    || Boolean(selector.reason || selector.path || selector.type || selector.original);
+  const before = readNeedsReview(ctx.slug);
+  const r = resolveNeedsReview(ctx.slug, selector, { dryRun });
+  const report = preflight("resolve_review", [
+    check("projeto", true, ctx.slug),
+    check("filtro informado", hasFilter, hasFilter ? "ids/all/reason/path/type/original" : "nenhum filtro: nada será removido (use all:true ou ids)"),
+    check("fila legível", true, `${before.items.length} item(ns) na fila · ${r.removed} casam`),
+  ]);
+  if (!dryRun) {
+    logEvent(ctx.slug, {
+      stage: "05_review", severity: "info", code: "I_REVIEW_RESOLVED",
+      target: { file: ctx.dirs.needsReview },
+      message: `${r.removed ?? 0} item(ns) aprovado(s) removido(s) da fila · ${r.remaining ?? 0} restante(s)`,
+      auto_fixed: (r.removed || 0) > 0,
+    });
+    writeProjectStatus(ctx.slug);
+  }
+  return {
+    ...r, dryRun, preflight: report, itemsBefore: before.items.length,
+    message: dryRun
+      ? `dry-run: ${r.removed} item(ns) seriam removidos; ${r.remaining} restantes; nada foi gravado.`
+      : `${r.removed} item(ns) removido(s) da fila; ${r.remaining} restante(s).`,
+  };
 }
 
 // ---- Tools de projeto (contam no total de 21) ----

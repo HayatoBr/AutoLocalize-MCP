@@ -6,6 +6,22 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.40.0 (dryRun/pré-voo + servidor não bloqueante; 31 tools, 135 testes):**
+as tools de escrita `promote_fix`, `resolve_review`, `build_translation_patch`,
+`build_offset_patch`, `build_nsis_installer` e `import_canva_texture` ganharam
+`dryRun: true` e `preflight` (checks padronizados via `src/preflight.js`) +
+`planned`; em dry-run nada é gravado (sem glossário/patch/QA/ROADMAP/build/
+ponteiro de textura) e nenhum evento/registro de ferramenta é criado.
+`resolveNeedsReview` aceita `{ dryRun: true }` e devolve `wouldRemove`/
+`wouldRemoveTotal`; `promote_fix` valida a regex do `normalizer_patch` antes de
+gravar. No servidor MCP, as tools longas (`extract_archive`, texturas, `locate_text_surfaces`,
+`plan_extraction`, `extraction_coverage`, `patch_font`, `build_translation_patch`,
+`build_offset_patch`, `build_nsis_installer`, `validate_patch`, `translate_video`,
+`visual_qa_capture`, `smoke_test_game`, `analyze_hardcoded_strings`) rodam via
+`runToolInWorker` em `worker_threads` (`src/worker-run.js` + `src/worker-entry.js`),
+então um `spawnSync` longo não trava o stdio do servidor; as funções síncronas
+exportadas continuam iguais. Teste 135 novo; `npm test` 135/135.
+
 **v0.40.0 (correções P0 de robustez; 31 tools, 134 testes):**
 `detect_engine` normaliza `\` para `/` (RPG Maker `www/data/system.json` no
 Windows), troca `has(".assets")` por extensão real (`*.assets.bak` deixa de ser

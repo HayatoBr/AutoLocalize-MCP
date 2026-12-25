@@ -62,7 +62,8 @@ export const TOOL_DESCRIPTIONS = {
 
   import_canva_texture:
     "Quando usar: importar textura redesenhada no Canva sobre a textura original. "
-    + "Obrigatórios: exportPath e originalTexturePath; opcionais: fit (liquid|stretch) e projectSlug. "
+    + "Obrigatórios: exportPath e originalTexturePath; opcionais: fit (liquid|stretch), projectSlug e dryRun "
+    + "(pré-voo mostra o destino sem gravar). "
     + "Armadilha: confira o acento inteiro e o respiro em volta do ícone antes de rebuild; com projectSlug "
     + "a saída vai para 04_textures/pt/.",
 
@@ -74,13 +75,14 @@ export const TOOL_DESCRIPTIONS = {
 
   build_translation_patch:
     "Quando usar: gerar a árvore 06_build/patch + build_manifest.json + MD5 (TextAsset, UITable, cenas). "
-    + "Opcionais: projectSlug, workDir, tablesDir, uiLang, sourceAssets, manifest, outputPath, format. "
+    + "Opcionais: projectSlug, workDir, tablesDir, uiLang, sourceAssets, manifest, outputPath, format e dryRun "
+    + "(pré-voo + plano sem gravar). "
     + "Armadilha: NÃO gera instalador NSIS e não valida sozinho — depois rode build_offset_patch e "
     + "validate_patch(syncManifest:false) (playbook build_e_release).",
 
   build_offset_patch:
     "Quando usar: gerar a entrega leve 06_build/offset_patch (diff byte-exato, applying_patch.py/bat). "
-    + "Opcionais: projectSlug, assetsOrig, assetsPatched. "
+    + "Opcionais: projectSlug, assetsOrig, assetsPatched e dryRun (pré-voo sem escrever offset_patch). "
     + "Armadilha: o applier confere o texto original e recusa instalação já patchada — restaure do "
     + "_backup_jogo_original se o MD5 não casar; depois valide com validate_patch(syncManifest:false) "
     + "e só crie o instalador após confirmação explícita do usuário.",
@@ -106,7 +108,7 @@ export const TOOL_DESCRIPTIONS = {
   build_nsis_installer:
     "Quando usar: gate final de release para gerar o .exe NSIS com créditos — só após confirmação explícita "
     + "do usuário de que a tradução está consolidada. Opcionais: projectSlug, mode (auto|patch|offset), "
-    + "version, translator, reviewer, extraTools, extractIcon, force. "
+    + "version, translator, reviewer, extraTools, extractIcon, force e dryRun (pré-voo do gate sem gerar .exe). "
     + "Armadilha: NUNCA chamar durante builds iterativos; bloqueia com erro aberto em logs/errors.jsonl "
     + "(force:true insiste) e é proibido rodar sem confirmação no chat (playbook build_e_release).",
 
@@ -124,7 +126,7 @@ export const TOOL_DESCRIPTIONS = {
 
   resolve_review:
     "Quando usar: limpar da fila 05_review/needs_review.json itens aprovados/corrigidos. "
-    + "Opcionais: projectSlug, ids, all, reason, path, type, original. "
+    + "Opcionais: projectSlug, ids, all, reason, path, type, original e dryRun (mostra o que sairia sem gravar). "
     + "Armadilha: aprovar sem corrigir o motivo real não resolve o QA; itens aprovados vão para "
     + "05_review/resolved.jsonl e não apagam o diário project_journal.",
 
@@ -151,7 +153,7 @@ export const TOOL_DESCRIPTIONS = {
   promote_fix:
     "Quando usar: para cada error/warning recorrente, promover a CAUSA a regra permanente. "
     + "Obrigatórios: fixType (glossary_alias | normalizer_patch | qa_rule | engine_adapter) e rule/reason; "
-    + "targetScope = global | engine | project. "
+    + "targetScope = global | engine | project; dryRun mostra arquivos/regra sem gravar. "
     + "Armadilha: promova a causa (normalizer/alias/qa_rule/adapter), nunca edite a string isolada; "
     + "rode apply_patches + review_translation de novo depois.",
 

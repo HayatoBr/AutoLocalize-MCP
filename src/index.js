@@ -6,6 +6,7 @@ import { z } from "zod";
 import fs from "node:fs";
 import { CONFIG, PROJECTS_ROOT } from "./config.js";
 import { TOOL_DESCRIPTIONS } from "./tool-catalog.js";
+import { runToolInWorker } from "./worker-run.js";
 import {
   toolExtractArchive,
   toolAnalyzeHardcodedStrings,
@@ -91,38 +92,35 @@ server.tool("project_journal", TOOL_DESCRIPTIONS.project_journal, {
 }, async (a) => asText(toolProjectJournal(a)));
 
 // ---- Texto/engine/extração (projectSlug opcional em todas) ----
-server.tool("extract_archive", TOOL_DESCRIPTIONS.extract_archive, { archivePath: z.string(), outputDir: z.string().optional(), projectSlug: z.string().optional() }, async ({ archivePath, outputDir, projectSlug }) => asText(toolExtractArchive(archivePath, outputDir, projectSlug)));
+server.tool("extract_archive", TOOL_DESCRIPTIONS.extract_archive, { archivePath: z.string(), outputDir: z.string().optional(), projectSlug: z.string().optional() }, async ({ archivePath, outputDir, projectSlug }) => asText(await runToolInWorker("tools.js", "toolExtractArchive", [archivePath, outputDir, projectSlug])));
 
 // ---- Texturas: pipeline interno (scripts/textures/ + ComfyUI em COMFYUI_DIR) ----
 server.tool("translate_texture", TOOL_DESCRIPTIONS.translate_texture, { source_image_path: z.string(), target_language: z.string().optional(), styleMode: z.enum(["auto", "ui_clean", "art_phrase", "art_title"]).optional(), projectSlug: z.string().optional() }, async ({ source_image_path, target_language, styleMode, projectSlug }) => {
-  const r = toolTranslateTexture(source_image_path, target_language || CONFIG.textureDefaultLanguage, projectSlug, styleMode || "auto");
-  return asText(r);
+  return asText(await runToolInWorker("textures.js", "toolTranslateTexture", [source_image_path, target_language || CONFIG.textureDefaultLanguage, projectSlug, styleMode || "auto"]));
 });
 server.tool("translate_textures_batch", TOOL_DESCRIPTIONS.translate_textures_batch, { manifestPath: z.string(), outputDir: z.string().optional(), language: z.string().optional(), limit: z.number().optional(), skipExisting: z.boolean().optional(), glossaryFirst: z.boolean().optional(), applyGlossary: z.boolean().optional(), styleMode: z.enum(["auto", "ui_clean", "art_phrase", "art_title"]).optional(), projectSlug: z.string().optional() }, async (a) => {
-  const r = await toolTranslateTexturesBatch(a.manifestPath, a.outputDir, { language: a.language || CONFIG.textureDefaultLanguage, limit: a.limit, skipExisting: a.skipExisting, glossaryFirst: a.glossaryFirst, applyGlossary: a.applyGlossary === true, styleMode: a.styleMode || "auto", projectSlug: a.projectSlug });
-  return asText(r);
+  return asText(await runToolInWorker("textures.js", "toolTranslateTexturesBatch", [a.manifestPath, a.outputDir, { language: a.language || CONFIG.textureDefaultLanguage, limit: a.limit, skipExisting: a.skipExisting, glossaryFirst: a.glossaryFirst, applyGlossary: a.applyGlossary === true, styleMode: a.styleMode || "auto", projectSlug: a.projectSlug }]));
 });
 server.tool("texture_glossary_build", TOOL_DESCRIPTIONS.texture_glossary_build, { manifestPath: z.string(), limit: z.number().optional(), apply: z.boolean().optional(), projectSlug: z.string().optional() }, async (a) => {
-  const r = await toolTextureGlossaryBuild(a.manifestPath, { limit: a.limit, apply: a.apply === true, projectSlug: a.projectSlug });
-  return asText(r);
+  return asText(await runToolInWorker("textures.js", "toolTextureGlossaryBuild", [a.manifestPath, { limit: a.limit, apply: a.apply === true, projectSlug: a.projectSlug }]));
 });
-server.tool("import_canva_texture", TOOL_DESCRIPTIONS.import_canva_texture, { exportPath: z.string(), originalTexturePath: z.string(), fit: z.string().optional(), projectSlug: z.string().optional() }, async ({ exportPath, originalTexturePath, fit, projectSlug }) => asText(toolImportCanvaTexture(exportPath, originalTexturePath, fit || "liquid", projectSlug)));
+server.tool("import_canva_texture", TOOL_DESCRIPTIONS.import_canva_texture, { exportPath: z.string(), originalTexturePath: z.string(), fit: z.string().optional(), projectSlug: z.string().optional(), dryRun: z.boolean().optional() }, async ({ exportPath, originalTexturePath, fit, projectSlug, dryRun }) => asText(await runToolInWorker("textures.js", "toolImportCanvaTexture", [exportPath, originalTexturePath, fit || "liquid", projectSlug, { dryRun: dryRun === true }])));
 
-server.tool("analyze_hardcoded_strings", TOOL_DESCRIPTIONS.analyze_hardcoded_strings, { exePath: z.string(), minLen: z.number().optional(), maxResults: z.number().optional() }, async ({ exePath, minLen, maxResults }) => asText(toolAnalyzeHardcodedStrings(exePath, minLen ?? 4, maxResults ?? 200)));
+server.tool("analyze_hardcoded_strings", TOOL_DESCRIPTIONS.analyze_hardcoded_strings, { exePath: z.string(), minLen: z.number().optional(), maxResults: z.number().optional() }, async ({ exePath, minLen, maxResults }) => asText(await runToolInWorker("tools.js", "toolAnalyzeHardcodedStrings", [exePath, minLen ?? 4, maxResults ?? 200])));
 server.tool("build_translation_patch", TOOL_DESCRIPTIONS.build_translation_patch, {
   workDir: z.string().optional(), outputPath: z.string().optional(), format: z.string().optional(), projectSlug: z.string().optional(),
   inject: z.boolean().optional(), tablesDir: z.string().optional(), uiLang: z.string().optional(),
-  sourceAssets: z.string().optional(), manifest: z.boolean().optional(),
-}, async (a) => asText(toolBuildPatch(a.workDir, a.outputPath, a.format || "auto", a.projectSlug, {
-  inject: a.inject, tablesDir: a.tablesDir, uiLang: a.uiLang, sourceAssets: a.sourceAssets, manifest: a.manifest,
-})));
+  sourceAssets: z.string().optional(), manifest: z.boolean().optional(), dryRun: z.boolean().optional(),
+}, async (a) => asText(await runToolInWorker("tools.js", "toolBuildPatch", [a.workDir, a.outputPath, a.format || "auto", a.projectSlug, {
+  inject: a.inject, tablesDir: a.tablesDir, uiLang: a.uiLang, sourceAssets: a.sourceAssets, manifest: a.manifest, dryRun: a.dryRun === true,
+}])));
 server.tool("build_offset_patch", TOOL_DESCRIPTIONS.build_offset_patch, {
   projectSlug: z.string().optional(),
   assetsOrig: z.string().optional(),
-  assetsPatched: z.string().optional(),
-}, async (a) => asText(toolBuildOffsetPatch(a.projectSlug, {
-  assetsOrig: a.assetsOrig, assetsPatched: a.assetsPatched,
-})));
+  assetsPatched: z.string().optional(), dryRun: z.boolean().optional(),
+}, async (a) => asText(await runToolInWorker("tools.js", "toolBuildOffsetPatch", [a.projectSlug, {
+  assetsOrig: a.assetsOrig, assetsPatched: a.assetsPatched, dryRun: a.dryRun === true,
+}])));
 // ---- 30ª tool: vídeo com legenda queimada (tarja opaca band / LaMa / ProPainter) ----
 server.tool("translate_video", TOOL_DESCRIPTIONS.translate_video, {
   videoPath: z.string(),
@@ -135,7 +133,7 @@ server.tool("translate_video", TOOL_DESCRIPTIONS.translate_video, {
   fontSize: z.number().optional(),
   reuseAss: z.string().optional(),
   dryRun: z.boolean().optional(),
-}, async (a) => asText(toolTranslateVideo(a)));
+}, async (a) => asText(await runToolInWorker("video.js", "toolTranslateVideo", [a])));
 // ---- 31ª tool: auditoria visual automática em segundo plano (visual_qa_capture) ----
 server.tool("visual_qa_capture", TOOL_DESCRIPTIONS.visual_qa_capture, {
   mode: z.enum(["folder", "window", "background", "rdp"]).optional(),
@@ -151,7 +149,7 @@ server.tool("visual_qa_capture", TOOL_DESCRIPTIONS.visual_qa_capture, {
   keys: z.array(z.string()).optional(),
   fallbackVision: z.boolean().optional(),
   dryRun: z.boolean().optional(),
-}, async (a) => asText(toolVisualQaCapture(a)));
+}, async (a) => asText(await runToolInWorker("visual-qa.js", "toolVisualQaCapture", [a])));
 // ---- Gate final de release: instalador NSIS (29ª tool) ----
 server.tool("build_nsis_installer", TOOL_DESCRIPTIONS.build_nsis_installer, {
   projectSlug: z.string().optional(),
@@ -164,17 +162,19 @@ server.tool("build_nsis_installer", TOOL_DESCRIPTIONS.build_nsis_installer, {
   extraTools: z.array(z.object({ name: z.string(), author: z.string().optional(), role: z.string().optional(), stage: z.string().optional() })).optional(),
   extractIcon: z.boolean().optional(),
   force: z.boolean().optional(),
-}, async (a) => asText(toolBuildNsisInstaller(a)));
-server.tool("plan_extraction", TOOL_DESCRIPTIONS.plan_extraction, { gameDir: z.string(), projectSlug: z.string().optional() }, async ({ gameDir, projectSlug }) => asText(toolPlanExtraction(gameDir, projectSlug)));
+  dryRun: z.boolean().optional(),
+}, async (a) => asText(await runToolInWorker("installer.js", "toolBuildNsisInstaller", [a])));
+server.tool("plan_extraction", TOOL_DESCRIPTIONS.plan_extraction, { gameDir: z.string(), projectSlug: z.string().optional() }, async ({ gameDir, projectSlug }) => asText(await runToolInWorker("extract-plan.js", "toolPlanExtraction", [gameDir, projectSlug])));
 server.tool("locate_text_surfaces", TOOL_DESCRIPTIONS.locate_text_surfaces, {
   gameDir: z.string(), projectSlug: z.string().optional(), uiLang: z.string().optional(),
   includeLevels: z.boolean().optional(), fast: z.boolean().optional(), only: z.array(z.string()).optional(),
-}, async (a) => asText(toolLocateTextSurfaces(a.gameDir, a.projectSlug, a)));
+}, async (a) => asText(await runToolInWorker("extract-plan.js", "toolLocateTextSurfaces", [a.gameDir, a.projectSlug, a])));
 server.tool("resolve_review", TOOL_DESCRIPTIONS.resolve_review, {
   projectSlug: z.string().optional(), ids: z.array(z.string()).optional(), all: z.boolean().optional(),
   reason: z.string().optional(), path: z.string().optional(), type: z.string().optional(), original: z.string().optional(),
+  dryRun: z.boolean().optional(),
 }, async (a) => asText(toolResolveReview(a)));
-server.tool("extraction_coverage", TOOL_DESCRIPTIONS.extraction_coverage, { gameDir: z.string(), jsonlPaths: z.array(z.string()).optional(), projectSlug: z.string().optional() }, async ({ gameDir, jsonlPaths, projectSlug }) => asText(toolExtractionCoverage(gameDir, jsonlPaths || [], projectSlug)));
+server.tool("extraction_coverage", TOOL_DESCRIPTIONS.extraction_coverage, { gameDir: z.string(), jsonlPaths: z.array(z.string()).optional(), projectSlug: z.string().optional() }, async ({ gameDir, jsonlPaths, projectSlug }) => asText(await runToolInWorker("extract-plan.js", "toolExtractionCoverage", [gameDir, jsonlPaths || [], projectSlug])));
 
 // ---- Patches declarativos + promoção de correções (v0.14.0) ----
 server.tool("apply_patches", TOOL_DESCRIPTIONS.apply_patches, { projectSlug: z.string().optional(), dryRun: z.boolean().optional() }, async (a) => asText(toolApplyPatches(a)));
@@ -189,7 +189,7 @@ server.tool("patch_font", TOOL_DESCRIPTIONS.patch_font, {
   rebuildAccents: z.boolean().optional(),
   allowResize: z.boolean().optional(),
   dryRun: z.boolean().optional(),
-}, async (a) => asText(toolPatchFont(a)));
+}, async (a) => asText(await runToolInWorker("tools.js", "toolPatchFont", [a])));
 server.tool("promote_fix", TOOL_DESCRIPTIONS.promote_fix, {
   projectSlug: z.string().optional(),
   fixType: z.enum(["glossary_alias", "normalizer_patch", "qa_rule", "engine_adapter"]),
@@ -198,6 +198,7 @@ server.tool("promote_fix", TOOL_DESCRIPTIONS.promote_fix, {
   rule: z.record(z.any()).optional(),
   reason: z.string().optional(),
   fixtureSample: z.any().optional(),
+  dryRun: z.boolean().optional(),
 }, async (a) => asText(toolPromoteFix(a)));
 
 // ---- P0 ----
@@ -206,10 +207,10 @@ server.tool("validate_patch", TOOL_DESCRIPTIONS.validate_patch, {
   workDir: z.string().optional(), strictAccents: z.boolean().optional(), projectSlug: z.string().optional(),
   auditBuild: z.boolean().optional(), fontDir: z.string().optional(), uiLang: z.string().optional(),
   syncManifest: z.boolean().optional(),
-}, async (a) => asText(toolValidatePatch(a.workDir, {
+}, async (a) => asText(await runToolInWorker("textkit.js", "toolValidatePatch", [a.workDir, {
   strictAccents: a.strictAccents, projectSlug: a.projectSlug, auditBuild: a.auditBuild, fontDir: a.fontDir, uiLang: a.uiLang,
   syncManifest: a.syncManifest === true,
-})));
+}])));
 server.tool("apply_glossary", TOOL_DESCRIPTIONS.apply_glossary, { text: z.string(), field: z.string().optional(), table: z.string().optional(), projectSlug: z.string().optional() }, async ({ text, field, table, projectSlug }) => asText(applyGlossary(text, undefined, { field, table, projectSlug })));
 const glossaryRecord = z.object({
   text: z.string().optional(), source: z.string().optional(), table: z.string().optional(),
@@ -272,7 +273,7 @@ server.tool("review_translation", TOOL_DESCRIPTIONS.review_translation, {
 server.tool("analyze_unknown_format", TOOL_DESCRIPTIONS.analyze_unknown_format, { filePath: z.string() }, async ({ filePath }) => asText(await toolAnalyzeUnknownFormat(filePath)));
 // ---- Guards do Gedonia (v0.3.0) ----
 server.tool("clean_map", TOOL_DESCRIPTIONS.clean_map, { map: z.record(z.string()) }, async ({ map }) => asText(cleanMap(map)));
-server.tool("smoke_test_game", TOOL_DESCRIPTIONS.smoke_test_game, { exePath: z.string(), company: z.string().optional(), product: z.string().optional(), timeoutSec: z.number().optional(), logDir: z.string().optional(), logFile: z.string().optional(), projectSlug: z.string().optional() }, async (a) => asText(toolSmokeTestGame(a.exePath, a)));
+server.tool("smoke_test_game", TOOL_DESCRIPTIONS.smoke_test_game, { exePath: z.string(), company: z.string().optional(), product: z.string().optional(), timeoutSec: z.number().optional(), logDir: z.string().optional(), logFile: z.string().optional(), projectSlug: z.string().optional() }, async (a) => asText(await runToolInWorker("smoke.js", "toolSmokeTestGame", [a.exePath, a])));
 
 const transport = new StdioServerTransport();
 await server.connect(transport);

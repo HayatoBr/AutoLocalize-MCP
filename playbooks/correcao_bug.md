@@ -12,10 +12,12 @@
    real (literal no DLL, slot de cena, fonte sem glifo, mapa do projeto).
 2. Se a causa for padrão/termo/QA/adaptador, use
    `promote_fix(projectSlug, fixType, targetScope, rule, reason)` — promova a
-   **causa**, não a string isolada.
+   **causa**, não a string isolada. `dryRun: true` mostra `preflight` + arquivos
+   planejados sem gravar em `core/`, `engines/`, glossário ou `ROADMAP.md`.
 3. Rode `apply_patches` e `review_translation` de novo. `review_translation` roda
    a cascata em dry-run por padrão; para gravar patch dentro do QA use
    `autoPatches: true` (o normal é rodar `apply_patches` antes).
+   `resolve_review(dryRun: true)` mostra quais itens sairiam da fila sem gravar.
 4. Rebuild + auditoria: `build_offset_patch(projectSlug)` ->
    `validate_patch(projectSlug, syncManifest: false)`. Se `fontCoverage`
    `partial`/`missing` ou `fontMetricDrift`, rode `patch_font(projectSlug)` e

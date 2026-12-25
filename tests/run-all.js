@@ -4476,6 +4476,93 @@ makeNsisFixture();
   ok("P0: apply_patches (id duplicado/JSONL inválido/idempotência), review sem gravar patch e textura pré-validada");
 }
 
-const TOTAL = 134;
+// 135. dryRun + pré-voo nas tools de escrita e executor em worker (servidor não bloqueia)
+{
+  const pm = await import("../src/project-manager.js");
+  const promote = await import("../src/promote.js");
+  const toolsMod = await import("../src/tools.js");
+  const inst = await import("../src/installer.js");
+  const tex = await import("../src/textures.js");
+  const { runToolInWorker } = await import("../src/worker-run.js");
+  const slug = `test-dryrun-${process.pid}`;
+  const dir = path.join(root, "projects", slug);
+  fs.rmSync(dir, { recursive: true, force: true });
+  const p = pm.createProject({ name: "DryRun", slug, engine: "unity", activate: false });
+  const glBefore = fs.readFileSync(p.paths.glossary, "utf8");
+
+  // promote_fix: dryRun mostra plano/pré-voo sem gravar; regex inválida falha antes
+  const pr = promote.toolPromoteFix({
+    projectSlug: slug, fixType: "glossary_alias", targetScope: "project",
+    rule: { source: "DryTerm", target: "DryTermo" }, dryRun: true,
+  });
+  assert(pr.ok && pr.dryRun === true && pr.preflight?.tool === "promote_fix" && pr.preflight.checks.length >= 3, JSON.stringify(pr).slice(0, 300));
+  assert(fs.readFileSync(p.paths.glossary, "utf8") === glBefore, "promote_fix dryRun gravou glossário");
+  assert.throws(() => promote.toolPromoteFix({
+    projectSlug: slug, fixType: "normalizer_patch", targetScope: "project",
+    rule: { match: { regex: "([a-z" } }, dryRun: true,
+  }), /regex inválida/i);
+
+  // resolve_review: dryRun conta itens sem limpar a fila; sem filtro é apontado no pré-voo
+  const needsFile = path.join(dir, "05_review", "needs_review.json");
+  fs.writeFileSync(needsFile, JSON.stringify({ updatedAt: "", items: [{ id: "dry1", type: "text", reason: "r", path: "p", original: "o" }] }, null, 1));
+  const needsBefore = fs.readFileSync(needsFile, "utf8");
+  const rr = toolsMod.toolResolveReview({ projectSlug: slug, all: true, dryRun: true });
+  assert(rr.dryRun && rr.removed === 1 && rr.wouldRemoveTotal === 1 && rr.preflight?.tool === "resolve_review", JSON.stringify(rr).slice(0, 300));
+  assert(fs.readFileSync(needsFile, "utf8") === needsBefore, "resolve_review dryRun limpou a fila");
+  const rrNoFilter = toolsMod.toolResolveReview({ projectSlug: slug, dryRun: true });
+  assert(rrNoFilter.preflight.failed.includes("filtro informado"), JSON.stringify(rrNoFilter.preflight));
+
+  // build_translation_patch / build_offset_patch / build_nsis_installer / import_canva_texture: dryRun sem efeitos
+  fs.mkdirSync(p.paths.translated, { recursive: true });
+  fs.writeFileSync(path.join(p.paths.translated, "a.jsonl"), JSON.stringify({ table: "T", id: "1", field: "f", translation: "Dry valor" }) + "\n");
+  const bp = toolsMod.toolBuildPatch(null, null, "zip", slug, { dryRun: true });
+  assert(bp.ok && bp.dryRun && bp.preflight?.tool === "build_translation_patch" && bp.planned?.out, JSON.stringify(bp).slice(0, 300));
+  assert(!fs.existsSync(path.join(p.paths.build, "build_manifest.json")), "build_translation_patch dryRun gravou build");
+  const op = toolsMod.toolBuildOffsetPatch(slug, { dryRun: true });
+  assert(op.dryRun && op.preflight?.tool === "build_offset_patch" && Array.isArray(op.preflight.checks), JSON.stringify(op).slice(0, 300));
+  assert(!fs.existsSync(path.join(p.paths.build, "offset_patch")), "build_offset_patch dryRun criou pasta");
+  const ns = inst.toolBuildNsisInstaller({ projectSlug: slug, version: "1.0", dryRun: true });
+  assert(ns.dryRun && ns.preflight?.tool === "build_nsis_installer" && ns.planned?.version === "1.0", JSON.stringify(ns).slice(0, 300));
+  const exp = path.join(dir, "01_extracted", "canva_export.png");
+  const orig = path.join(dir, "01_extracted", "orig.png");
+  fs.writeFileSync(exp, "PNG");
+  fs.writeFileSync(orig, "PNG");
+  const cv = tex.toolImportCanvaTexture(exp, orig, "liquid", slug, { dryRun: true });
+  assert(cv.dryRun && cv.preflight?.tool === "import_canva_texture" && cv.planned?.out.endsWith("_canva.png"), JSON.stringify(cv).slice(0, 300));
+  assert(!fs.existsSync(path.join(dir, "04_textures", "pt", "orig_canva.png")), "import_canva_texture dryRun gravou textura");
+
+  // Worker: executa tool fora da thread principal, propaga erro e cobre as tools longas no index
+  const fake = path.join(root, "temp", "fake-worker-unity");
+  fs.rmSync(fake, { recursive: true, force: true });
+  fs.mkdirSync(fake, { recursive: true });
+  fs.writeFileSync(path.join(fake, "globalgamemanagers"), "x");
+  fs.writeFileSync(path.join(fake, "UnityPlayer.dll"), "x");
+  const det = await runToolInWorker("engines.js", "toolDetectEngine", [fake]);
+  assert(det.engine === "unity", JSON.stringify(det).slice(0, 200));
+  await assert.rejects(() => runToolInWorker("tools.js", "toolExtractArchive", [path.join(root, "temp", "nao-existe-worker.zip")]), /nao encontrado/i);
+  const idx = fs.readFileSync(path.join(root, "src", "index.js"), "utf8");
+  const workers = [
+    ["tools.js", "toolExtractArchive"], ["tools.js", "toolBuildPatch"], ["tools.js", "toolBuildOffsetPatch"],
+    ["tools.js", "toolPatchFont"], ["tools.js", "toolAnalyzeHardcodedStrings"],
+    ["extract-plan.js", "toolPlanExtraction"], ["extract-plan.js", "toolLocateTextSurfaces"],
+    ["extract-plan.js", "toolExtractionCoverage"], ["video.js", "toolTranslateVideo"],
+    ["visual-qa.js", "toolVisualQaCapture"], ["installer.js", "toolBuildNsisInstaller"],
+    ["textures.js", "toolTranslateTexture"], ["textures.js", "toolTranslateTexturesBatch"],
+    ["textures.js", "toolTextureGlossaryBuild"], ["textures.js", "toolImportCanvaTexture"],
+    ["textkit.js", "toolValidatePatch"], ["smoke.js", "toolSmokeTestGame"],
+  ];
+  for (const [mod, fn] of workers) {
+    assert(idx.includes(`runToolInWorker("${mod}", "${fn}"`), `index sem worker não bloqueante: ${fn}`);
+  }
+  for (const schemaKey of ["promote_fix", "resolve_review", "build_translation_patch", "build_offset_patch", "build_nsis_installer", "import_canva_texture"]) {
+    const bloco = idx.slice(idx.indexOf(`"${schemaKey}"`), idx.indexOf(`"${schemaKey}"`) + 900);
+    assert(bloco.includes("dryRun: z.boolean().optional()"), `schema de ${schemaKey} sem dryRun`);
+  }
+  fs.rmSync(fake, { recursive: true, force: true });
+  fs.rmSync(dir, { recursive: true, force: true });
+  ok("dryRun/pré-voo nas 6 tools de escrita e execução em worker sem bloquear o servidor");
+}
+
+const TOTAL = 135;
 assert.strictEqual(pass, TOTAL, `esperava ${TOTAL} testes, rodei ${pass}`);
 console.log(`\n${pass}/${TOTAL} testes passaram.`);

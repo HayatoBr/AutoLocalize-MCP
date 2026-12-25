@@ -817,10 +817,11 @@ export function migrateFromLegacy(slugOrName) {
  * selector: array de ids, ou {ids, reason, path, type, original, all:true}.
  * Remove os aprovados e registra em 05_review/resolved.jsonl (histórico auditável).
  */
-export function resolveNeedsReview(slugOrName, selector = {}) {
+export function resolveNeedsReview(slugOrName, selector = {}, options = {}) {
   const p = ensureProjectDirs(slugOrName);
   const doc = readNeedsReview(p.slug);
   const opts = Array.isArray(selector) ? { ids: selector } : (selector || {});
+  const dryRun = options.dryRun === true || opts.dryRun === true;
   const ids = new Set((opts.ids || []).map(String));
   const match = (item) => {
     if (!item) return false;
@@ -837,13 +838,16 @@ export function resolveNeedsReview(slugOrName, selector = {}) {
   };
   const removed = doc.items.filter(match);
   const kept = doc.items.filter((i) => !match(i));
-  if (removed.length) {
+  if (removed.length && !dryRun) {
     const ts = nowIso();
     fs.appendFileSync(p.needsReview.replace(/needs_review\.json$/, "resolved.jsonl"),
       removed.map((i) => JSON.stringify({ resolvedAt: ts, ...i })).join("\n") + "\n", "utf8");
     fs.writeFileSync(p.needsReview, JSON.stringify({ updatedAt: ts, items: kept }, null, 1), "utf8");
   }
-  return { ok: true, slug: p.slug, removed: removed.length, remaining: kept.length, path: p.needsReview };
+  return {
+    ok: true, dryRun, slug: p.slug, removed: removed.length, remaining: kept.length, path: p.needsReview,
+    ...(dryRun ? { wouldRemove: removed.slice(0, 100), wouldRemoveTotal: removed.length } : { resolvedIds: removed.slice(0, 100).map((i) => i.id) }),
+  };
 }
 
 /** Fila unificada de revisão (strings reprovadas + texturas barradas no gate). */

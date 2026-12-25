@@ -1,6 +1,6 @@
 # AutoLocalize-MCP — STATUS
 
-**Versão:** 0.40.0 · **Tools MCP:** 31 · **Testes:** 134/134 (`npm test`, sem GPU)
+**Versão:** 0.40.0 · **Tools MCP:** 31 · **Testes:** 135/135 (`npm test`, sem GPU)
 
 > Histórico detalhado por versão/validação: `CHANGELOG.md`.
 > Capacidades vigentes: `core/CAPABILITIES.md` + `engines/<engine>/CAPABILITIES.md`.
@@ -61,6 +61,16 @@ rótulos novos (`assets-ui`, inclui `sharedassets24.assets`). Open: nenhum.
   por padrão (`autoPatches:true` grava); `texture_glossary_build` pré-valida
   manifesto/scripts/workflow com `toolTextureGlossaryValidate` (export deixou de
   ser órfão). 31 tools e v0.40.0 mantidas.
+- **Pré-voo/dryRun e execução não bloqueante (teste 135):** `promote_fix`,
+  `resolve_review`, `build_translation_patch`, `build_offset_patch`,
+  `build_nsis_installer` e `import_canva_texture` aceitam `dryRun` e devolvem
+  `preflight` (lista de checks, `failed`) + `planned` sem gravar arquivos nem
+  registrar ferramentas/logs; `normalizer_patch` valida regex antes de gravar.
+  No servidor MCP, as tools longas (extração, texturas, vídeo, QA visual,
+  fontes, build/instalador, validate_patch, smoke, locate/coverage) rodam em
+  `worker_threads` (`src/worker-run.js` + `src/worker-entry.js`): o `spawnSync`
+  fica preso no worker e o stdio do servidor não bloqueia. As funções síncronas
+  exportadas continuam iguais para testes/chamadas diretas.
 - **Resolução do projeto**: `projectSlug` da chamada → `AUTOLOCALIZE_PROJECT` →
   `projects/_active.json` → legado `temp/workspace`/`temp/translated`.
 - **Código versionado** (`core/`, `engines/<engine>/`, `scripts/`, `src/`) guarda

@@ -22,7 +22,8 @@ textura candidata). Ignore mapas 4K e partículas/chamas sobre preto.
    barrados no gate ficam em `05_review/needs_review.json` (`type: "texture"`).
 4. Só depois refaça o build (`build_offset_patch` + `validate_patch`).
 5. Redesenho no Canva entra por `import_canva_texture(exportPath,
-   originalTexturePath, fit, projectSlug)`.
+   originalTexturePath, fit, projectSlug)`; `dryRun: true` mostra `preflight` e
+   o destino em `04_textures/pt/` sem gravar o PNG.
 
 ## Pipeline e inpainting
 

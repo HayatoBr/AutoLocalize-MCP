@@ -18,6 +18,7 @@ import { projectContext, readProject, writeProjectStatus } from "./project-manag
 import { logEvent, CODES } from "./logger.js";
 import { countPatchHits, loadPatchRules } from "./patcher.js";
 import { normalizeGlossaryEntry } from "./translation-guide.js";
+import { check, preflight } from "./preflight.js";
 
 export const FIX_TYPES = ["glossary_alias", "normalizer_patch", "qa_rule", "engine_adapter"];
 export const TARGET_SCOPES = ["global", "engine", "project"];
@@ -79,7 +80,8 @@ function layerTargets(scope, engine, ctx) {
 }
 
 /** Mescla um termo (e aliases) no glossário, sem duplicar `source`. */
-export function mergeGlossaryAlias(file, rule = {}) {
+export function mergeGlossaryAlias(file, rule = {}, options = {}) {
+  const dryRun = options.dryRun === true;
   const source = String(rule.source || rule.term || "").trim();
   if (!source) throw new Error("glossary_alias precisa de `rule.source`.");
   const doc = readJson(file, { meta: { status: "approved" }, entries: [] });
@@ -106,11 +108,13 @@ export function mergeGlossaryAlias(file, rule = {}) {
     entries.push(normalized);
     merged = normalized;
   }
-  writeJson(file, {
-    meta: { ...(Array.isArray(doc) ? {} : doc.meta || {}), status: "approved", updatedAt: nowIso() },
-    entries,
-  });
-  return { file, entry: merged, updated: idx >= 0, entries: entries.length };
+  if (!dryRun) {
+    writeJson(file, {
+      meta: { ...(Array.isArray(doc) ? {} : doc.meta || {}), status: "approved", updatedAt: nowIso() },
+      entries,
+    });
+  }
+  return { file, entry: merged, updated: idx >= 0, wouldCreate: idx < 0, entries: entries.length, dryRun };
 }
 
 function appendAdapterToRoadmap(entry) {
@@ -143,17 +147,30 @@ export function toolPromoteFix(input = {}) {
   const engine = resolveEngine(input, meta);
   const rule = input.rule && typeof input.rule === "object" ? input.rule : {};
   const reason = String(input.reason || "").trim();
+  const dryRun = input.dryRun === true;
   const targets = layerTargets(scope, engine, ctx);
   const files = [];
   let saved = null;
+  const checks = [
+    check("projeto", !ctx.legacy && Boolean(ctx.slug), ctx.slug || "sem projeto"),
+    check("fixType", FIX_TYPES.includes(fixType), fixType),
+    check("targetScope", TARGET_SCOPES.includes(scope), scope),
+    check("rule informada", Object.keys(rule).length > 0, `${Object.keys(rule).length} campo(s)`),
+  ];
+  if (scope === "global" || scope === "engine") {
+    checks.push(check("altera arquivos versionados do MCP", true, scope === "global" ? "core/" : `engines/${engine}/`));
+  }
 
   if (fixType === "glossary_alias") {
     if (!targets.glossary) throw new Error("targetScope=engine não tem camada de glossário: use global ou project.");
-    saved = mergeGlossaryAlias(targets.glossary, rule);
+    if (!String(rule.source || rule.term || "").trim()) throw new Error("glossary_alias precisa de `rule.source`.");
+    saved = mergeGlossaryAlias(targets.glossary, rule, { dryRun });
     files.push(saved.file);
   } else if (fixType === "normalizer_patch") {
     const match = rule.match && typeof rule.match === "object" ? rule.match : null;
     if (!match || !match.regex) throw new Error("normalizer_patch precisa de `rule.match.regex`.");
+    try { new RegExp(String(match.regex), String(match.flags || "")); }
+    catch (e) { throw new Error(`normalizer_patch com regex inválida: ${e.message}`); }
     const prunedMatch = { ...match };
     const prefix = scope === "global" ? "GLOBAL_P" : scope === "engine" ? "ENGINE_P" : "P";
     const id = String(rule.id || nextRuleId(targets.patches, prefix));
@@ -163,12 +180,16 @@ export function toolPromoteFix(input = {}) {
       expected_hits: 0, reason, created_at: nowIso(),
     };
     draft.expected_hits = Number(rule.expected_hits ?? countPatchHits(ctx.slug, draft) ?? 0);
-    appendJsonl(targets.patches, draft);
-    files.push(targets.patches);
-    // Confere imediatamente o que está gravado (a cascata inteira).
-    const after = loadPatchRules(ctx.slug, { engine }).rules.filter((r) => r.id === id && r.file === targets.patches);
     const actual = countPatchHits(ctx.slug, draft);
-    saved = { ...draft, actual_hits: actual, registered: after.length };
+    files.push(targets.patches);
+    if (!dryRun) {
+      appendJsonl(targets.patches, draft);
+      // Confere imediatamente o que está gravado (a cascata inteira).
+      const after = loadPatchRules(ctx.slug, { engine }).rules.filter((r) => r.id === id && r.file === targets.patches);
+      saved = { ...draft, actual_hits: actual, registered: after.length };
+    } else {
+      saved = { ...draft, actual_hits: actual, registered: 0, dryRun: true };
+    }
   } else if (fixType === "qa_rule") {
     if (!rule.checkType && !rule.pattern) throw new Error("qa_rule precisa de `rule.checkType` e/ou `rule.pattern`.");
     const doc = readJson(targets.qaRules, { meta: { kind: "qa-rules" }, rules: [] });
@@ -186,10 +207,12 @@ export function toolPromoteFix(input = {}) {
     };
     const idx = rules.findIndex((r) => r?.id === id);
     if (idx >= 0) rules[idx] = entry; else rules.push(entry);
-    writeJson(targets.qaRules, {
-      meta: { kind: "qa-rules", ...(Array.isArray(doc) ? {} : doc.meta || {}), updatedAt: nowIso() },
-      rules,
-    });
+    if (!dryRun) {
+      writeJson(targets.qaRules, {
+        meta: { kind: "qa-rules", ...(Array.isArray(doc) ? {} : doc.meta || {}), updatedAt: nowIso() },
+        rules,
+      });
+    }
     files.push(targets.qaRules);
     saved = entry;
   } else {
@@ -197,18 +220,29 @@ export function toolPromoteFix(input = {}) {
     let fixture = "";
     if (input.fixtureSample !== undefined && input.fixtureSample !== null) {
       const dir = path.join(FIXTURES, engine);
-      fs.mkdirSync(dir, { recursive: true });
       fixture = path.join(dir, `${id}.json`);
-      writeJson(fixture, {
-        engine, project: ctx.slug, fixId: id, reason,
-        rule, sample: input.fixtureSample, createdAt: nowIso(),
-      });
+      if (!dryRun) {
+        fs.mkdirSync(dir, { recursive: true });
+        writeJson(fixture, {
+          engine, project: ctx.slug, fixId: id, reason,
+          rule, sample: input.fixtureSample, createdAt: nowIso(),
+        });
+      }
       files.push(fixture);
     }
     const adapter = { id, engine, project: ctx.slug, reason, rule, fixture };
-    appendAdapterToRoadmap(adapter);
+    if (!dryRun) appendAdapterToRoadmap(adapter);
     files.push(path.join(PROJECT_ROOT, "ROADMAP.md"));
     saved = adapter;
+  }
+
+  const report = preflight("promote_fix", checks);
+  if (dryRun) {
+    return {
+      ok: report.ok, dryRun: true, project: ctx.slug, fixType, targetScope: scope, engine,
+      rule: saved, files, plannedFiles: files, preflight: report,
+      message: `dry-run: ${fixType} seria promovido para ${scope}${scope === "engine" ? `/${engine}` : ""}; nada foi gravado.`,
+    };
   }
 
   const event = logEvent(ctx.slug, {
@@ -225,8 +259,8 @@ export function toolPromoteFix(input = {}) {
   writeProjectStatus(ctx.slug);
 
   return {
-    ok: true, project: ctx.slug, fixType, targetScope: scope, engine,
-    rule: saved, files, event,
+    ok: true, dryRun: false, project: ctx.slug, fixType, targetScope: scope, engine,
+    rule: saved, files, event, preflight: report,
     message: `${fixType} promovido para ${scope}${scope === "engine" ? `/${engine}` : ""}.`,
   };
 }

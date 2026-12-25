@@ -5,7 +5,29 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.40.0 · 31 tools · 134/134 testes**.
+> Atual: **v0.40.0 · 31 tools · 135/135 testes**.
+
+## ✅ Pré-voo/dryRun e execução não bloqueante (v0.40.0, 31 tools, 135 testes)
+
+**Mudança:** as tools de escrita `promote_fix`, `resolve_review`,
+`build_translation_patch`, `build_offset_patch`, `build_nsis_installer` e
+`import_canva_texture` aceitam `dryRun: true` e devolvem `preflight` (checks
+padronizados em `src/preflight.js`) + `planned`, sem gravar arquivos, eventos ou
+registrar ferramentas. `resolve_needs_review` internamente usa `resolveNeedsReview`,
+que ganhou `options.dryRun` e devolve `wouldRemove`/`wouldRemoveTotal` quando
+simula. `promote_fix` valida a regex do `normalizer_patch` antes de gravar.
+As tools longas no servidor MCP passam por `runToolInWorker`
+(`src/worker-run.js` + `src/worker-entry.js`): a função roda numa
+`worker_threads.Worker` e o `spawnSync` não bloqueia o event loop nem o stdio;
+erros são propagados com a mesma mensagem.
+
+**Verificado:** `npm test` 135/135 (teste 135 cobre dryRun das 6 tools, propagação
+de erro do worker e lista de tools longas ligadas ao worker no `index.js`).
+Nenhum arquivo em `projects/` foi alterado; 31 tools e v0.40.0 mantidas.
+
+**Próximo passo:** converter os `spawnSync` internos em `spawn` assíncrono com
+progresso MCP (notificações) para lotes muito longos; `dryRun` nas demais tools
+(`translate_texture(s_batch)`, `translate_video`, `patch_font` já têm).
 
 ## ✅ Correções P0 de robustez (v0.40.0, 31 tools, 134 testes)
 

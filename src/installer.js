@@ -16,6 +16,7 @@ import { spawnSync } from "node:child_process";
 import { CONFIG, PROJECT_ROOT } from "./config.js";
 import { projectContext, readCredits, registerProjectTool, registerStageTools, writeProjectStatus } from "./project-manager.js";
 import { logEvent, readEvents, openIssues, CODES } from "./logger.js";
+import { check, preflight } from "./preflight.js";
 
 function pickPython() {
   for (const p of [
@@ -36,19 +37,43 @@ function parseJsonOutput(stdout) {
 }
 
 export function toolBuildNsisInstaller(opts = {}) {
+  const dryRun = opts.dryRun === true;
   const ctx = projectContext(opts.projectSlug ?? opts.project);
+  const script = path.join(PROJECT_ROOT, "scripts", "build-nsis-installer.py");
   // Falhas do próprio instalador não bloqueiam a próxima tentativa: o gate olha
   // erros de tradução/QA (`E_INSTALLER_BUILD_FAILED` é diagnóstico do .exe).
   const aberto = openIssues(readEvents(ctx.slug)).filter((e) => e.code !== CODES.INSTALLER_BUILD_FAILED);
+  const versao = String(opts.version || "1.0");
+  const modo = String(opts.mode || "auto");
+  const preflightReport = preflight("build_nsis_installer", [
+    check("projeto", Boolean(ctx.slug), ctx.slug || "sem projeto"),
+    check("sem erro aberto (ou force:true)", aberto.length === 0 || opts.force === true,
+      aberto.length ? `${aberto.length} erro(s) aberto(s)${opts.force === true ? " (force:true ignora)" : ""}` : "0 erros abertos"),
+    check("modo", ["auto", "patch", "offset"].includes(modo), modo),
+    check("versão", /^\d+(\.\d+){0,3}$/.test(versao), versao),
+    check("script NSIS", fs.existsSync(script), script),
+    check("sourceDir", !opts.sourceDir || fs.existsSync(opts.sourceDir), opts.sourceDir || "detectado pelo script (06_build)"),
+  ]);
   if (aberto.length > 0 && opts.force !== true) {
     return {
-      ok: false,
-      blocked: true,
+      ok: false, dryRun, blocked: true, preflight: preflightReport,
       project: ctx.slug,
       openIssues: aberto.map((e) => ({ code: e.code, message: e.message, target: e.target, suggested_action: e.suggested_action })),
       message: `Instalador não gerado: ${aberto.length} erro(s) aberto(s) em logs/errors.jsonl. `
         + "Corrija (ou marque auto_fixed) antes do release; para empacotar mesmo assim, repita com force: true.",
       nextReminder: "Resolva os erros abertos em logs/errors.jsonl (ou justifique force:true) e rode validate_patch antes do release.",
+    };
+  }
+  if (dryRun) {
+    return {
+      ok: preflightReport.ok, dryRun: true, blocked: false, project: ctx.slug, preflight: preflightReport,
+      planned: {
+        mode: modo, version: versao, script, outputDir: opts.outputDir || "(06_build, definido pelo script)",
+        sourceDir: opts.sourceDir || "(detectado pelo script)", openIssues: aberto.length,
+        force: opts.force === true,
+      },
+      message: `dry-run: pré-voo ${preflightReport.ok ? "ok" : "com pendências"}; instalador NSIS NÃO foi gerado.`,
+      nextReminder: "Confirme com o usuário e rode sem dryRun para gerar o .exe; builds iterativos continuam sem instalador.",
     };
   }
 
@@ -58,7 +83,6 @@ export function toolBuildNsisInstaller(opts = {}) {
   }
   const credits = readCredits(ctx.slug);
 
-  const script = path.join(PROJECT_ROOT, "scripts", "build-nsis-installer.py");
   const args = [script, "--project-slug", ctx.slug, "--json"];
   if (opts.mode) args.push("--mode", String(opts.mode));
   if (opts.sourceDir) args.push("--source-dir", String(opts.sourceDir));
@@ -90,7 +114,7 @@ export function toolBuildNsisInstaller(opts = {}) {
       suggested_action: "Rodar scripts/setup_nsis.py --json (makensis) e conferir o log do makensis.",
     });
     writeProjectStatus(ctx.slug);
-    return { ...report, ok: false, project: ctx.slug };
+    return { ...report, ok: false, dryRun: false, project: ctx.slug, preflight: preflightReport };
   }
 
   logEvent(ctx.slug, {
@@ -103,7 +127,9 @@ export function toolBuildNsisInstaller(opts = {}) {
   const status = writeProjectStatus(ctx.slug);
   return {
     ...report,
+    dryRun: false,
     project: ctx.slug,
+    preflight: preflightReport,
     credits: report.credits || credits,
     toolsCount: (report.credits?.tools || credits.tools || []).length,
     statusPath: status.statusPath,

@@ -22,6 +22,7 @@ import { buildGlossaryPrompt, buildGlossaryCandidates } from "./translation-guid
 import { projectContext, addNeedsReview, touchProject, writeProjectStatus, projectSummary, PROJECTS_DIR, readActiveSlug, registerStageTools } from "./project-manager.js";
 import { assessTextUiSurfaces } from "./extract-plan.js";
 import { createProgressTracker, progressSummary } from "./progress-tracker.js";
+import { check, preflight } from "./preflight.js";
 
 const TEX_DIR = path.join(PROJECT_ROOT, "scripts", "textures");
 const STYLE_MODES = ["auto", "ui_clean", "art_phrase", "art_title"];
@@ -323,19 +324,37 @@ export async function toolTranslateTexturesBatch(manifestPath, outputDir, opts =
 }
 
 /** import_canva_texture interno: converte export do Canva em asset (PIL, sem projeto externo). */
-export function toolImportCanvaTexture(exportPath, originalTexturePath, fit = "liquid", projectSlug) {
+export function toolImportCanvaTexture(exportPath, originalTexturePath, fit = "liquid", projectSlug, opts = {}) {
+  const dryRun = opts.dryRun === true;
   if (!exportPath || !fs.existsSync(exportPath)) throw new Error(`Export não encontrado: ${exportPath}`);
   if (!originalTexturePath || !fs.existsSync(originalTexturePath)) {
     throw new Error(`Textura original não encontrada: ${originalTexturePath}`);
   }
   if (!["liquid", "stretch"].includes(fit)) throw new Error(`fit deve ser "liquid" ou "stretch" (veio ${fit}).`);
   const ctx = projectContext(projectSlug);
+  const ext = path.extname(originalTexturePath) || ".png";
   let outPath = "";
-  if (!ctx.legacy) {
-    fs.mkdirSync(ctx.dirs.pt, { recursive: true });
-    const ext = path.extname(originalTexturePath) || ".png";
-    outPath = path.join(ctx.dirs.pt, path.basename(originalTexturePath, ext) + "_canva" + ext);
+  if (!ctx.legacy) outPath = path.join(ctx.dirs.pt, path.basename(originalTexturePath, ext) + "_canva" + ext);
+  const expBytes = fs.statSync(exportPath).size;
+  const origBytes = fs.statSync(originalTexturePath).size;
+  const target = outPath || originalTexturePath.replace(/(\.[^.]+)$/, "_canva$1");
+  const supported = [".png", ".tga", ".dds"].includes(ext.toLowerCase());
+  const preflightReport = preflight("import_canva_texture", [
+    check("export (Canva)", expBytes > 0, `${exportPath} (${expBytes} bytes)`),
+    check("textura original", origBytes > 0, `${originalTexturePath} (${origBytes} bytes)`),
+    check("fit", true, fit),
+    check("extensão suportada", supported, ext),
+    check("projeto", true, ctx.legacy ? "modo legado" : ctx.slug),
+  ]);
+  if (dryRun) {
+    return {
+      ok: preflightReport.ok, dryRun: true, project: ctx.slug, preflight: preflightReport,
+      planned: { out: target, fit, from: exportPath, original: originalTexturePath },
+      message: `dry-run: textura seria gravada em ${target}; nada foi gravado.`,
+      nextReminder: "Rode sem dryRun para gravar o PNG em 04_textures/pt e conferir contra o original.",
+    };
   }
+  if (!ctx.legacy) fs.mkdirSync(ctx.dirs.pt, { recursive: true });
   const r = runPython(["-c",
     "import sys,json;from PIL import Image;"
     + "exp=Image.open(sys.argv[1]).convert('RGBA');orig=Image.open(sys.argv[2]).convert('RGBA');"
@@ -353,7 +372,7 @@ export function toolImportCanvaTexture(exportPath, originalTexturePath, fit = "l
         touchProject(ctx.slug);
         writeProjectStatus(ctx.slug);
       }
-      return { ok: true, project: ctx.slug, ...parsed, via: "scripts/textures (PIL interno)" };
+      return { ok: true, dryRun: false, project: ctx.slug, ...parsed, preflight: preflightReport, via: "scripts/textures (PIL interno)" };
     }
     throw new Error(parsed.message || out.slice(-500));
   } catch (e) {

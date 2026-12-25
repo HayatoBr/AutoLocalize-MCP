@@ -40,6 +40,13 @@ Leia `AGENTS.md` e o `projects/<slug>/RESUMO.md` antes de começar.
 - Rebuild iterativo com instalador: durante a tradução a saída é
   `06_build/patch` ou `06_build/offset_patch`.
 
+## Pré-voo e dryRun
+
+Antes de build/release, rode `dryRun: true` em `build_translation_patch`,
+`build_offset_patch` e `build_nsis_installer`: a resposta traz `preflight`
+(checks) e `planned` sem gravar nada. No servidor MCP essas tools rodam em
+worker thread (`src/worker-run.js`), então o stdio não bloqueia.
+
 ## Smoke (opcional, só com pedido)
 
 `smoke_test_game(exePath, logDir?, logFile?, projectSlug?)` sobe o jogo, lê
