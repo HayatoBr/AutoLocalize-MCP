@@ -22,9 +22,13 @@ no build e no jogo: `resources.assets` `7356aeb004f1a22c9bdbecf2596a122d`,
 `3b3ce61a0db1f49227866079d7e76036` (remount do `#US` restrito a operandos
 `ldstr`; `RemoveRange` e os streams de metadados intactos). Zip do pacote
 `06_build/bloodyspell_PTBR_offsets.zip` MD5 `8c2e58c614499ab7e75a85918483de17`.
-Instalador NSIS `06_build/installer/bloodyspell_PTBR_setup.exe` (151 `.pat`, MD5
-`830d8850d37ccf52cbe3cf1a6bd8a2c9`) é do build de 24/12 e não foi recompilado
-(não contém a correção do DLL). Heap `#US` remontado (mapa 610) e 23 rótulos
+Instalador NSIS `06_build/installer/bloodyspell_PTBR_setup.exe` recompilado em
+25/12 (151 `.pat`, 25.662.761 B, `ok:true`, MD5
+`93aa647ebdf848ceb142bb3fb84a89a5`; cópia em `06_build/release/`) já contém a
+correção do DLL (`Assembly-CSharp.dll` `3b3ce61a0db1f49227866079d7e76036`); o
+`.pat` do DLL e os 4 `.assets` principais aplicados ao pristino em pasta temp
+reproduzem os MD5 do build. O ZIP e os textos `release/LEIA-ME.txt`/`POST.md`
+seguem de 07/12 (sem regenerar). Heap `#US` remontado (mapa 610) e 23 rótulos
 novos (`assets-ui`, inclui `sharedassets24.assets`). Open: nenhum.
 
 | Etapa | Pasta | O que entrega |

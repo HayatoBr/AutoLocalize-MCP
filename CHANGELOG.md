@@ -23,8 +23,11 @@ idênticos ao pristino, que o heap tem o mesmo número de entradas e que todo
 `ldstr` aponta para dentro do heap novo; o selftest cobre os falsos positivos.
 `npm test` 135/135. Build refeito no Bloody Spell (85.554 entradas, 151
 arquivos; DLL `3b3ce61a0db1f49227866079d7e76036`), jogo restaurado do backup e
-patch aplicado (`85554 applied`, `failed 0`, `--verify-only` limpo). Detalhes:
-`ROADMAP.md`.
+patch aplicado (`85554 applied`, `failed 0`, `--verify-only` limpo). Instalador
+NSIS recompilado após confirmação do usuário: 151 `.pat`, 25.662.761 B, MD5
+`93aa647ebdf848ceb142bb3fb84a89a5` (cópia em `06_build/release/`); o `.pat` do
+DLL e os `.pat` 146–151 aplicados ao pristino em pasta temp reproduzem os MD5
+do build. Detalhes: `ROADMAP.md`.
 
 **v0.40.0 (dryRun/pré-voo + servidor não bloqueante; 31 tools, 135 testes):**
 as tools de escrita `promote_fix`, `resolve_review`, `build_translation_patch`,

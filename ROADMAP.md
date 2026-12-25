@@ -173,7 +173,11 @@ operandos `ldstr` (`0x72` + token); streams de metadados idênticos; `npm test`
 arquivos do jogo = build; `RemoveRange` intacto. `validate_patch(syncManifest:
 false)` manteve a dívida conhecida do projeto (erros em tabelas XML e
 `pendingNotInjected 1049`; artefato `mismatched 0`, `missing 0`, `cjk 1`,
-fontes ok, `fontMetricDrift 0`).
+fontes ok, `fontMetricDrift 0`). Instalador NSIS recompilado em 25/12 após
+confirmação do usuário: 151 `.pat` (79.564.076 B), 25.662.761 B, MD5
+`93aa647ebdf848ceb142bb3fb84a89a5`, cópia em `06_build/release/`; os `.pat`
+1/146–151 aplicados aos pristinos em pasta temp deram os MD5 do build (DLL
+`3b3ce61a…`). ZIP e `release/LEIA-ME.txt`/`POST.md` não foram regenerados.
 
 ## ✅ HUD com Pausar/Continuar + `continuar_traducao.bat` automático por projeto (v0.39.0, 31 tools, 112 testes)
 
