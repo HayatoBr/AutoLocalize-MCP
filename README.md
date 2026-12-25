@@ -148,7 +148,12 @@ mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta exter
   remonta o heap `#US` inteiro em ordem (entradas originais ou traduzidas) e
   reescreve todos os tokens `ldstr` `0x70xxxxxx`; o total só precisa caber no
   mesmo `size`. Traduções curtas financiam as maiores no mesmo heap
-  (`relocated` no relatório; `noRoom`/`tooLong` se o heap não fechar).
+  (`relocated` no relatório; `noRoom`/`tooLong` se o heap não fechar). A
+  reescrita só aceita operandos `ldstr` reais (opcode `0x72` antes do token), em
+  seções de código e fora dos streams de metadados; o `apply` confere
+  `#~/#Strings/#GUID/#Blob` idênticos ao pristino (pós-v0.40.0, 25/12/2026: a
+  varredura ampla corrompeu `RemoveRange` do `#Strings` e travou o menu de
+  configurações do Bloody Spell).
 - **Glifo sem contorno** (v0.20.1): fonte CJK pode listar `ô/ã/â/ç/õ` no
   `cmap` com a célula em branco — a letra some e fica o espaço ("Dem nio"). O
   `patch_font` agora só aceita doador cujo glifo **desenha**, usa as outras fontes
@@ -179,7 +184,7 @@ mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta exter
   carregamento, o popup de sincronização e os atalhos do tutorial
   (`' Next`/`' End`) não estão em `TextAsset`/tabela: são literais C# em UTF-16
   no heap `#US` do `Assembly-CSharp.dll`. `scripts/unity-dll-strings.py` os
-  remonta o heap `#US` e reescreve os tokens `ldstr`, e o `build_offset_patch` roda `patch_font` sobre o
+  remonta o heap `#US` e reescreve só operandos `ldstr` (`0x72`) em seção de código, fora dos streams de metadados (guarda pós-v0.40.0), e o `build_offset_patch` roda `patch_font` sobre o
   `.assets` do build (acentos `â ã ç ô õ` + métrica da letra base), entregando o
   arquivo inteiro em `files/` quando o growth não cabe num diff.
 - **Fontes do jogo** (v0.14.1, métricas v0.14.2): `patch_font` injeta os acentos

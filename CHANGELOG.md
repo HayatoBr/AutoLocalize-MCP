@@ -6,6 +6,26 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**Pós-v0.40.0 (remount do heap `#US` restrito a operandos `ldstr`; 31 tools, 135 testes — 25/12/2026):**
+o `scripts/unity-dll-strings.py` do remount (24/12) varria todo byte `0x70` do
+`Assembly-CSharp.dll` e reescrevia qualquer sequência de 4 bytes igual a um
+token antigo de `ldstr`, inclusive dentro dos streams de metadados. No build
+aplicado no Bloody Spell isso corrompeu 7 nomes do `#Strings` (entre eles
+`List<string>.RemoveRange` → `RemoveRan\x8de`) e 2 bytes do `#~`; o jogo lançava
+`MissingMethodException: System.Collections.Generic.List<System.String>` em
+`wlh.UI_SettingDetail.InitSetting()` e o menu de configurações ficava com os
+textos cozidos da cena ("Idioma" no seletor de idioma e "高" em Qualidade). A
+reescrita agora só aceita operandos `ldstr` reais (opcode `0x72` antes do
+token), em seções de código (`IMAGE_SCN_CNT_CODE`) e fora dos streams de
+metadados (`pe_sections`/`skip_ranges`); `us_strings` só conta refs precedidas
+de `0x72`; o `apply` confere após gravar que `#~/#Strings/#GUID/#Blob` estão
+idênticos ao pristino, que o heap tem o mesmo número de entradas e que todo
+`ldstr` aponta para dentro do heap novo; o selftest cobre os falsos positivos.
+`npm test` 135/135. Build refeito no Bloody Spell (85.554 entradas, 151
+arquivos; DLL `3b3ce61a0db1f49227866079d7e76036`), jogo restaurado do backup e
+patch aplicado (`85554 applied`, `failed 0`, `--verify-only` limpo). Detalhes:
+`ROADMAP.md`.
+
 **v0.40.0 (dryRun/pré-voo + servidor não bloqueante; 31 tools, 135 testes):**
 as tools de escrita `promote_fix`, `resolve_review`, `build_translation_patch`,
 `build_offset_patch`, `build_nsis_installer` e `import_canva_texture` ganharam

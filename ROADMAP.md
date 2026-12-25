@@ -140,6 +140,41 @@ passada sem reescrita); build `ok=true` (`sharedassets24.assets` 2/2); backup
 
 **Limitação:** heap `#US` fixo de 311.240 B (margem ~1,7 KB).
 
+## ✅ Heap `#US`: reescrita só de operandos `ldstr` (pós-v0.40.0, Bloody Spell, 25/12/2026)
+
+**Sintoma:** o menu de configurações do Bloody Spell mostrava "Idioma" no
+seletor de idioma e "高" em Qualidade. O `output_log.txt` do jogo tinha
+`MissingMethodException: System.Collections.Generic.List<System.String>` em
+`wlh.UI_SettingDetail.InitSetting()`: o `SetListQuality()` chama
+`List<string>.RemoveRange` e aborta antes de escrever os valores, então as
+`Text` ficam com os textos cozidos da cena.
+
+**Causa:** o `scripts/unity-dll-strings.py` do remount (24/12) varria todo byte
+`0x70` do DLL e reescrevia qualquer sequência de 4 bytes igual a um token antigo
+de `ldstr`, inclusive dentro dos streams de metadados/dados: o `#Strings` virou
+`RemoveRan\x8de` (7 nomes atingidos: `buf1`, `VertexShakeB`, `inhV`,
+`dataForSync_enemyPrefab`, `Fl_zhaohuangege`, `RemoveRange`,
+`rogue_zidongbaoqijiange`) e 2 bytes do `#~` foram trocados.
+
+**Correção:** a reescrita agora só aceita operandos `ldstr` reais (opcode `0x72`
+imediatamente antes do token), em seções de código (`IMAGE_SCN_CNT_CODE`, via
+`pe_sections`) e fora dos streams de metadados (`skip_ranges`); `us_strings` só
+conta refs precedidas de `0x72`; o `apply` exige após gravar: streams
+`#~/#Strings/#GUID/#Blob` idênticos ao pristino, mesmo número de entradas no
+heap e todo `ldstr` apontando para dentro do heap novo; o selftest cobre token
+sem `0x72`, `ldstr` dentro de `skip_ranges` e `code_ranges`.
+
+**Verificado:** selftest ok; saída no DLL pristino `applied 610, relocated 608,
+ok true, verify ok`; 176.868 bytes fora do `#US` diferentes do pristino = todos
+operandos `ldstr` (`0x72` + token); streams de metadados idênticos; `npm test`
+135/135; build `ok true` (85.554 entradas, 151 arquivos, DLL
+`3b3ce61a0db1f49227866079d7e76036`); jogo restaurado do backup e patch aplicado
+(`applied 85554, failed 0, problems []`; `--verify-only` 85554 unchanged); 151
+arquivos do jogo = build; `RemoveRange` intacto. `validate_patch(syncManifest:
+false)` manteve a dívida conhecida do projeto (erros em tabelas XML e
+`pendingNotInjected 1049`; artefato `mismatched 0`, `missing 0`, `cjk 1`,
+fontes ok, `fontMetricDrift 0`).
+
 ## ✅ HUD com Pausar/Continuar + `continuar_traducao.bat` automático por projeto (v0.39.0, 31 tools, 112 testes)
 
 > v0.39.1: lock do HUD com PID reciclado pelo Windows (processo vivo que não é

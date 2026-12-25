@@ -202,6 +202,16 @@ desloca offsets) → 3. texturas de prompt (`04_textures/ui`, atlas inline) →
   a tradução nova vira entrada `#US` na folga de outra tradução encurtada (que
   deixa de ser preenchida com espaços) e os operandos `ldstr` antigos apontam para
   ela (`relocated`/`compacted`). Sem folga: `noRoom`, literal preservado.
+- **Remount do `#US` restrito a operandos `ldstr` (pós-v0.40.0, 25/12/2026):**
+  a varredura ampla de tokens (todo byte `0x70`) reescrevia também dados dentro
+  do `#~`/`#Strings` e quebrou `List<string>.RemoveRange` (`MissingMethodException`
+  em `UI_SettingDetail.InitSetting()`; menu de configurações com "Idioma"/"高"
+  cozidos da cena). `apply` agora só troca o token imediatamente após o opcode
+  `ldstr` (`0x72`), em seções `IMAGE_SCN_CNT_CODE`, fora dos streams de
+  metadados (`pe_sections`), e exige após gravar `#~/#Strings/#GUID/#Blob`
+  idênticos ao pristino, mesmo nº de entradas no heap e todo `ldstr` dentro do
+  heap novo. Diagnóstico: `MissingMethodException` no log do jogo + conferir
+  `#Strings` do DLL em UTF-16 pelo nome real do método.
 
 - **Imagem de tela inteira em `sharedassets*.assets` (v0.22.0):** créditos e
   telas com texto assado não estão no `resources.assets`; liste o arquivo em
