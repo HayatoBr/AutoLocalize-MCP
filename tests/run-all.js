@@ -4563,6 +4563,21 @@ makeNsisFixture();
   ok("dryRun/pré-voo nas 6 tools de escrita e execução em worker sem bloquear o servidor");
 }
 
-const TOTAL = 135;
+// 136. canal Python das texturas em UTF-8 (stdout com chinês não quebra no Windows)
+{
+  const texSrc = fs.readFileSync(path.join(root, "src", "textures.js"), "utf8");
+  assert(!/PYTHONIOSENCODING/.test(texSrc), "typo PYTHONIOSENCODING voltou em src/textures.js");
+  assert(/PYTHONIOENCODING:\s*"utf-8"/.test(texSrc), "runPython sem PYTHONIOENCODING=utf-8");
+  const r = tex.runPython(["-c", "import sys; print('继续游戏'); sys.stderr.write('ok')"]);
+  if (r.error && r.error.code === "ENOENT") {
+    console.log("SKIP 136: Python ausente no PATH/venv; só a checagem de fonte foi feita");
+  } else {
+    assert.strictEqual(r.status, 0, `runPython falhou: ${(r.stderr || "").slice(0, 300)}`);
+    assert(r.stdout.includes("继续游戏"), `stdout sem chinês: ${(r.stdout || "").slice(0, 120)}`);
+  }
+  ok("texturas: Python filho com PYTHONIOENCODING=utf-8 (texto chinês no stdout)");
+}
+
+const TOTAL = 136;
 assert.strictEqual(pass, TOTAL, `esperava ${TOTAL} testes, rodei ${pass}`);
 console.log(`\n${pass}/${TOTAL} testes passaram.`);

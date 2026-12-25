@@ -52,7 +52,7 @@ function pickPython() {
   return "python";
 }
 
-function runPython(args, opts = {}) {
+export function runPython(args, opts = {}) {
   const python = pickPython();
   const r = spawnSync(python, args, {
     encoding: "utf8",
@@ -69,7 +69,8 @@ function runPython(args, opts = {}) {
       COMFYUI_MANAGE_SERVER: CONFIG.comfyManageServer ? "1" : "0",
       COMFYUI_SHUTDOWN: CONFIG.comfyShutdown,
       OLLAMA_TRANSLATE_MODEL: process.env.OLLAMA_TRANSLATE_MODEL || CONFIG.llmModel || CONFIG.translateModel,
-      PYTHONIOSENCODING: "utf-8",
+      PYTHONIOENCODING: "utf-8",
+      PYTHONUTF8: "1",
     },
   });
   return { python, ...r };

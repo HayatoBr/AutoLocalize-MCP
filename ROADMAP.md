@@ -5,7 +5,23 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.40.0 · 31 tools · 135/135 testes**.
+> Atual: **v0.40.0 · 31 tools · 136/136 testes**.
+
+## ✅ Canal Python das texturas em UTF-8 (pós-v0.40.0, 31 tools, 136 testes)
+
+**Mudança:** em `src/textures.js`, `runPython` passou a definir
+`PYTHONIOENCODING=utf-8` e `PYTHONUTF8=1` no ambiente do Python filho (antes o
+nome estava com typo: `PYTHONIOSENCODING`). Como resultado,
+`translate_texture`/`translate_textures_batch` (e as demais tools de textura)
+não quebram mais com `'charmap' codec can't encode` ao imprimir texto chinês no
+stdout do Windows. `runPython` foi exportado para o teste de regressão.
+
+**Verificado:** teste 136 novo (checa a fonte sem o typo e executa um Python
+filho imprimindo `继续游戏`); `npm test` 136/136. Nenhum arquivo em `projects/`
+foi alterado; 31 tools e v0.40.0 mantidas.
+
+**Próximo passo:** seguir a tradução do Gujian 1 PT-BR (texturas dos botões do
+`main.swf` e revisão no jogo).
 
 ## ✅ Pré-voo/dryRun e execução não bloqueante (v0.40.0, 31 tools, 135 testes)
 

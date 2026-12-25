@@ -4,7 +4,7 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-**Versão:** v0.40.0 · **31 tools MCP** · **135 testes** — os mesmos valores de
+**Versão:** v0.40.0 · **31 tools MCP** · **136 testes** — os mesmos valores de
 `package.json` e `STATUS.md`.
 
 - **Roteamento por playbooks (v0.40.0+):** `AGENTS.md` virou manual de
@@ -28,7 +28,7 @@ mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta exter
   `translate_video` devolve `vramNotes` para os 8 GB da RTX 2060 Super;
   `continue_batch.py --register` cria `continue.json`.
 
-- **31 tools MCP** (stdio) e **135 testes** locais que rodam **sem GPU**.
+- **31 tools MCP** (stdio) e **136 testes** locais que rodam **sem GPU**.
 - **Pré-voo/dryRun e servidor não bloqueante (teste 135):** `promote_fix`,
   `resolve_review`, `build_translation_patch`, `build_offset_patch`,
   `build_nsis_installer` e `import_canva_texture` aceitam `dryRun: true` e
@@ -276,7 +276,7 @@ reaproveita essas traduções e só manda ao Ollama o que ainda não existe.
 npm install
 # dependências Python do pipeline (PIL, OCR, download de modelos)
 tools\env\Scripts\python.exe -m pip install -r requirements.txt
-npm test      # 135 testes, sem GPU e sem ComfyUI ativo
+npm test      # 136 testes, sem GPU e sem ComfyUI ativo
 npm start     # sobe o servidor MCP (stdio: Claude Desktop / app MCP)
 ```
 
@@ -1079,7 +1079,7 @@ sair. Sem `tools/env`, cai para `pythonw` do PATH.
 
 ## Testes
 
-`npm test` roda **135 testes** sem GPU, sem ComfyUI ativo e sem rede. Cobrem:
+`npm test` roda **136 testes** sem GPU, sem ComfyUI ativo e sem rede. Cobrem:
 estrutura/metadados de projeto, `init_project`/`select_project`/`list_projects`,
 isolamento total entre dois projetos, `detect_engine` registrando `project.json`,
 `validate_patch` alimentando `05_review/`, memória de tradução (sha1 e chave
@@ -1212,7 +1212,10 @@ camada, idempotência só com replace específico, JSONL inválido reportado),
 `texture_glossary_validate` como pré-validação de `texture_glossary_build`.
 O teste 135 cobre `dryRun` + `preflight` nas 6 tools de escrita (sem gravar
 arquivos), a propagação de erro do worker e a execução em worker thread das
-tools longas no servidor MCP. Total **135/135**.
+tools longas no servidor MCP. O teste 136 cobre o canal Python das texturas em
+UTF-8 (`PYTHONIOENCODING=utf-8`/`PYTHONUTF8=1`; antes o typo
+`PYTHONIOSENCODING` fazia o `translate_texture`/lote quebrar com `charmap` ao
+imprimir chinês no stdout do Windows). Total **136/136**.
 
 ## Manutenção da documentação
 

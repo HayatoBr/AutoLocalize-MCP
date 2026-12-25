@@ -6,6 +6,16 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**Pós-v0.40.0 (canal Python das texturas em UTF-8; 31 tools, 136 testes — 25/12/2026):**
+`src/textures.js` definia `PYTHONIOSENCODING` (typo) em vez de
+`PYTHONIOENCODING` no ambiente do Python filho. No Windows, o stdout em cp1252
+falhava com `'charmap' codec can't encode characters` quando o pipeline de
+textura imprimia texto chinês (ex.: `_text: "继续游戏"`), e
+`translate_texture`/`translate_textures_batch` retornavam erro. Agora `runPython`
+define `PYTHONIOENCODING=utf-8` e `PYTHONUTF8=1`; `runPython` foi exportado para
+o teste 136, que checa a fonte sem o typo e executa um Python filho imprimindo
+`继续游戏`. `npm test` 136/136. Nenhum arquivo em `projects/` foi alterado.
+
 **Pós-v0.40.0 (remount do heap `#US` restrito a operandos `ldstr`; 31 tools, 135 testes — 25/12/2026):**
 o `scripts/unity-dll-strings.py` do remount (24/12) varria todo byte `0x70` do
 `Assembly-CSharp.dll` e reescrevia qualquer sequência de 4 bytes igual a um

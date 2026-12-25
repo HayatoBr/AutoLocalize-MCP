@@ -139,7 +139,7 @@ um **manual de roteamento**: detalhes longos vivem em
 
 ## 4. Testes e manutenção
 
-- `npm test` (`tests/run-all.js`) roda **135 testes** sem GPU e sem rede.
+- `npm test` (`tests/run-all.js`) roda **136 testes** sem GPU e sem rede.
 - Travas automáticas: teste 127 (`AGENTS.md` <= 250 linhas + termos críticos),
   128 (playbooks + roteamento), 129 (descrição de toda tool em
   `src/tool-catalog.js` e citação em `AGENTS.md`/playbooks), 130 (`PROJECTS_ROOT`
@@ -147,8 +147,9 @@ um **manual de roteamento**: detalhes longos vivem em
   132 (`nextReminder`/VRAM de vídeo), 133 (P0: `detect_engine` Windows,
   `extraction_coverage` sem teto, ZIP sem path traversal, `extract_archive` e
   smoke sem falso positivo) e 134 (P0: `apply_patches` com id duplicado/JSONL
-  inválido, `review_translation` sem gravar patch e textura pré-validada), e 135
+  inválido, `review_translation` sem gravar patch e textura pré-validada), 135
   (`dryRun`/`preflight` nas 6 tools de escrita + execução em worker sem
-  bloquear o servidor).
+  bloquear o servidor) e 136 (canal Python das texturas com
+  `PYTHONIOENCODING=utf-8`, sem quebrar com chinês no stdout do Windows).
 - Tool nova só entra com descrição em `src/tool-catalog.js` e citação nesta
   tabela ou em `playbooks/`; senão o teste 129 falha.

@@ -1,6 +1,6 @@
 # AutoLocalize-MCP — STATUS
 
-**Versão:** 0.40.0 · **Tools MCP:** 31 · **Testes:** 135/135 (`npm test`, sem GPU)
+**Versão:** 0.40.0 · **Tools MCP:** 31 · **Testes:** 136/136 (`npm test`, sem GPU)
 
 > Histórico detalhado por versão/validação: `CHANGELOG.md`.
 > Capacidades vigentes: `core/CAPABILITIES.md` + `engines/<engine>/CAPABILITIES.md`.
@@ -79,6 +79,11 @@ novos (`assets-ui`, inclui `sharedassets24.assets`). Open: nenhum.
   `worker_threads` (`src/worker-run.js` + `src/worker-entry.js`): o `spawnSync`
   fica preso no worker e o stdio do servidor não bloqueia. As funções síncronas
   exportadas continuam iguais para testes/chamadas diretas.
+- **Canal Python das texturas em UTF-8 (teste 136):** `runPython` em
+  `src/textures.js` define `PYTHONIOENCODING=utf-8` e `PYTHONUTF8=1` (antes havia
+  o typo `PYTHONIOSENCODING`, e `translate_texture`/`translate_textures_batch`
+  falhavam com `'charmap' codec can't encode` ao imprimir texto chinês no stdout
+  do Windows). `runPython` ficou exportado para o teste 136.
 - **Resolução do projeto**: `projectSlug` da chamada → `AUTOLOCALIZE_PROJECT` →
   `projects/_active.json` → legado `temp/workspace`/`temp/translated`.
 - **Código versionado** (`core/`, `engines/<engine>/`, `scripts/`, `src/`) guarda
