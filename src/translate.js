@@ -1190,6 +1190,8 @@ export async function toolTranslateTexts(texts, opts = {}) {
     translated,
     progress: progressSummary(progress),
     memoryAdded: remembered.added, memoryUpdated: remembered.updated,
+    nextReminder: "Rode apply_patches e review_translation; tradução aprovada já foi para 03_translated/tables/*.xml; "
+      + "a revisão é manual (agente) e o HUD/continue.json/continuar_traducao.bat ficam no projeto.",
   };
   } catch (e) {
     progress?.fail(e);

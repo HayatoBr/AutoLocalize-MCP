@@ -655,8 +655,12 @@ export function toolValidatePatch(workDir, opts = {}) {
     writeProjectStatus(ctx.slug);
   }
   const artifactFailed = artifact?.ok === false;
+  const passou = errors.length === 0 && !artifactFailed;
   return {
-    ok: errors.length === 0 && !artifactFailed,
+    ok: passou,
+    nextReminder: passou
+      ? "Build validado com syncManifest=false; registre a correção com project_journal e só gere build_nsis_installer após confirmação explícita do usuário."
+      : "Corrija os erros, promova a causa com promote_fix, refaça o build e rode validate_patch de novo.",
     project: ctx.slug,     checkedFiles: checked, maxGrowth, growthChecked: false, overflowClosed: Boolean(auditClean),
     message: errors.length || artifactFailed
       ? `${errors.length} erro(s)${artifactFailed ? " + artefato reprovado" : ""} em ${checked} arquivos.`

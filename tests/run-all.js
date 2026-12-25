@@ -3570,9 +3570,14 @@ makeNsisFixture();
   assert.deepStrictEqual(vq.validateVisualQaOptions({ mode: "window" }).keys, []);
   assert.throws(() => vq.validateVisualQaOptions({ mode: "background" }), /launchGame/);
   assert.throws(() => vq.validateVisualQaOptions({ mode: "background", launchGame: false }), /launchGame/);
-  const bg = vq.validateVisualQaOptions({ mode: "background", launchGame: true, maxFrames: 3,
+  const { isWindows11 } = await import("../src/config.js");
+  if (isWindows11()) {
+    assert.throws(() => vq.validateVisualQaOptions({ mode: "background", launchGame: true }), /rdp/,
+      "Windows 11 deve recusar background com launchGame sem forceBackground");
+  }
+  const bg = vq.validateVisualQaOptions({ mode: "background", launchGame: true, forceBackground: true, maxFrames: 3,
     intervalSec: 0.5, keys: ["Enter", "Esc"], fallbackVision: true });
-  assert(bg.launchGame === true && bg.keys.length === 2 && bg.maxFrames === 3
+  assert(bg.launchGame === true && bg.forceBackground === true && bg.keys.length === 2 && bg.maxFrames === 3
     && bg.intervalSec === 0.5 && bg.fallbackVision === true, JSON.stringify(bg));
   assert.throws(() => vq.validateVisualQaOptions({ mode: "fullscreen" }), /mode/);
   const rdp = vq.validateVisualQaOptions({ mode: "rdp" });
@@ -3991,7 +3996,7 @@ makeNsisFixture();
   const idx = fs.readFileSync(path.join(root, "src", "index.js"), "utf8");
   assert(idx.includes("reuseAss: z.string().optional()"));
   assert(idx.includes("scan: z.boolean().optional()") && idx.includes("rebuildAccents: z.boolean().optional()") && idx.includes("allowResize: z.boolean().optional()"));
-  assert(idx.includes("apply_glossary\", { text: z.string(), field: z.string().optional(), table: z.string().optional(), projectSlug: z.string().optional() }"));
+  assert(idx.includes("apply_glossary\", TOOL_DESCRIPTIONS.apply_glossary, { text: z.string(), field: z.string().optional(), table: z.string().optional(), projectSlug: z.string().optional() }"));
   assert(idx.includes('task: z.enum(["ui", "literary"]).optional()'));
   assert(idx.includes("occurrence: z.number().optional()"));
   assert(idx.includes("syncManifest: a.syncManifest === true"));
@@ -4162,6 +4167,166 @@ makeNsisFixture();
   ok("correção v0.40.0: translate:false com CJK atravessa o pipeline 2 fases sem sair vazio e não conta em cjkResidual");
 }
 
-const TOTAL = 126;
+// 127. v0.40.0: AGENTS.md enxuto (teto de linhas) e regras críticas presentes
+{
+  const agents = fs.readFileSync(path.join(root, "AGENTS.md"), "utf8");
+  const linhas = agents.split(/\r?\n/).length;
+  assert(linhas <= 250, `AGENTS.md com ${linhas} linhas (teto 250)`);
+  for (const termo of ["mode: \"rdp\"", "setup_qa_session.py down", "progress_tracker.py",
+    "project_journal", "PROJECTS_ROOT", "playbooks/", "--verify-only", "continuar_traducao.bat"]) {
+    assert(agents.includes(termo), `AGENTS.md sem termo crítico: ${termo}`);
+  }
+  assert(/Tabela de Gatilhos/.test(agents) && /PRÉ-VOO/.test(agents), "AGENTS.md sem tabela/pré-voo");
+  ok("AGENTS.md enxuto (<=250 linhas, Tabela de Gatilhos, PRÉ-VOO e termos críticos)");
+}
+
+// 128. v0.40.0: 7 playbooks presentes e regra de roteamento no AGENTS.md
+{
+  const agents = fs.readFileSync(path.join(root, "AGENTS.md"), "utf8");
+  assert(agents.includes("Antes de rodar o primeiro comando, leia o playbook aplicável em `playbooks/` por inteiro."),
+    "AGENTS.md sem regra de roteamento");
+  const playbooks = ["traducao_lote", "traducao_texturas", "traducao_videos", "qa_visual_jogo",
+    "build_e_release", "novo_jogo_e_extracao", "correcao_bug"];
+  for (const nome of playbooks) {
+    const f = path.join(root, "playbooks", `${nome}.md`);
+    assert(fs.existsSync(f), `playbook ausente: ${nome}.md`);
+    const txt = fs.readFileSync(f, "utf8");
+    assert(txt.trim().split(/\r?\n/).length <= 160 && txt.length > 400, `playbook curto/vazio: ${nome}.md`);
+  }
+  ok("7 playbooks em playbooks/ e regra de roteamento no AGENTS.md");
+}
+
+// 129. v0.40.0: toda tool registrada tem descrição (src/tool-catalog.js) e citação
+// no AGENTS.md ou em playbooks/*.md; contagem continua 31 tools.
+{
+  const fonte = fs.readFileSync(path.join(root, "src", "index.js"), "utf8");
+  const registradas = [...fonte.matchAll(/server\.tool\(\s*["']([a-z_]+)["']/g)].map((m) => m[1]);
+  assert.strictEqual(registradas.length, 31, `esperava 31 tools, achei ${registradas.length}`);
+  const { TOOL_DESCRIPTIONS } = await import("../src/tool-catalog.js");
+  assert.deepStrictEqual(Object.keys(TOOL_DESCRIPTIONS).sort(), [...registradas].sort(),
+    "catálogo diverge das tools registradas em src/index.js");
+  const docs = [fs.readFileSync(path.join(root, "AGENTS.md"), "utf8")];
+  const pbDir = path.join(root, "playbooks");
+  for (const f of fs.readdirSync(pbDir)) if (f.endsWith(".md")) docs.push(fs.readFileSync(path.join(pbDir, f), "utf8"));
+  const text = docs.join("\n");
+  for (const nome of registradas) {
+    const d = String(TOOL_DESCRIPTIONS[nome] || "");
+    assert(d.length >= 60 && /Quando usar/i.test(d) && /Armadilha/i.test(d),
+      `descrição fraca em tool-catalog.js para ${nome}`);
+    assert(fonte.includes(`TOOL_DESCRIPTIONS.${nome}`), `server.tool(${nome}) sem descrição`);
+    assert(text.includes(nome), `tool ${nome} sem citação no AGENTS.md/playbooks`);
+  }
+  assert(/instructions:\s*SERVER_INSTRUCTIONS/.test(fonte) && /PROJECTS_ROOT/.test(fonte)
+    && /mode=\\"rdp\\"/.test(fonte), "servidor sem instructions/raiz/trava rdp");
+  ok("descrição obrigatória e citação de todas as 31 tools (AGENTS/playbooks + instructions)");
+}
+
+// 130. v0.40.0: PROJECTS_ROOT único (JS/Python), slug seguro e init_batch
+{
+  const cfgMod = await import("../src/config.js");
+  const pm = await import("../src/project-manager.js");
+  assert(path.isAbsolute(cfgMod.PROJECTS_ROOT), cfgMod.PROJECTS_ROOT);
+  assert.strictEqual(pm.PROJECTS_DIR, cfgMod.PROJECTS_ROOT, "PROJECTS_DIR deve ser PROJECTS_ROOT");
+  assert.strictEqual(cfgMod.CONFIG.projectsDir, cfgMod.PROJECTS_ROOT, "CONFIG.projectsDir deve ser PROJECTS_ROOT");
+  for (const ruim of ["../escape", "a/b", "a\\b", "C:x", ".."]) {
+    assert.throws(() => pm.createProject({ name: "x", slug: ruim, activate: false }), /slug inválido/, ruim);
+    assert.throws(() => pm.initProject({ gameDir: root, slug: ruim, activate: false }), /slug inválido/, ruim);
+  }
+  const py = pythonBin();
+  assert(py, "python necessario para PROJECTS_ROOT Python");
+  const tmpRoot = fs.mkdtempSync(path.join(root, "temp", "projects-root-"));
+  fs.mkdirSync(path.join(tmpRoot, "demo", "logs"), { recursive: true });
+  try {
+    const code = [
+      "import json,os,sys",
+      "sys.path.insert(0, os.path.join(sys.argv[1], 'scripts'))",
+      "import project_paths as pp, progress_tracker as pt",
+      "print(json.dumps({'dir': pp.PROJECTS_DIR, 'safe_ok': pp.safe_project_dir('demo') != '',",
+      "  'safe_bad': pp.safe_project_dir('../x') == '' and pp.safe_project_dir('a/b') == '',",
+      "  'progress': pt.progress_path('demo'), 'pt_root': pt.PROJECTS_ROOT}))",
+    ].join("\n");
+    const r = spawnSyncCore(py, [...(py === "py" ? ["-3"] : []), "-c", code, root],
+      { encoding: "utf8", cwd: root, env: { ...process.env, AUTOLOCALIZE_PROJECTS: tmpRoot } });
+    assert.strictEqual(r.status, 0, (r.stderr || r.stdout || "").slice(0, 600));
+    const out = JSON.parse((r.stdout || "").trim().split("\n").pop());
+    assert(path.resolve(out.dir) === path.resolve(tmpRoot), JSON.stringify(out));
+    assert(out.safe_ok === true && out.safe_bad === true, JSON.stringify(out));
+    assert(path.resolve(out.progress).startsWith(path.resolve(tmpRoot)) && out.pt_root === out.dir, JSON.stringify(out));
+    // init_batch grava continue.json + .bat na raiz
+    const code2 = "import os,sys,json;sys.path.insert(0, os.path.join(sys.argv[1], 'scripts'));"
+      + "import progress_tracker as pt;"
+      + "p=pt.init_batch('demo','lote',['{python}','-X','utf8','x.py']);"
+      + "print(json.dumps({'path':p,'exists':os.path.exists(p),'bat':os.path.exists(pt.continue_bat_path('demo'))}))";
+    const r2 = spawnSyncCore(py, [...(py === "py" ? ["-3"] : []), "-c", code2, root],
+      { encoding: "utf8", cwd: root, env: { ...process.env, AUTOLOCALIZE_PROJECTS: tmpRoot } });
+    assert.strictEqual(r2.status, 0, (r2.stderr || r2.stdout || "").slice(0, 600));
+    const out2 = JSON.parse((r2.stdout || "").trim().split("\n").pop());
+    assert(out2.exists === true && out2.bat === true && path.resolve(out2.path).startsWith(path.resolve(tmpRoot)),
+      JSON.stringify(out2));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+  ok("PROJECTS_ROOT único (JS/Python), slug seguro no init_project e init_batch grava continue.json");
+}
+
+// 131. v0.40.0: trava Windows 11 do QA visual (background -> rdp), forceBackground
+// e cleanupReminder no modo rdp.
+{
+  const vq = await import("../src/visual-qa.js");
+  const { isWindows11 } = await import("../src/config.js");
+  assert(/setup_qa_session\.py down/.test(vq.RDP_CLEANUP_REMINDER), vq.RDP_CLEANUP_REMINDER);
+  const dry = vq.toolVisualQaCapture({ projectSlug: "bloodyspell", dryRun: true, mode: "rdp" });
+  assert(dry.ok === true && dry.mode === "rdp" && /setup_qa_session\.py down/.test(dry.cleanupReminder || ""),
+    JSON.stringify(dry));
+  if (isWindows11()) {
+    assert.throws(() => vq.validateVisualQaOptions({ mode: "background", launchGame: true }), /rdp/);
+  }
+  const forca = vq.validateVisualQaOptions({ mode: "background", launchGame: true, forceBackground: true });
+  assert(forca.forceBackground === true, JSON.stringify(forca));
+  const pyQa = fs.readFileSync(path.join(root, "scripts", "qa", "visual_qa_capture.py"), "utf8");
+  assert(/--force-background/.test(pyQa) && /def is_windows11\(/.test(pyQa)
+    && /cleanupReminder/.test(pyQa), "visual_qa_capture.py sem trava/limpeza do Windows 11");
+  const py = pythonBin();
+  assert(py, "python necessario para o selftest do visual_qa_capture");
+  const r = spawnSyncCore(py, [...(py === "py" ? ["-3"] : []),
+    path.join(root, "scripts", "qa", "visual_qa_capture.py"), "--selftest"], { encoding: "utf8", cwd: root });
+  assert.strictEqual(r.status, 0, (r.stderr || r.stdout || "").slice(0, 600));
+  if (isWindows11()) {
+    const r2 = spawnSyncCore(py, [...(py === "py" ? ["-3"] : []),
+      path.join(root, "scripts", "qa", "visual_qa_capture.py"), "--mode", "background", "--launch-game"],
+    { encoding: "utf8", cwd: root });
+    assert.strictEqual(r2.status, 2, `esperava exit 2 (Windows 11 sem --force-background), veio ${r2.status}`);
+    const o = JSON.parse((r2.stdout || "").trim().split("\n").pop());
+    assert(o.ok === false && /rdp|background/i.test(o.error), JSON.stringify(o));
+  }
+  ok("QA visual: trava Windows 11 (background exige forceBackground; rdp traz cleanupReminder)");
+}
+
+// 132. v0.40.0: nextReminder nas tools críticas e vramNotes no translate_video
+{
+  const vid = await import("../src/video.js");
+  const band = vid.validateVideoOptions({ videoPath: "a.mp4" });
+  assert(Array.isArray(band.vramNotes) && band.vramNotes.some((n) => /band/.test(n) && /GPU/.test(n)),
+    JSON.stringify(band.vramNotes));
+  const lama = vid.validateVideoOptions({ videoPath: "a.mp4", inpaintEngine: "lama", subvideoLength: 120 });
+  assert(lama.vramNotes.some((n) => /CUDA/.test(n) && /8 GB/.test(n)), JSON.stringify(lama.vramNotes));
+  assert(lama.vramNotes.some((n) => /48/.test(n)), JSON.stringify(lama.vramNotes));
+  for (const rel of ["src/translate.js", "src/textures.js", "src/tools.js", "src/textkit.js",
+    "src/installer.js", "src/video.js", "src/project-manager.js", "src/visual-qa.js"]) {
+    const src = fs.readFileSync(path.join(root, rel), "utf8");
+    assert(/nextReminder|cleanupReminder/.test(src), `${rel} sem nextReminder/cleanupReminder`);
+  }
+  const pm = await import("../src/project-manager.js");
+  const slug = `test-reminder-${process.pid}`;
+  const dir = path.join(root, "projects", slug);
+  fs.rmSync(dir, { recursive: true, force: true });
+  pm.createProject({ name: "Reminder", slug, activate: false });
+  const j = pm.toolProjectJournal({ projectSlug: slug, action: "list" });
+  assert(j.ok === true && typeof j.nextReminder === "string" && j.nextReminder.length > 10, JSON.stringify(j));
+  fs.rmSync(dir, { recursive: true, force: true });
+  ok("nextReminder nas tools críticas e vramNotes (8 GB) no translate_video");
+}
+
+const TOTAL = 132;
 assert.strictEqual(pass, TOTAL, `esperava ${TOTAL} testes, rodei ${pass}`);
 console.log(`\n${pass}/${TOTAL} testes passaram.`);

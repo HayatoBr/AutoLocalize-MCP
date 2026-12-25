@@ -120,11 +120,27 @@ def window_launch_args(engine):
     return []
 
 
-def check_background_request(mode, launch_game):
-    """`background` só é permitido com `--launch-game` explícito."""
+def is_windows11():
+    """Windows 11 (build >= 22000): Desktop oculto recusa SetCursorPos/SendInput."""
+    if os.name != "nt":
+        return False
+    try:
+        return sys.getwindowsversion().build >= 22000
+    except Exception:
+        return False
+
+
+def check_background_request(mode, launch_game, force=False):
+    """`background` só é permitido com `--launch-game` explícito e, no Windows 11,
+    somente com `--force-background` (jogos não funcionam no Desktop oculto)."""
     if mode == "background" and not launch_game:
         raise PermissionError(
             "modo background exige --launch-game explícito (nunca abre o jogo sozinho)")
+    if mode == "background" and launch_game and is_windows11() and not force:
+        raise PermissionError(
+            "modo background NAO serve para jogos no Windows 11 23H2 (SetCursorPos/SendInput = "
+            "ERROR_ACCESS_DENIED; Direct3D nao aparece no PrintWindow). Use --mode rdp com "
+            "scripts/qa/setup_qa_session.py up (--rdp-port 47731). Para forcar: --force-background")
     return True
 
 
@@ -1117,13 +1133,20 @@ def self_test():
         assert vk_for("tecla-inexistente") == 0
         assert check_background_request("folder", False) is True
         assert check_background_request("window", False) is True
-        assert check_background_request("background", True) is True
+        assert check_background_request("background", True, force=True) is True
         raised = False
         try:
             check_background_request("background", False)
         except PermissionError:
             raised = True
         assert raised, "background sem --launch-game devia ser recusado"
+        if is_windows11():
+            raised = False
+            try:
+                check_background_request("background", True)
+            except PermissionError:
+                raised = True
+            assert raised, "background no Windows 11 exige --force-background (use --mode rdp)"
         checks += 1
 
         # 11. modo rdp: cliente do runner da sessão (resposta e porta fechada)
@@ -1180,6 +1203,8 @@ def _parse_args(argv=None):
     ap.add_argument("--title", default="", help="título da janela (--mode window)")
     ap.add_argument("--launch-game", action="store_true",
                     help="permite abrir o jogo (obrigatório em --mode background)")
+    ap.add_argument("--force-background", action="store_true",
+                    help="Windows 11: aceita background mesmo sem suporte a jogos (use --mode rdp)")
     ap.add_argument("--fallback-vision", action="store_true",
                     help="sem OCR, segue só com as heurísticas de imagem")
     ap.add_argument("--selftest", action="store_true")
@@ -1193,9 +1218,10 @@ def _load_project(project_json="", slug=""):
         with open(project_json, encoding="utf-8") as fh:
             project = json.load(fh)
         project_dir = os.path.dirname(os.path.abspath(project_json))
+    projects_root = os.environ.get("AUTOLOCALIZE_PROJECTS") or os.path.join(ROOT, "projects")
     eff_slug = slug or str(project.get("slug") or "")
-    if not project_dir and eff_slug:
-        project_dir = os.path.join(ROOT, "projects", eff_slug)
+    if not project_dir and eff_slug and not any(ch in eff_slug for ch in ("/", "\\", ":")) and ".." not in eff_slug:
+        project_dir = os.path.join(projects_root, eff_slug)
         pj = os.path.join(project_dir, "project.json")
         if os.path.exists(pj):
             with open(pj, encoding="utf-8") as fh:
@@ -1210,7 +1236,8 @@ def _glossary_paths(project_dir, extra=""):
     paths = [os.path.join(ROOT, "glossary.json")]
     if project_dir:
         paths.append(os.path.join(project_dir, "02_glossaries", "glossary.json"))
-    paths.append(os.path.join(ROOT, "projects", "_shared", "shared_glossary.json"))
+    projects_root = os.environ.get("AUTOLOCALIZE_PROJECTS") or os.path.join(ROOT, "projects")
+    paths.append(os.path.join(projects_root, "_shared", "shared_glossary.json"))
     if extra:
         paths.extend([p.strip() for p in str(extra).split(";") if p.strip()])
     return paths
@@ -1222,7 +1249,7 @@ def main(argv=None):
         print(json.dumps(self_test(), ensure_ascii=False))
         return 0
     try:
-        check_background_request(a.mode, a.launch_game)
+        check_background_request(a.mode, a.launch_game, force=a.force_background)
     except PermissionError as exc:
         print(json.dumps({"ok": False, "mode": a.mode, "error": str(exc)}, ensure_ascii=False))
         return 2
@@ -1275,6 +1302,9 @@ def main(argv=None):
     result["slug"] = slug
     result["outDir"] = out_dir
     result["report"] = os.path.join(out_dir, "visual_qa_report.json") if result.get("ok") else ""
+    if a.mode == "rdp" and result.get("ok"):
+        result["cleanupReminder"] = (
+            "Limpeza obrigatoria: rode setup_qa_session.py down (logoff do usuario qa e reabertura do Steam).")
     print(json.dumps(result, ensure_ascii=False))
     return 0 if result.get("ok") else 1
 

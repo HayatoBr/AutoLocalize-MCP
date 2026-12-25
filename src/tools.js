@@ -169,7 +169,9 @@ export function readStructuredTranslations(ctx) {
 function findSourceAssets(gameDir, textSurfaces, opts = {}) {
   if (opts.sourceAssets && fs.existsSync(opts.sourceAssets)) return opts.sourceAssets;
   if (!gameDir || !fs.existsSync(gameDir)) return "";
-  const files = [...(textSurfaces?.files || [])].sort((a, b) => (b.surfaces || 0) - (a.surfaces || 0));
+  const files = Array.isArray(textSurfaces?.files)
+    ? [...textSurfaces.files].sort((a, b) => (b.surfaces || 0) - (a.surfaces || 0))
+    : [];
   for (const f of files) {
     if (!f.relative) continue;
     const p = path.join(gameDir, f.relative);
@@ -346,7 +348,7 @@ function buildStructuredPackage(ctx, values, opts = {}) {
       } catch { return meta.gameDir; }
     })();
     const knownScenes = new Map();
-    for (const f of meta.textSurfaces?.files || []) {
+    for (const f of (Array.isArray(meta.textSurfaces?.files) ? meta.textSurfaces.files : [])) {
       const base = path.basename(String(f.relative || ""));
       if (/^level\d+$/.test(base)) knownScenes.set(base, path.join(meta.gameDir, String(f.relative)));
     }
@@ -1473,6 +1475,7 @@ export function toolBuildOffsetPatch(projectSlug, opts = {}) {
     payloadBytes: report.payload_bytes, files: (report.files || []).length, assetsDiff: hasAssets,
     fullFiles: report.full_files || [],
     message: `Patch de offsets: ${report.entries} entrada(s) em ${(report.files || []).length} arquivo(s), payload ${(report.payload_bytes / 1024).toFixed(0)} KB${(report.full_files || []).length ? ` + ${(report.full_bytes / 1048576).toFixed(0)} MB de arquivo completo (fonte)` : ""}.`,
+    nextReminder: "Rode validate_patch(projectSlug, syncManifest: false); só gere build_nsis_installer após confirmação explícita do usuário (playbook build_e_release).",
   };
 }
 
@@ -1485,7 +1488,10 @@ export function toolBuildPatch(workDir, outputPath, format = "auto", projectSlug
   let fmt = format;
   if (fmt === "auto") fmt = (outputPath || "").toLowerCase().endsWith(".pak") ? "pak" : "zip";
   // Projeto real com tradução estruturada: manifesto + injecao nativa + árvore do jogo.
-  if (!ctx.legacy) {
+  // Com `workDir` explícito (fora de 03_translated do projeto) mantém o empacotamento
+  // legado da pasta pedida (ex.: build de uma pasta avulsa em temp/).
+  const workDirExplicito = Boolean(workDir) && path.resolve(workDir) !== path.resolve(ctx.dirs.translated);
+  if (!ctx.legacy && !workDirExplicito) {
     // Patches declarativos (global -> engine -> projeto) antes de empacotar.
     const patched = applyPatches(ctx.slug);
     const structured = readStructuredTranslations(ctx);

@@ -6,6 +6,13 @@ import { fileURLToPath } from "node:url";
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const PROJECT_ROOT = path.resolve(here, "..");
 
+// ---- Raiz única de projetos (v0.40.0+) ----
+// Todos os projetos vivem em PROJECTS_ROOT/<slug>. O padrão é
+// F:\AutoLocalize-MCP\projects (pasta `projects` do repositório); a variável
+// AUTOLOCALIZE_PROJECTS só deve apontar para outra raiz em caso explícito.
+export const PROJECTS_ROOT = process.env.AUTOLOCALIZE_PROJECTS
+  || path.join(PROJECT_ROOT, "projects");
+
 // ---- Modelo de LLM local unico (texto + visao) ----
 // Perfil Ollama criado por config/ollama/Modelfile.gpu (base
 // qwen3-vl:8b-instruct-q4_K_M). O 8B ocupa ~5,6 GB de VRAM e cabe inteiro nos
@@ -28,7 +35,7 @@ export function resolveLlmModel(env = process.env) {
 
 export const LLM_MODEL = resolveLlmModel();
 
-const projectsDir = process.env.AUTOLOCALIZE_PROJECTS || path.join(PROJECT_ROOT, "projects");
+const projectsDir = PROJECTS_ROOT;
 
 export const CONFIG = {
   // ---- Projetos isolados (projects/<slug>/) ----
@@ -84,4 +91,11 @@ export function ensureWorkspace() {
 
 export function isWindows() {
   return os.platform() === "win32";
+}
+
+/** Windows 11 (build >= 22000): onde o Desktop oculto recusa SetCursorPos/SendInput. */
+export function isWindows11() {
+  if (os.platform() !== "win32") return false;
+  const build = Number(String(os.release()).split(".")[2] || 0);
+  return build >= 22000;
 }

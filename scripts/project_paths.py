@@ -29,7 +29,9 @@ import unicodedata
 from datetime import datetime, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PROJECTS_DIR = os.path.join(ROOT, "projects")
+# Raiz única de projetos (espelho de PROJECTS_ROOT do JS): padrão <repo>/projects;
+# AUTOLOCALIZE_PROJECTS só aponta para outra raiz em caso explícito.
+PROJECTS_DIR = os.environ.get("AUTOLOCALIZE_PROJECTS") or os.path.join(ROOT, "projects")
 ACTIVE_FILE = os.path.join(PROJECTS_DIR, "_active.json")
 SHARED_DIR = os.path.join(PROJECTS_DIR, "_shared")
 SHARED_GLOSSARY = os.path.join(SHARED_DIR, "shared_glossary.json")
@@ -133,10 +135,32 @@ def slugify(value):
     return s
 
 
+def safe_project_slug(value):
+    """Rejeita slug explicito com separador, drive ou '..'; devolve o texto limpo."""
+    raw = str(value or "").strip()
+    if not raw or raw in (".", "..") or ".." in raw:
+        return ""
+    if any(ch in raw for ch in ("/", "\\", ":", "\x00")):
+        return ""
+    return raw
+
+
+def safe_project_dir(slug):
+    """Caminho do projeto dentro de PROJECTS_DIR (ou '' se sair da raiz)."""
+    raw = safe_project_slug(slug)
+    if not raw:
+        return ""
+    base = os.path.realpath(PROJECTS_DIR)
+    cand = os.path.realpath(os.path.join(base, raw))
+    if os.path.dirname(cand) != base:
+        return ""
+    return cand
+
+
 def project_paths(slug):
     """Caminhos canonicos. As chaves sao identicas as de src/project-manager.js."""
     slug = slugify(slug)
-    base = os.path.join(PROJECTS_DIR, slug)
+    base = safe_project_dir(slug) or os.path.join(PROJECTS_DIR, slug)
     textures = os.path.join(base, "04_textures")
     glossaries = os.path.join(base, "02_glossaries")
     translated = os.path.join(base, "03_translated")

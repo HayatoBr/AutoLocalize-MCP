@@ -23,6 +23,8 @@ import weakref
 from datetime import datetime, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# Raiz única de projetos (espelho de PROJECTS_ROOT do JS).
+PROJECTS_ROOT = os.environ.get("AUTOLOCALIZE_PROJECTS") or os.path.join(ROOT, "projects")
 LEGACY_FILE = os.path.join(ROOT, "temp", "workspace", "progress.json")
 HUD_SCRIPT = os.path.join(ROOT, "scripts", "progress_hud.py")
 
@@ -34,7 +36,7 @@ def now_iso():
 def progress_path(slug=None):
     """Arquivo de progresso do projeto (legado: `temp/workspace/progress.json`)."""
     if slug:
-        return os.path.join(ROOT, "projects", str(slug), "logs", "progress.json")
+        return os.path.join(PROJECTS_ROOT, str(slug), "logs", "progress.json")
     return LEGACY_FILE
 
 
@@ -42,7 +44,7 @@ CONTINUE_BAT_NAME = "continuar_traducao.bat"
 
 
 def continue_bat_path(slug, base_dir=None):
-    base = base_dir or os.path.join(ROOT, "projects", str(slug))
+    base = base_dir or os.path.join(PROJECTS_ROOT, str(slug))
     return os.path.join(base, CONTINUE_BAT_NAME)
 
 
@@ -69,7 +71,7 @@ def ensure_continue_bat(slug, base_dir=None):
     slug = str(slug or "").strip()
     if not slug:
         return ""
-    base = base_dir or os.path.join(ROOT, "projects", slug)
+    base = base_dir or os.path.join(PROJECTS_ROOT, slug)
     if base_dir is None and not os.path.isdir(base):
         return ""
     try:
@@ -92,6 +94,28 @@ def ensure_continue_bat(slug, base_dir=None):
         return path
     except Exception:
         return ""
+
+
+def init_batch(slug, title="", command=None, cwd=""):
+    """Cria/atualiza `projects/<slug>/continue.json` e o `.bat` do projeto.
+
+    Usado pelo launcher (`continue_batch.py --register`) e por lotes diretos:
+    o comando usa tokens `{python}`, `{root}`, `{slug}`, `{project}`.
+    """
+    slug = str(slug or "").strip()
+    if not slug or ".." in slug or any(ch in slug for ch in ("/", "\\", ":", "\x00")):
+        raise ValueError("slug invalido: use letras/numeros; sem separador, drive ou '..'")
+    if not command or (isinstance(command, list) and not all(isinstance(x, str) and x for x in command)):
+        raise ValueError("command invalido: string nao vazia ou lista de strings")
+    base = os.path.join(PROJECTS_ROOT, slug)
+    os.makedirs(os.path.join(base, "logs"), exist_ok=True)
+    doc = {"title": str(title or ""), "command": command}
+    if cwd:
+        doc["cwd"] = str(cwd)
+    path = os.path.join(base, "continue.json")
+    atomic_write(path, doc)
+    ensure_continue_bat(slug, base_dir=base)
+    return path
 
 
 def control_path(progress_path):

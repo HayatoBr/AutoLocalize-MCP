@@ -232,6 +232,7 @@ export function toolTranslateTexture(sourceImagePath, targetLanguage = "Portugue
     classification: parsed.classification,
     degenerate_accepted: parsed.degenerate_accepted === true,
     via: "scripts/textures/texture_pipeline.py",
+    nextReminder: "Confira o PNG em 04_textures/pt contra o original e o clean aprovado; itens barrados no gate ficam em 05_review/needs_review.json.",
   };
   } catch (e) {
     progress.fail(e);
@@ -308,6 +309,7 @@ export async function toolTranslateTexturesBatch(manifestPath, outputDir, opts =
     summaryKeys: summary ? Object.keys(summary).length : 0, partial: r.status === 3,
     ocrAssessment: assessment,
     ocrSkipped: assessment.textual && items.length === 0 ? assessment.reason : null,
+    nextReminder: "Revise os PNGs em 04_textures/pt e a fila 05_review/needs_review.json antes do rebuild; backup dos originais fica em 04_textures/original/.",
   };
   } catch (e) {
     progress.fail(e);
@@ -403,7 +405,7 @@ export async function toolTextureGlossaryBuild(manifestPath, opts = {}) {
   for (const row of ocr) for (const t of row.texts || []) if (t && /[A-Za-z]{3,}/.test(t)) texts.push(t);
   const candidates = textureGlossaryCandidates(texts, { minCount: opts.minCount ?? 1 });
   const fresh = candidates.filter((c) => !(c.term in current) && !Object.keys(current).some((k) => k.toLowerCase() === c.term.toLowerCase()));
-  const result = { ok: true, project: ctx.slug, sampled: sample.length, ocrTexts: texts.length, candidates: candidates.slice(0, 60), fresh: fresh.slice(0, 60), draft, applied: 0, internal: true };
+  const result = { ok: true, project: ctx.slug, sampled: sample.length, ocrTexts: texts.length, candidates: candidates.slice(0, 60), fresh: fresh.slice(0, 60), draft, applied: 0, internal: true, nextReminder: "Revise 02_glossaries/texture_glossary.json (entradas por palavra do OCR) antes do lote; memória do jogo fica no projeto." };
   if (opts.propose === false) return result;
   const host = (CONFIG.ollamaHost || "http://127.0.0.1:11434").replace(/\/$/, "");
   const terms = (fresh.length ? fresh : candidates).slice(0, 80).map((c) => c.term);

@@ -1,6 +1,6 @@
 # AutoLocalize-MCP — STATUS
 
-**Versão:** 0.40.0 · **Tools MCP:** 31 · **Testes:** 126/126 (`npm test`, sem GPU)
+**Versão:** 0.40.0 · **Tools MCP:** 31 · **Testes:** 132/132 (`npm test`, sem GPU)
 
 > Histórico detalhado por versão/validação: `CHANGELOG.md`.
 > Capacidades vigentes: `core/CAPABILITIES.md` + `engines/<engine>/CAPABILITIES.md`.
@@ -36,6 +36,18 @@ rótulos novos (`assets-ui`, inclui `sharedassets24.assets`). Open: nenhum.
 
 ## Arquitetura ativa
 
+- **Documentação e travas (v0.40.0)**: `AGENTS.md` enxuto (manual de roteamento
+  com Tabela de Gatilhos e PRÉ-VOO) + 7 playbooks em `playbooks/`; toda tool
+  registrada tem descrição em `src/tool-catalog.js` (quando usar + armadilha) e
+  o servidor envia `instructions` no handshake MCP. `PROJECTS_ROOT` =
+  `F:\AutoLocalize-MCP\projects` (única raiz, JS e Python; `init_project` aceita
+  `slug` e recusa separador/drive/`..`). `visual_qa_capture` recusa
+  `background`+`launchGame` no Windows 11 sem `forceBackground:true` e devolve
+  `cleanupReminder` no `rdp` (`setup_qa_session.py down`); respostas críticas
+  trazem `nextReminder` e `translate_video` traz `vramNotes` (8 GB).
+  `continue_batch.py --register` cria `continue.json` (`init_batch`). Testes
+  127–132 travam `AGENTS.md` ≤ 250 linhas, playbooks, descrição/citação de tool,
+  `PROJECTS_ROOT`, trava do QA visual e lembretes.
 - **Resolução do projeto**: `projectSlug` da chamada → `AUTOLOCALIZE_PROJECT` →
   `projects/_active.json` → legado `temp/workspace`/`temp/translated`.
 - **Código versionado** (`core/`, `engines/<engine>/`, `scripts/`, `src/`) guarda

@@ -37,6 +37,45 @@ desloca offsets) → 3. texturas de prompt (`04_textures/ui`, atlas inline) →
 4. rótulos de cena (`level*`) → 5. literais do DLL → 6. diff / `replace_file` →
 7. `validate_patch`.
 
+## 3.1 Regras absorvidas do AGENTS.md (detalhe operacional)
+
+- **Rótulo `UILabel` de prefab no `.assets` (`kind=assets-ui`):** o
+  `build_offset_patch` injeta por `id` (com queda para o texto de origem) e
+  **depois** de `patch_font`/texturas extras; exige `sizePreserved`, `overflow ==
+  0` e marca `injected: true` (`I_ASSETS_LABELS`). Um `.assets` de `assets-ui`
+  que não é gerado por `fontExtraAssets`/`textureExtraAssets`/`resources.assets`
+  (ex.: `sharedassets24.assets`) é trazido para `_backup_jogo_original/` e
+  `06_build/patch/` e cada build parte do pristino do backup.
+- **Padding alinhado:** tradução maior que a origem cabe se os 0..3 bytes de
+  padding NUL do fim do slot (`u32+texto` alinhado a 4) bastarem — o `u32` de
+  tamanho é regravado e o total do arquivo não muda; sem padding NUL depois do
+  texto continua sendo `overflow`.
+- **`prefab_props.json`:** propriedade que não é texto (posição/tamanho de
+  rótulo) fica em `05_review/prefab_props.json` (`{ "<arquivo>.assets": [{
+  path_id, field, value }] }`, `field` em caminho de typetree). O build roda
+  `scripts/unity-prefab-props.py` **depois** dos rótulos e só aceita se o objeto
+  mantiver o tamanho e o campo conferir no artefato.
+- **Falas de cena dos `level*` (`kind=scene-dialog`):** `u32 LE tamanho + UTF-8 +
+  NUL` em slot fixo; `scripts/unity-scene-dialogs.py extract|apply` grava o novo
+  `u32` e enche o resto com NUL (nunca espaço, para a legenda centralizada não
+  deslocar). Fonte: `03_translated/scene_dialogs.jsonl`. O passo parte sempre do
+  pristino e roda depois dos rótulos; o injetor de rótulos ignora
+  `kind=scene-dialog`/`field=dialogue`. `overflow` = `E_INJECT_SIZE_MISMATCH`.
+- **DLL extra (`dllExtra`):** `project.json -> dllExtra: ["<rel>"]` copia o
+  pristino do backup, aplica `05_review/dll_strings_extra_pt.json` e grava em
+  `06_build/patch` (o `.pat` só entra se o arquivo mudar). O heap `#US` é
+  remontado inteiro em ordem (`unity-dll-strings.py`), com tokens `ldstr`
+  reescritos; sem folga no heap a tradução só cabe com o mesmo número de
+  caracteres (`'1.主角音效'` → `'1.Sons'`).
+- **Ordem no build de offsets:** rótulos de `.assets` (por `id`) → `patch_font`
+  (muda o tamanho do `.assets` e desloca offsets) → texturas de prompt
+  (`04_textures/ui`, atlas inline) → rótulos de cena (`level*`) → falas de cena
+  → literais do DLL/metadado → `prefab_props` → diff/`replace_file` →
+  `validate_patch`.
+- **Créditos:** `project.json -> credits` + `core/credits.json` (fonte única);
+  ferramentas usadas fora do MCP entram por `registerProjectTool` ou
+  `05_review/credits_extra.json` (`extraTools` no instalador).
+
 ## 4. Diagnóstico rápido
 
 | Sintoma | Primeira checagem |

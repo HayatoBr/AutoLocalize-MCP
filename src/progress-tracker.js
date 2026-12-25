@@ -45,8 +45,8 @@ export function continueBatContent(slug) {
 /** Cria `<projeto>/continuar_traducao.bat` (idempotente); devolve o caminho. */
 export function ensureContinueBat(slug) {
   const clean = String(slug || "").trim();
-  if (!clean) return "";
-  const dir = path.join(PROJECT_ROOT, "projects", clean);
+  if (!clean || clean.includes("..") || /[\\/:\u0000]/.test(clean)) return "";
+  const dir = path.join(CONFIG.projectsDir, clean);
   try {
     if (!fs.existsSync(dir)) return "";
     const file = path.join(dir, CONTINUE_BAT_NAME);

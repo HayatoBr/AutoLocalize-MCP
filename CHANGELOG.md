@@ -6,6 +6,24 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.40.0 (documentação, playbooks e travas; 31 tools, 132 testes):**
+reorganização sem mudar o comportamento de extração, tradução, inpainting, vídeo,
+QA ou build. `AGENTS.md` passou a 145 linhas (tetorizado em 250 no teste 127) com
+Tabela de Gatilhos para as 31 tools, roteamento obrigatório e PRÉ-VOO de 4 linhas;
+conteúdos longos migraram para `core/CAPABILITIES.md`, `engines/unity/CAPABILITIES.md`
+e `playbooks/` (7 arquivos: `traducao_lote`, `traducao_texturas`, `traducao_videos`,
+`qa_visual_jogo`, `build_e_release`, `novo_jogo_e_extracao`, `correcao_bug`). Novo
+`src/tool-catalog.js` descreve cada tool (quando usar + parâmetros obrigatórios +
+armadilha); `src/index.js` envia `instructions` no McpServer e descrição em
+todas as tools. `PROJECTS_ROOT` centraliza a raiz de projetos (JS/Python, env
+`AUTOLOCALIZE_PROJECTS`), `init_project` ganha `slug` opcional e recusa
+separador/drive/`..`, e `progress_tracker.init_batch`/`continue_batch.py
+--register` geram `continue.json` automaticamente. `visual_qa_capture` recusa
+`background`+`launchGame` no Windows 11 sem `forceBackground` (playbook manda
+usar `mode:"rdp"` + `setup_qa_session.py up/down`) e devolve `cleanupReminder`;
+respostas críticas ganham `nextReminder`; `translate_video` devolve `vramNotes`
+para 8 GB. Testes 127–132 novos (`npm test` 132/132).
+
 **v0.39.2:** **QA visual em sessão RDP paralela + correção do `ReleaseDC`.**
 `visual_qa_capture` ganha `mode: "rdp"` e `rdpPort` (padrão 47731): o script
 (`scripts/qa/visual_qa_capture.py`, `session_request`/`run_rdp`) conversa com um

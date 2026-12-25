@@ -48,6 +48,7 @@ export function toolBuildNsisInstaller(opts = {}) {
       openIssues: aberto.map((e) => ({ code: e.code, message: e.message, target: e.target, suggested_action: e.suggested_action })),
       message: `Instalador não gerado: ${aberto.length} erro(s) aberto(s) em logs/errors.jsonl. `
         + "Corrija (ou marque auto_fixed) antes do release; para empacotar mesmo assim, repita com force: true.",
+      nextReminder: "Resolva os erros abertos em logs/errors.jsonl (ou justifique force:true) e rode validate_patch antes do release.",
     };
   }
 
@@ -107,5 +108,6 @@ export function toolBuildNsisInstaller(opts = {}) {
     toolsCount: (report.credits?.tools || credits.tools || []).length,
     statusPath: status.statusPath,
     reminder: "Instalador é artefato de release: builds iterativos continuam em 06_build/patch ou 06_build/offset_patch.",
+    nextReminder: "Entregue o .exe ao usuário e registre a entrega com project_journal(..., scope); builds iterativos seguintes não geram instalador.",
   };
 }

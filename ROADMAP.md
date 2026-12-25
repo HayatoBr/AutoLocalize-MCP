@@ -5,7 +5,37 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.40.0 · 31 tools · 126/126 testes**.
+> Atual: **v0.40.0 · 31 tools · 132/132 testes**.
+
+## ✅ Documentação, playbooks e travas de execução (v0.40.0, 31 tools, 132 testes)
+
+**Mudança:** `AGENTS.md` virou manual de roteamento (145 linhas, teto 250) com
+Tabela de Gatilhos, PRÉ-VOO de 4 linhas e as regras críticas; detalhes longos
+foram para `core/CAPABILITIES.md`, `engines/unity/CAPABILITIES.md`,
+`CHANGELOG.md` e os 7 playbooks de 1 página em `playbooks/` (`traducao_lote`,
+`traducao_texturas`, `traducao_videos`, `qa_visual_jogo`, `build_e_release`,
+`novo_jogo_e_extracao`, `correcao_bug`). O servidor envia `instructions` no
+handshake MCP e cada uma das 31 tools tem descrição com quando usar + armadilha
+em `src/tool-catalog.js`. `PROJECTS_ROOT` centraliza a raiz
+`F:\AutoLocalize-MCP\projects` no JS e no Python (mesma env
+`AUTOLOCALIZE_PROJECTS`); `init_project` aceita `slug` e recusa separador, drive
+ou `..` (sem tool nova de importação; projeto externo é copiado para a raiz e
+normalizado por `init_project`). `visual_qa_capture` recusa `background` +
+`launchGame` no Windows 11 sem `forceBackground:true` (use `mode:"rdp"` +
+`setup_qa_session.py up/down`) e devolve `cleanupReminder`; respostas críticas
+trazem `nextReminder`; `translate_video` devolve `vramNotes` (8 GB);
+`continue_batch.py --register`/`progress_tracker.init_batch` gravam
+`continue.json` automaticamente.
+
+**Verificado:** `npm test` 132/132 (testes 127–132 novos: teto/termos do
+AGENTS.md, playbooks e roteamento, descrição/citação de toda tool, PROJECTS_ROOT
++ slug seguro, trava Windows 11 do QA visual + selftest Python, nextReminder e
+vramNotes). Nenhum arquivo em `projects/` foi alterado; lógica de extração,
+tradução, inpainting, vídeo, QA e build mantida (só campos aditivos).
+
+**Limitação:** projeto externo ainda é importado manualmente para
+`PROJECTS_ROOT/<slug>` antes do `init_project`; não há tool de importação
+dedicada (decisão desta rodada).
 
 ## ✅ Heap `#US` remontado (pós-v0.40.0, Bloody Spell, 24/12/2026)
 

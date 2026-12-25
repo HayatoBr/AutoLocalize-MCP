@@ -5,17 +5,16 @@
  *     `projects/<slug>/05_review/screenshots/` (ou `inputDir`);
  *   - `window`: acha o HWND de um jogo já aberto (título ou basename do exePath)
  *     e captura com `PrintWindow(PW_RENDERFULLCONTENT)` sem roubar foco;
- *   - `background`: SÓ com `launchGame: true` explícito — abre o exe num Desktop
- *     virtual oculto (CreateDesktopW), em modo janela para Unity, e nunca usa
- *     SendInput/PostMessage fora do HWND do jogo; fallback para janela fora da
- *     área visível com foco só no instante da captura. O processo lançado é
- *     encerrado no `finally`. (No Windows 11 o Desktop oculto não aceita
- *     SetCursorPos/SendInput: devolve ERROR_ACCESS_DENIED.)
+ *   - `background`: SÓ com `launchGame: true` explícito — e RECUSADO no Windows 11
+ *     (build >= 22000) para jogos, porque o Desktop oculto devolve
+ *     ERROR_ACCESS_DENIED em SetCursorPos/SendInput e o Direct3D não aparece no
+ *     PrintWindow. Só passa com `forceBackground: true` explícito;
  *   - `rdp` (v0.39.2): sessão RDP paralela de QA — conversa com o runner em
  *     `127.0.0.1:<rdpPort>` (padrão 47731), que dentro da sessão RDP captura a
  *     janela do jogo por recorte da tela da sessão, envia teclas reais
  *     (`keybd_event`) e cliques; o console do usuário não é tocado. Sem
- *     `launchGame` só anexa a um jogo já aberto.
+ *     `launchGame` só anexa a um jogo já aberto. É o modo recomendado para
+ *     jogos no Windows 11 (playbook qa_visual_jogo).
  *
  * Regra de segurança: `launchGame: false` é o padrão e `mode: "background"`
  * sem `launchGame: true` é recusado — nunca abre o jogo sem pedido explícito.
@@ -24,12 +23,15 @@
  */
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { PROJECT_ROOT } from "./config.js";
+import { PROJECT_ROOT, isWindows11 } from "./config.js";
 import { projectContext, touchProject, addNeedsReview, writeProjectStatus } from "./project-manager.js";
 import { logEvent } from "./logger.js";
 import { pickPythonVideo } from "./video.js";
 
 export const VISUAL_QA_MODES = ["folder", "window", "background", "rdp"];
+export const RDP_CLEANUP_REMINDER =
+  "Limpeza obrigatória: rode `tools/env/Scripts/python.exe scripts/qa/setup_qa_session.py down` "
+  + "(fecha o jogo, faz logoff do usuário qa e reabre o Steam na sessão principal).";
 
 /** Normaliza e valida os parâmetros da tool (puro: o teste chama direto). */
 export function validateVisualQaOptions(a = {}) {
@@ -38,8 +40,17 @@ export function validateVisualQaOptions(a = {}) {
     throw new Error(`mode inválido: ${a.mode} (use ${VISUAL_QA_MODES.join(" | ")}).`);
   }
   const launchGame = a.launchGame === true;
+  const forceBackground = a.forceBackground === true;
   if (mode === "background" && !launchGame) {
     throw new Error("mode background exige launchGame: true explícito (nunca abre o jogo sem pedido).");
+  }
+  if (mode === "background" && launchGame && isWindows11() && !forceBackground) {
+    throw new Error(
+      "mode \"background\" NÃO serve para jogos no Windows 11 23H2 (SetCursorPos/SendInput = "
+      + "ERROR_ACCESS_DENIED; Direct3D não aparece no PrintWindow). Use mode: \"rdp\" com "
+      + "scripts/qa/setup_qa_session.py up (launchGame: true, rdpPort 47731). Para forçar, "
+      + "passe forceBackground: true explicitamente.",
+    );
   }
   const maxFrames = a.maxFrames == null ? 10 : Math.round(Number(a.maxFrames));
   if (!Number.isFinite(maxFrames) || maxFrames < 1 || maxFrames > 200) {
@@ -74,6 +85,7 @@ export function validateVisualQaOptions(a = {}) {
     intervalSec,
     keys,
     launchGame,
+    forceBackground,
     fallbackVision: a.fallbackVision === true,
     dryRun: a.dryRun === true,
   };
@@ -81,7 +93,12 @@ export function validateVisualQaOptions(a = {}) {
 
 export function toolVisualQaCapture(opts = {}) {
   const o = validateVisualQaOptions(opts);
-  if (o.dryRun) return { ok: true, dryRun: true, ...o };
+  if (o.dryRun) {
+    return {
+      ok: true, dryRun: true, ...o,
+      ...(o.mode === "rdp" ? { cleanupReminder: RDP_CLEANUP_REMINDER } : {}),
+    };
+  }
   const ctx = projectContext(o.projectSlug || undefined);
   if (!ctx.slug) {
     throw new Error("visual_qa_capture precisa de um projeto (projectSlug ou projeto ativo).");
@@ -98,6 +115,7 @@ export function toolVisualQaCapture(opts = {}) {
   if (o.mode === "rdp") args.push("--rdp-port", String(o.rdpPort));
   if (o.keys.length) args.push("--keys", o.keys.join(","));
   if (o.launchGame) args.push("--launch-game");
+  if (o.forceBackground) args.push("--force-background");
   if (o.fallbackVision) args.push("--fallback-vision");
 
   const timeoutMs = (Math.max(180, Math.ceil(o.maxFrames * (o.intervalSec + 5) + 180))
@@ -167,5 +185,8 @@ export function toolVisualQaCapture(opts = {}) {
     report: result.report || "",
     launch: result.launch || null,
     needsReview: review,
+    ...(o.mode === "rdp" ? { cleanupReminder: RDP_CLEANUP_REMINDER } : {}),
+    nextReminder: "Inspecione os PNGs anotados em outDir e trate os achados em needs_review; "
+      + "se algo visual falhar, corrija a causa, refaça o build e valide com validate_patch.",
   };
 }

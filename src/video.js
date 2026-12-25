@@ -63,6 +63,18 @@ export function validateVideoOptions(a = {}) {
   if (fontSize && (fontSize < 12 || fontSize > 200)) {
     throw new Error(`fontSize inválido: ${a.fontSize} (12 a 200; vazio calcula pela altura).`);
   }
+  // Avisos de VRAM (RTX 2060 Super, 8 GB): o motor `band` não usa GPU; LaMa e
+  // ProPainter rodam em CUDA e dependem de ROI recortada, FP16 e segmentos curtos.
+  const vramNotes = [];
+  if (engine === "band") {
+    vramNotes.push("inpaintEngine=band: tarja opaca (Pillow + ffmpeg), não usa GPU/VRAM.");
+  } else {
+    vramNotes.push(`inpaintEngine=${engine} usa CUDA em GPU de 8 GB (RTX 2060 Super): mantenha `
+      + "roiBottomRatio 0.35, FP16 ligado no pipeline e subvideoLength curto.");
+    if (subvideo > 48) {
+      vramNotes.push(`subvideoLength=${subvideo} > 48 pode estourar 8 GB de VRAM em 1080p; reduza o valor ou aumente roiBottomRatio.`);
+    }
+  }
   return {
     videoPath: path.resolve(videoPath),
     projectSlug: a.projectSlug ? String(a.projectSlug) : "",
@@ -72,6 +84,7 @@ export function validateVideoOptions(a = {}) {
     inpaintEngine: engine,
     fontSize,
     reuseAss: a.reuseAss ? path.resolve(String(a.reuseAss)) : "",
+    vramNotes,
     dryRun: a.dryRun === true,
   };
 }
@@ -132,5 +145,9 @@ export function toolTranslateVideo(opts = {}) {
       + `${resultado.output ? ` → ${path.basename(resultado.output)}` : " (dryRun)"}.`,
   });
   touchProject(slug);
-  return { ok: true, project: slug, ...o, ...resultado };
+  return {
+    ok: true, project: slug, ...o, ...resultado,
+    nextReminder: "Confira transições/fade, áudio e overlay em 04_textures/videos; no motor band rode "
+      + "`scripts/video/check_band_residual.py --work-dir <video_work>` e refaça o build se o vídeo for do jogo.",
+  };
 }

@@ -94,7 +94,7 @@ def safe_project_dir(slug):
         return None
     if any(ch in slug for ch in ("/", "\\", ":", "\x00")):
         return None
-    base = os.path.realpath(os.path.join(ROOT, "projects"))
+    base = os.path.realpath(pt.PROJECTS_ROOT)
     cand = os.path.realpath(os.path.join(base, slug))
     if os.path.normcase(os.path.dirname(cand)) != os.path.normcase(base):
         return None
@@ -261,17 +261,37 @@ def main():
     ap.add_argument("slug", nargs="?")
     ap.add_argument("--dry", action="store_true")
     ap.add_argument("--selftest", action="store_true")
+    ap.add_argument("--register", nargs=argparse.REMAINDER, default=None,
+                    help="cria/atualiza continue.json: --register <script.py> [args...]")
+    ap.add_argument("--title", default="", help="titulo do lote (com --register)")
+    ap.add_argument("--cwd", default="", help="cwd do lote (com --register)")
     a = ap.parse_args()
     if a.selftest:
         return selftest()
     slug = str(a.slug or "").strip()
     if not slug:
-        print("Uso: continue_batch.py <slug>")
+        print("Uso: continue_batch.py <slug> [--register <script.py> [args...]]")
         return 2
     project_dir = safe_project_dir(slug)
     if not project_dir:
         print("Slug invalido ou projeto nao encontrado: %s" % slug)
         return 2
+    if a.register:
+        parts = [str(x) for x in a.register]
+        script = parts[0]
+        if script.endswith(".py"):
+            rel = script if script.startswith(("{root}", "{project}")) else "{root}/" + script.replace("\\", "/").lstrip("./")
+            command = ["{python}", "-X", "utf8", rel] + parts[1:]
+        else:
+            command = parts
+        if not validate_command(command):
+            print("Comando invalido para --register.")
+            return 2
+        pt.init_batch(slug, title=a.title or script, command=command, cwd=a.cwd)
+        print(json.dumps({"slug": slug, "registered": True, "command": command,
+                          "continueJson": os.path.join(project_dir, "continue.json")}, ensure_ascii=False))
+        if a.dry:
+            return 0
     progress_file = os.path.join(project_dir, "logs", "progress.json")
     running = active_batch(progress_file)
     if running:

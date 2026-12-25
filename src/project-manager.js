@@ -15,7 +15,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { CONFIG, PROJECT_ROOT } from "./config.js";
+import { CONFIG, PROJECT_ROOT, PROJECTS_ROOT } from "./config.js";
 import { eventSummaryFor, logEvent } from "./logger.js";
 import { ensureContinueBat } from "./progress-tracker.js";
 // Reexportado para as tools que só querem "regerar o painel" sem saber do logger.
@@ -23,6 +23,7 @@ export function syncProjectStatus(slugOrName) {
   return writeProjectStatus(slugOrName);
 }
 
+export { PROJECTS_ROOT };
 export const PROJECTS_DIR = CONFIG.projectsDir;
 export const ACTIVE_FILE = CONFIG.activeProjectFile;
 export const SHARED_DIR = path.join(PROJECTS_DIR, "_shared");
@@ -148,6 +149,25 @@ export function slugify(value) {
   return slug;
 }
 
+/** Rejeita slug explícito com separador, drive ou '..' (nunca sai de PROJECTS_ROOT). */
+export function assertSafeSlugInput(value, field = "slug") {
+  const raw = String(value ?? "").trim();
+  if (!raw || raw === "." || raw === ".." || raw.includes("..") || /[\\/:\u0000]/.test(raw)) {
+    throw new Error(`${field} inválido: "${raw}" (use letras/números; sem separador, drive ou "..").`);
+  }
+  return raw;
+}
+
+/** Garante que o caminho resolvido fica dentro de PROJECTS_ROOT. */
+export function assertInsideProjectsRoot(dir) {
+  const rootAbs = path.resolve(PROJECTS_ROOT);
+  const abs = path.resolve(dir);
+  if (abs !== rootAbs && !abs.startsWith(rootAbs + path.sep)) {
+    throw new Error(`Projeto fora da raiz oficial (PROJECTS_ROOT=${rootAbs}): ${abs}`);
+  }
+  return abs;
+}
+
 export function ensureProjectsRoot() {
   fs.mkdirSync(SHARED_DIR, { recursive: true });
   if (!fs.existsSync(SHARED_GLOSSARY)) {
@@ -182,7 +202,7 @@ export function loadSharedGlossary() {
 /** Caminhos canônicos de um projeto (não cria nada). */
 export function projectPaths(slugOrName) {
   const slug = slugify(slugOrName);
-  const baseDir = path.join(PROJECTS_DIR, slug);
+  const baseDir = assertInsideProjectsRoot(path.join(PROJECTS_DIR, slug));
   const textures = path.join(baseDir, "04_textures");
   const glossaries = path.join(baseDir, "02_glossaries");
   const translated = path.join(baseDir, "03_translated");
@@ -365,7 +385,10 @@ export function toolProjectJournal(input = {}) {
   if (action === "list") {
     const all = readJournal(ctx.slug);
     const limit = Math.max(1, Number(input.limit) || 10);
-    return { ok: true, action, slug: ctx.slug, total: all.length, entries: all.slice(-limit) };
+    return {
+      ok: true, action, slug: ctx.slug, total: all.length, entries: all.slice(-limit),
+      nextReminder: "Leia RESUMO.md antes de decidir; registre cada correção com project_journal(..., scope).",
+    };
   }
   if (action === "add") {
     const entry = input.entry && typeof input.entry === "object" ? input.entry : input;
@@ -378,9 +401,15 @@ export function toolProjectJournal(input = {}) {
       message: `${saved.area}: ${saved.problem} → ${saved.fix}`.slice(0, 300),
       auto_fixed: true,
     });
-    return { ok: true, action, entry: saved, ...md, total: readJournal(ctx.slug).length };
+    return {
+      ok: true, action, entry: saved, ...md, total: readJournal(ctx.slug).length,
+      nextReminder: "Rebuild + validate_patch(syncManifest:false) e aplique no jogo; confirme com aplicar_patch.py --verify-only (applied: 0, failed: 0).",
+    };
   }
-  return { ok: true, action: "summary", ...writeProjectSummary(ctx.slug) };
+  return {
+    ok: true, action: "summary", ...writeProjectSummary(ctx.slug),
+    nextReminder: "Use action:add para registrar correções; RESUMO.md é a memória que sobrevive a rebuild.",
+  };
 }
 
 /** Caminhos do modo legado (temp/workspace) — usado só quando não há projeto. */
@@ -498,6 +527,9 @@ export function listProjects() {
 export function createProject(input = {}) {
   const name = String(input.name || input.slug || "").trim();
   if (!name) throw new Error("project_create precisa de `name` (ou `slug`).");
+  if (input.slug !== undefined && input.slug !== null && String(input.slug).trim() !== "") {
+    assertSafeSlugInput(input.slug);
+  }
   const slug = slugify(input.slug || name);
   ensureProjectsRoot();
   const p = projectPaths(slug);
@@ -567,6 +599,9 @@ export function initProject(input = {}) {
   const gameDir = String(input.gameDir || input.game_dir || "").trim();
   if (!gameDir) throw new Error("init_project precisa de `gameDir`.");
   if (!fs.existsSync(gameDir)) throw new Error(`Pasta do jogo não encontrada: ${gameDir}`);
+  if (input.slug !== undefined && input.slug !== null && String(input.slug).trim() !== "") {
+    assertSafeSlugInput(input.slug);
+  }
   const name = String(input.projectName || input.name || path.basename(gameDir) || "projeto").trim();
   const slug = slugify(input.slug || name);
   const existed = projectExists(slug);
@@ -589,7 +624,11 @@ export function initProject(input = {}) {
   const activate = input.activate !== false;
   if (activate) writeActiveSlug(slug);
   const st = writeProjectStatus(slug);
-  return { ok: true, created: !existed, slug, project: readProject(slug), paths: projectPaths(slug), status: st.summary, statusPath: st.statusPath, activated: activate };
+  return {
+    ok: true, created: !existed, slug, projectsRoot: PROJECTS_ROOT,
+    project: readProject(slug), paths: projectPaths(slug), status: st.summary, statusPath: st.statusPath, activated: activate,
+    nextReminder: "Rode detect_engine e locate_text_surfaces (leia logs/events.jsonl) e leia o playbook novo_jogo_e_extracao; o projeto vive em PROJECTS_ROOT/<slug>.",
+  };
 }
 
 /** select_project: troca o ativo e devolve project.json + resumo do STATUS.md. */

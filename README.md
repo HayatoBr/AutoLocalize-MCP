@@ -4,10 +4,31 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-**Versão:** v0.40.0 · **31 tools MCP** · **126 testes** — os mesmos valores de
+**Versão:** v0.40.0 · **31 tools MCP** · **132 testes** — os mesmos valores de
 `package.json` e `STATUS.md`.
 
-- **31 tools MCP** (stdio) e **126 testes** locais que rodam **sem GPU**.
+- **Roteamento por playbooks (v0.40.0+):** `AGENTS.md` virou manual de
+  roteamento (≤ 250 linhas) com **Tabela de Gatilhos** e **PRÉ-VOO** de 4 linhas;
+  os 7 roteiros de 1 página ficam em `playbooks/` (`traducao_lote`,
+  `traducao_texturas`, `traducao_videos`, `qa_visual_jogo`, `build_e_release`,
+  `novo_jogo_e_extracao`, `correcao_bug`). Antes do primeiro comando, leia o
+  playbook aplicável por inteiro.
+- **Raiz única `PROJECTS_ROOT` (v0.40.0+):** todos os projetos vivem em
+  `F:\AutoLocalize-MCP\projects\<slug>` (default `<repo>/projects`;
+  `AUTOLOCALIZE_PROJECTS` só em caso explícito), lida pelo JS e pelos scripts
+  Python (`project_paths.py`, `progress_tracker.py`, `continue_batch.py`,
+  `visual_qa_capture.py`). `init_project` aceita `slug` opcional e recusa
+  separador, drive ou `..`; não há tool separada de importação — projeto externo
+  é copiado para a mesma raiz e normalizado por `init_project`.
+- **Travas e lembretes (v0.40.0+):** `visual_qa_capture` recusa
+  `mode:"background"` + `launchGame` no Windows 11 sem `forceBackground:true`
+  (use `mode:"rdp"` + `setup_qa_session.py up/down`; resposta traz
+  `cleanupReminder`); toda tool registrada tem descrição com quando usar e
+  armadilha em `src/tool-catalog.js`; respostas críticas trazem `nextReminder`;
+  `translate_video` devolve `vramNotes` para os 8 GB da RTX 2060 Super;
+  `continue_batch.py --register` cria `continue.json`.
+
+- **31 tools MCP** (stdio) e **132 testes** locais que rodam **sem GPU**.
 - **Slot medido por chave na tabela de UI** (v0.31.4): `05_review/ui_width_allow.json`
   dá o `columns` medido na tela para o rótulo cujo original en é mais curto que a
   caixa real (`Hard` → `Difícil` no menu de dificuldade); o scanner
@@ -219,9 +240,11 @@ o JS (`project_status`/`init_project`/`select_project`).
 reaproveita essas traduções e só manda ao Ollama o que ainda não existe.
 
 ### Tools de projeto
-- `init_project(gameDir, projectName?, sourceLang?, tone?, engine?, exePath?)` —
-  slug limpo a partir do nome (`"GuJian 3"` → `gujian-3`), cria `01_extracted` …
-  `06_build`, `project.json`, `STATUS.md`, rascunho de glossário e define o ativo.
+- `init_project(gameDir, projectName?, slug?, sourceLang?, tone?, engine?,
+  exePath?)` — slug limpo a partir do nome (`"GuJian 3"` → `gujian-3`), cria
+  `01_extracted` … `06_build`, `logs/`, `05_review/`, `project.json`,
+  `STATUS.md`, `RESUMO.md`, rascunho de glossário e define o ativo; grava sempre
+  em `PROJECTS_ROOT/<slug>` e recusa slug com separador, drive ou `..`.
 - `select_project(projectSlug)` — troca `_active.json` e devolve `project.json` +
   resumo e conteúdo do `STATUS.md`.
 - `list_projects()` — ativo, engine, strings extraídas/traduzidas, texturas
@@ -241,7 +264,7 @@ reaproveita essas traduções e só manda ao Ollama o que ainda não existe.
 npm install
 # dependências Python do pipeline (PIL, OCR, download de modelos)
 tools\env\Scripts\python.exe -m pip install -r requirements.txt
-npm test      # 126 testes, sem GPU e sem ComfyUI ativo
+npm test      # 132 testes, sem GPU e sem ComfyUI ativo
 npm start     # sobe o servidor MCP (stdio: Claude Desktop / app MCP)
 ```
 
@@ -1038,7 +1061,7 @@ sair. Sem `tools/env`, cai para `pythonw` do PATH.
 
 ## Testes
 
-`npm test` roda **126 testes** sem GPU, sem ComfyUI ativo e sem rede. Cobrem:
+`npm test` roda **132 testes** sem GPU, sem ComfyUI ativo e sem rede. Cobrem:
 estrutura/metadados de projeto, `init_project`/`select_project`/`list_projects`,
 isolamento total entre dois projetos, `detect_engine` registrando `project.json`,
 `validate_patch` alimentando `05_review/`, memória de tradução (sha1 e chave
@@ -1154,6 +1177,15 @@ F1–F7 cobrem CJK/kana e `skipQa`, `parseTableXml` com aspas/CDATA/rich-text,
 `validate_patch` recursivo com `occurrence`/`syncManifest: false`, sync bloqueando
 CJK/placeholder, pausa assíncrona, launcher com lock, validador de build,
 fallback do HUD sem Pillow e schemas/Config documentados.
+
+**v0.40.0 (documentação, playbooks e travas)** adiciona (127–132): `AGENTS.md`
+enxuto (≤ 250 linhas, Tabela de Gatilhos, PRÉ-VOO, termos críticos), os 7
+playbooks em `playbooks/`, descrição obrigatória de toda tool em
+`src/tool-catalog.js` + citação em `AGENTS.md`/playbooks, `PROJECTS_ROOT` único
+(JS/Python) com slug seguro e `init_batch`/`continue_batch.py --register`, trava
+Windows 11 do QA visual (`forceBackground`/`--force-background` e
+`cleanupReminder`) e `nextReminder`/`vramNotes` nas tools críticas. Total
+**132/132**.
 
 ## Manutenção da documentação
 
