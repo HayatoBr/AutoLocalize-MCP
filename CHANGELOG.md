@@ -27,7 +27,9 @@ patch aplicado (`85554 applied`, `failed 0`, `--verify-only` limpo). Instalador
 NSIS recompilado após confirmação do usuário: 151 `.pat`, 25.662.761 B, MD5
 `93aa647ebdf848ceb142bb3fb84a89a5` (cópia em `06_build/release/`); o `.pat` do
 DLL e os `.pat` 146–151 aplicados ao pristino em pasta temp reproduzem os MD5
-do build. Detalhes: `ROADMAP.md`.
+do build. ZIP `bloodyspell_PTBR_v1.0.zip` (25.440.148 B, MD5
+`d397e7741fb08a32b8a970fb8343b9f4`) e `release/LEIA-ME.txt`/`POST.md`
+regenerados com o exe novo e os números atuais. Detalhes: `ROADMAP.md`.
 
 **v0.40.0 (dryRun/pré-voo + servidor não bloqueante; 31 tools, 135 testes):**
 as tools de escrita `promote_fix`, `resolve_review`, `build_translation_patch`,

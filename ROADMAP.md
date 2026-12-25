@@ -177,7 +177,11 @@ fontes ok, `fontMetricDrift 0`). Instalador NSIS recompilado em 25/12 após
 confirmação do usuário: 151 `.pat` (79.564.076 B), 25.662.761 B, MD5
 `93aa647ebdf848ceb142bb3fb84a89a5`, cópia em `06_build/release/`; os `.pat`
 1/146–151 aplicados aos pristinos em pasta temp deram os MD5 do build (DLL
-`3b3ce61a…`). ZIP e `release/LEIA-ME.txt`/`POST.md` não foram regenerados.
+`3b3ce61a…`). ZIP `release/bloodyspell_PTBR_v1.0.zip` regenerado (25.440.148 B, MD5
+`d397e7741fb08a32b8a970fb8343b9f4`, com o exe novo) e `release/LEIA-ME.txt` /
+`POST.md` atualizados com o MD5 novo e os números atuais (151 arquivos, 610
+textos no DLL, 133 rótulos em assets, 882 falas de cena em 42 cenários, 2.125
+rótulos em 143 cenas, 22 imagens, 156 tabelas/14.425 registros).
 
 ## ✅ HUD com Pausar/Continuar + `continuar_traducao.bat` automático por projeto (v0.39.0, 31 tools, 112 testes)
 

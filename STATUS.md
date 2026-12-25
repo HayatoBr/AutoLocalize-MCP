@@ -27,8 +27,9 @@ Instalador NSIS `06_build/installer/bloodyspell_PTBR_setup.exe` recompilado em
 `93aa647ebdf848ceb142bb3fb84a89a5`; cópia em `06_build/release/`) já contém a
 correção do DLL (`Assembly-CSharp.dll` `3b3ce61a0db1f49227866079d7e76036`); o
 `.pat` do DLL e os 4 `.assets` principais aplicados ao pristino em pasta temp
-reproduzem os MD5 do build. O ZIP e os textos `release/LEIA-ME.txt`/`POST.md`
-seguem de 07/12 (sem regenerar). Heap `#US` remontado (mapa 610) e 23 rótulos
+reproduzem os MD5 do build. ZIP `06_build/release/bloodyspell_PTBR_v1.0.zip` (25.440.148 B, MD5
+`d397e7741fb08a32b8a970fb8343b9f4`, com o exe novo) e `release/LEIA-ME.txt` /
+`POST.md` regenerados em 25/12 com os números atuais. Heap `#US` remontado (mapa 610) e 23 rótulos
 novos (`assets-ui`, inclui `sharedassets24.assets`). Open: nenhum.
 
 | Etapa | Pasta | O que entrega |
