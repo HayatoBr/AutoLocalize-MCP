@@ -5,7 +5,34 @@
 > próximo passo). Tool/parâmetro/etapa novos só entram com `AGENTS.md` atualizado.
 > Versão/tools/testes batem com `package.json` e `STATUS.md`.
 >
-> Atual: **v0.40.0 · 31 tools · 132/132 testes**.
+> Atual: **v0.40.0 · 31 tools · 134/134 testes**.
+
+## ✅ Correções P0 de robustez (v0.40.0, 31 tools, 134 testes)
+
+**Mudança (sem tool nova):** `detect_engine` normaliza separadores no Windows
+(RPG Maker `www/data/system.json` deixa de escapar), só reconhece `.assets` de
+verdade (não `*.assets.bak`) e não cria projeto para engine `unknown`.
+`extraction_coverage` calcula `orphansTotal` antes de cortar a lista (antes
+relatava no máximo 100), casa caminho relativo/sufixo do JSONL e não trata
+`.exe`/`.dll` como superfície de texto. `extract_archive` extrai ZIP em Node
+puro (`zlib`, sem PowerShell) com bloqueio de path traversal/zip slip, reconhece
+`.pak` que é ZIP por magic e não registra ferramenta para `.pck`/`.rpa`.
+`smoke_test_game` só aprova com `Player.log` não vazio (`logEmpty:false`),
+procura log recente no LocalLow e expõe `logDir`/`logFile`/`exitCode`.
+`apply_patches` separa regras por camada/engine/id (id duplicado não colide),
+só considera "já aplicado" replace literal específico (>=3 chars, sem `$1`),
+reporta linhas JSONL inválidas e ids duplicados, e não escreve eventos em
+dry-run. `review_translation` roda a cascata em dry-run por padrão
+(`autoPatches:true` grava em `03_translated/`). `texture_glossary_build`
+pré-valida manifesto/scripts/workflow com `toolTextureGlossaryValidate` (export
+antes órfão); `review_translation` aceita `pairs` sem `source` obrigatório e
+`backTranslateSample` no schema.
+
+**Verificado:** `npm test` 134/134 (testes 133–134 novos cobrem os 7 P0).
+Nenhum arquivo em `projects/` foi alterado; 31 tools e v0.40.0 mantidas.
+
+**Limitação:** as correções são de robustez/segurança; execução longa continua
+síncrona (`spawnSync`) — migrar para job assíncrono fica para o próximo ciclo.
 
 ## ✅ Documentação, playbooks e travas de execução (v0.40.0, 31 tools, 132 testes)
 

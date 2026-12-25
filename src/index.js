@@ -255,21 +255,24 @@ server.tool("translate_texts", TOOL_DESCRIPTIONS.translate_texts, {
 })));
 server.tool("review_translation", TOOL_DESCRIPTIONS.review_translation, {
   pairs: z.array(z.object({
-    source: z.string(), translation: z.string(), table: z.string().optional(),
-    id: z.string().optional(), field: z.string().optional(), kind: z.string().optional(),
+    source: z.string().optional(), translation: z.string().optional(), target: z.string().optional(),
+    text: z.string().optional(), original: z.string().optional(), pivot: z.string().optional(),
+    table: z.string().optional(), id: z.string().optional(), field: z.string().optional(), kind: z.string().optional(),
   })).optional(),
   records: z.array(translationRecord).optional(),
   sourceLang: z.string().optional(), backTranslate: z.boolean().optional(),
+  backTranslateSample: z.number().optional(),
   projectSlug: z.string().optional(), resolve: z.boolean().optional(), maxGrowth: z.number().optional(),
+  autoPatches: z.boolean().optional(),
 }, async (a) => asText(await toolReviewTranslation(a.pairs || [], {
   sourceLang: a.sourceLang || "en", backTranslate: a.backTranslate === true,
-  backTranslateSample: a.backTranslate ? 3 : 0, projectSlug: a.projectSlug,
-  records: a.records, resolve: a.resolve, maxGrowth: a.maxGrowth,
+  backTranslateSample: a.backTranslate ? (a.backTranslateSample ?? 3) : 0, projectSlug: a.projectSlug,
+  records: a.records, resolve: a.resolve, maxGrowth: a.maxGrowth, autoPatches: a.autoPatches === true,
 })));
 server.tool("analyze_unknown_format", TOOL_DESCRIPTIONS.analyze_unknown_format, { filePath: z.string() }, async ({ filePath }) => asText(await toolAnalyzeUnknownFormat(filePath)));
 // ---- Guards do Gedonia (v0.3.0) ----
 server.tool("clean_map", TOOL_DESCRIPTIONS.clean_map, { map: z.record(z.string()) }, async ({ map }) => asText(cleanMap(map)));
-server.tool("smoke_test_game", TOOL_DESCRIPTIONS.smoke_test_game, { exePath: z.string(), company: z.string().optional(), product: z.string().optional(), timeoutSec: z.number().optional(), projectSlug: z.string().optional() }, async (a) => asText(toolSmokeTestGame(a.exePath, a)));
+server.tool("smoke_test_game", TOOL_DESCRIPTIONS.smoke_test_game, { exePath: z.string(), company: z.string().optional(), product: z.string().optional(), timeoutSec: z.number().optional(), logDir: z.string().optional(), logFile: z.string().optional(), projectSlug: z.string().optional() }, async (a) => asText(toolSmokeTestGame(a.exePath, a)));
 
 const transport = new StdioServerTransport();
 await server.connect(transport);

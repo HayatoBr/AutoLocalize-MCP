@@ -42,6 +42,14 @@ export function classifyFile(p) {
   return "other";
 }
 
+const NON_TEXT_CLASSES = new Set(["other", "exe", "managed-dll"]);
+/** Arquivo com potencial de texto (para cobertura): ignora executáveis e DLLs. */
+export function isTextBearingFile(p) {
+  return !NON_TEXT_CLASSES.has(classifyFile(p));
+}
+
+const normPath = (p) => String(p || "").replace(/\\/g, "/").replace(/\/+/g, "/").toLowerCase();
+
 function pickPython() {
   for (const p of [
     path.join(PROJECT_ROOT, "tools", "env", "Scripts", "python.exe"),
@@ -325,10 +333,30 @@ export function toolExtractionCoverage(gameDir, jsonlPaths = [], project) {
   if (!gameDir || !fs.existsSync(gameDir)) throw new Error(`Pasta do jogo nao encontrada: ${gameDir}`);
   const ctx = projectContext(project);
   const all = walk(gameDir).filter((p) => { try { return fs.statSync(p).isFile(); } catch { return false; } });
-  const scanned = new Set();
+  const scannedKeys = new Set();
+  const scannedSuffixes = new Set();
+  const scannedOriginal = new Set();
   const byLang = {}, bySurface = {};
   let strings = 0;
   const perFile = {};
+  const addScanned = (raw) => {
+    const key = normPath(raw);
+    if (!key) return;
+    scannedOriginal.add(key);
+    scannedKeys.add(key);
+    let absKey = key;
+    if (!path.isAbsolute(String(raw))) {
+      absKey = normPath(path.resolve(gameDir, String(raw)));
+      scannedKeys.add(absKey);
+    }
+    // Extratores variam entre caminho absoluto, relativo e só o nome: guarda
+    // sufixos de caminho para casar sem esconder órfão real.
+    const segs = absKey.split("/");
+    for (let i = Math.max(0, segs.length - 12); i < segs.length; i++) {
+      const suffix = segs.slice(i).join("/");
+      if (suffix) scannedSuffixes.add(suffix);
+    }
+  };
   for (const j of jsonlPaths) {
     if (!j || !fs.existsSync(j)) continue;
     for (const line of fs.readFileSync(j, "utf8").split("\n")) {
@@ -338,30 +366,38 @@ export function toolExtractionCoverage(gameDir, jsonlPaths = [], project) {
         const r = JSON.parse(s);
         strings++;
         if (r.file) {
-          scanned.add(L(r.file));
+          addScanned(r.file);
           perFile[L(r.file)] = (perFile[L(r.file)] || 0) + 1;
         }
         if (r.lang) byLang[r.lang] = (byLang[r.lang] || 0) + 1;
       } catch { /* linha parcial de resume: ignora */ }
     }
   }
-  const orphans = all
-    .filter((f) => { const s = classifyFile(f); return s !== "other" && !scanned.has(L(f)) && !scanned.has(L(path.resolve(f))); })
-    .slice(0, 100);
-  for (const f of scanned) {
+  const isScanned = (f) => {
+    const abs = normPath(path.resolve(f));
+    if (scannedKeys.has(abs)) return true;
+    const rel = normPath(path.relative(gameDir, f));
+    return Boolean(rel) && !rel.startsWith("../") && (scannedKeys.has(rel) || scannedSuffixes.has(rel));
+  };
+  const textFiles = all.filter(isTextBearingFile);
+  const orphanFiles = textFiles.filter((f) => !isScanned(f));
+  const orphansTotal = orphanFiles.length;
+  const orphans = orphanFiles.slice(0, 100);
+  for (const f of scannedOriginal) {
     const s = classifyFile(f);
     bySurface[s] = (bySurface[s] || 0) + 1;
   }
-  const scannedTextBearing = all.filter((f) => classifyFile(f) !== "other" && (scanned.has(L(f)) || scanned.has(L(path.resolve(f))))).length;
-  const textBearing = all.filter((f) => classifyFile(f) !== "other").length;
+  const scannedTextBearing = textFiles.filter(isScanned).length;
+  const textBearing = textFiles.length;
   const result = {
-    ok: orphans.length === 0, project: ctx.slug, gameDir,
+    ok: orphansTotal === 0, project: ctx.slug, gameDir,
     files: all.length, textBearing, scannedTextBearing,
     coverage: textBearing ? `${Math.round((scannedTextBearing / textBearing) * 100)}%` : "n/a",
     strings, stringsByLang: byLang, scannedFilesBySurface: bySurface,
-    orphans: orphans.slice(0, 50), orphansTotal: orphans.length,
-    message: orphans.length
-      ? `${orphans.length} arquivo(s) com potencial de texto NUNCA varridos — rode o sweep neles antes de traduzir.`
+    orphans: orphans.slice(0, 50), orphansTotal, orphansTruncated: orphansTotal > 50,
+    ignoredNonText: all.length - textBearing,
+    message: orphansTotal
+      ? `${orphansTotal} arquivo(s) com potencial de texto NUNCA varridos — rode o sweep neles antes de traduzir.`
       : `Cobertura total: ${scannedTextBearing}/${textBearing} arquivos com ${strings} strings.`,
   };
   if (!ctx.legacy) {
@@ -371,13 +407,13 @@ export function toolExtractionCoverage(gameDir, jsonlPaths = [], project) {
     result.coverageFile = ctx.dirs.coverage;
     logEvent(ctx.slug, {
       stage: "01_extract",
-      severity: orphans.length ? "error" : "info",
-      code: orphans.length ? CODES.EXTRACT_TRUNCATED : "I_COVERAGE_OK",
+      severity: orphansTotal ? "error" : "info",
+      code: orphansTotal ? CODES.EXTRACT_TRUNCATED : "I_COVERAGE_OK",
       target: { file: ctx.dirs.coverage },
-      message: orphans.length
-        ? `${orphans.length} arquivo(s) com texto nunca varrido(s) — extração incompleta.`
+      message: orphansTotal
+        ? `${orphansTotal} arquivo(s) com texto nunca varrido(s) — extração incompleta.`
         : `Cobertura total: ${scannedTextBearing}/${textBearing} arquivos, ${strings} string(s).`,
-      suggested_action: orphans.length ? "Rodar raw-strings-sweep.py nos órfãos e repetir extraction_coverage." : "",
+      suggested_action: orphansTotal ? "Rodar raw-strings-sweep.py nos órfãos e repetir extraction_coverage." : "",
     });
   }
   return result;

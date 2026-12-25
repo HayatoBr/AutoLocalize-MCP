@@ -13,7 +13,9 @@
 2. Se a causa for padrão/termo/QA/adaptador, use
    `promote_fix(projectSlug, fixType, targetScope, rule, reason)` — promova a
    **causa**, não a string isolada.
-3. Rode `apply_patches` e `review_translation` de novo.
+3. Rode `apply_patches` e `review_translation` de novo. `review_translation` roda
+   a cascata em dry-run por padrão; para gravar patch dentro do QA use
+   `autoPatches: true` (o normal é rodar `apply_patches` antes).
 4. Rebuild + auditoria: `build_offset_patch(projectSlug)` ->
    `validate_patch(projectSlug, syncManifest: false)`. Se `fontCoverage`
    `partial`/`missing` ou `fontMetricDrift`, rode `patch_font(projectSlug)` e

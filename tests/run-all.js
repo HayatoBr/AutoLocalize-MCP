@@ -4327,6 +4327,155 @@ makeNsisFixture();
   ok("nextReminder nas tools críticas e vramNotes (8 GB) no translate_video");
 }
 
-const TOTAL = 132;
+// 133. P0: detect_engine Windows, extraction_coverage sem teto, zip seguro, extract_archive e smoke
+{
+  const engines = await import("../src/engines.js");
+  const extractPlan = await import("../src/extract-plan.js");
+  const toolsMod = await import("../src/tools.js");
+  const pm = await import("../src/project-manager.js");
+  const { parsePlayerLog } = await import("../src/smoke.js");
+
+  // detect_engine: RPG Maker no Windows (www\data\system.json) e .assets falso positivo
+  const rpgDir = path.join(root, "temp", "fake-rpg");
+  fs.rmSync(rpgDir, { recursive: true, force: true });
+  fs.mkdirSync(path.join(rpgDir, "www", "data"), { recursive: true });
+  fs.writeFileSync(path.join(rpgDir, "www", "data", "system.json"), "{}");
+  const rp = engines.toolDetectEngine(rpgDir);
+  assert(rp.engine === "rpgmaker" && !rp.project, JSON.stringify(rp).slice(0, 300));
+  const assetsDir = path.join(root, "temp", "fake-assets-bak");
+  fs.rmSync(assetsDir, { recursive: true, force: true });
+  fs.mkdirSync(assetsDir, { recursive: true });
+  fs.writeFileSync(path.join(assetsDir, "notas.assets.bak"), "x");
+  const fa = engines.toolDetectEngine(assetsDir);
+  assert(fa.engine === "unknown" && fa.project === null && typeof fa.note === "string", JSON.stringify(fa).slice(0, 300));
+
+  // extraction_coverage: orphansTotal real (>100) e caminho relativo casando
+  const covDir = path.join(root, "temp", "fake-cov");
+  fs.rmSync(covDir, { recursive: true, force: true });
+  fs.mkdirSync(path.join(covDir, "sub"), { recursive: true });
+  fs.writeFileSync(path.join(covDir, "sub", "a.txt"), "x");
+  for (let i = 0; i < 105; i++) fs.writeFileSync(path.join(covDir, `f${i}.txt`), "x");
+  const covSlug = `test-p0-cov-${process.pid}`;
+  const covProjDir = path.join(root, "projects", covSlug);
+  fs.rmSync(covProjDir, { recursive: true, force: true });
+  pm.createProject({ name: "P0 Cov", slug: covSlug, activate: false });
+  const covAll = extractPlan.toolExtractionCoverage(covDir, [], covSlug);
+  assert(covAll.ok === false && covAll.orphansTotal === 106 && covAll.orphans.length === 50 && covAll.orphansTruncated === true,
+    JSON.stringify({ ok: covAll.ok, total: covAll.orphansTotal, shown: covAll.orphans.length }).slice(0, 200));
+  const relJsonl = path.join(root, "temp", "cov-rel.jsonl");
+  fs.writeFileSync(relJsonl, JSON.stringify({ file: "sub/a.txt", lang: "en", text: "A" }) + "\n");
+  const covRel = extractPlan.toolExtractionCoverage(covDir, [relJsonl], covSlug);
+  assert(covRel.orphansTotal === 105 && !covRel.orphans.map((f) => path.basename(f)).includes("a.txt"),
+    JSON.stringify({ total: covRel.orphansTotal, orphans: covRel.orphans.slice(0, 3) }).slice(0, 300));
+  fs.rmSync(covProjDir, { recursive: true, force: true });
+
+  // ZIP: extração stored funciona; path traversal é recusado antes de gravar
+  const storeZip = (entries) => {
+    const parts = [], central = [];
+    let offset = 0;
+    for (const { name, data } of entries) {
+      const nb = Buffer.from(name, "utf8");
+      const body = Buffer.from(data || "", "utf8");
+      const lh = Buffer.alloc(30);
+      lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(20, 4);
+      lh.writeUInt16LE(0, 6); lh.writeUInt16LE(0, 8);
+      lh.writeUInt32LE(0, 14); lh.writeUInt32LE(body.length, 18); lh.writeUInt32LE(body.length, 22);
+      lh.writeUInt16LE(nb.length, 26);
+      parts.push(lh, nb, body);
+      const ch = Buffer.alloc(46);
+      ch.writeUInt32LE(0x02014b50, 0); ch.writeUInt16LE(20, 4); ch.writeUInt16LE(20, 6);
+      ch.writeUInt32LE(0, 16); ch.writeUInt32LE(body.length, 20); ch.writeUInt32LE(body.length, 24);
+      ch.writeUInt16LE(nb.length, 28); ch.writeUInt32LE(offset, 42);
+      central.push(ch, nb);
+      offset += lh.length + nb.length + body.length;
+    }
+    const cd = Buffer.concat(central);
+    const end = Buffer.alloc(22);
+    end.writeUInt32LE(0x06054b50, 0);
+    end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(entries.length, 10);
+    end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(offset, 16);
+    return Buffer.concat([...parts, cd, end]);
+  };
+  const zipOk = path.join(root, "temp", "p0-ok.zip");
+  const zipOut = path.join(root, "temp", "p0-ok-out");
+  fs.rmSync(zipOut, { recursive: true, force: true });
+  fs.writeFileSync(zipOk, storeZip([{ name: "dir/ok.txt", data: "olá" }]));
+  const zr = toolsMod.extractZipSafe(zipOk, zipOut);
+  assert(zr.files === 1 && fs.readFileSync(path.join(zipOut, "dir", "ok.txt"), "utf8") === "olá", JSON.stringify(zr));
+  const zipEvil = path.join(root, "temp", "p0-evil.zip");
+  fs.writeFileSync(zipEvil, storeZip([{ name: "../p0-evil.txt", data: "x" }]));
+  assert.throws(() => toolsMod.extractZipSafe(zipEvil, zipOut), /path traversal|fora da pasta/i);
+  assert(!fs.existsSync(path.join(root, "temp", "p0-evil.txt")), "zip slip gravou fora do destino");
+
+  // extract_archive: .pck sem extrator não registra ferramenta no projeto
+  const zipSlug = `test-p0-zip-${process.pid}`;
+  const zipDirProj = path.join(root, "projects", zipSlug);
+  fs.rmSync(zipDirProj, { recursive: true, force: true });
+  pm.createProject({ name: "P0 Zip", slug: zipSlug, engine: "godot", activate: false });
+  const pck = path.join(root, "temp", "fake.pck");
+  fs.writeFileSync(pck, "GDPC");
+  assert.throws(() => toolsMod.toolExtractArchive(pck, path.join(root, "temp", "pck-out"), zipSlug), /sem extrator autom[aá]tico/i);
+  assert(!/GodotPckTool/.test(fs.readFileSync(path.join(zipDirProj, "project.json"), "utf8")), "registrou ferramenta sem extrair");
+  fs.rmSync(zipDirProj, { recursive: true, force: true });
+
+  // smoke: log vazio não pode aprovar
+  const empty = parsePlayerLog("");
+  assert(empty.ok === false && empty.logEmpty === true && empty.issues.some((i) => i.kind === "missing-log"), JSON.stringify(empty).slice(0, 300));
+  ok("P0: detect_engine Windows, coverage sem teto, zip sem traversal, extract_archive e smoke sem falso positivo");
+}
+
+// 134. P0: apply_patches (id duplicado, falso já aplicado, JSONL inválido), review sem efeito colateral e textura pré-validada
+{
+  const pm = await import("../src/project-manager.js");
+  const patcher = await import("../src/patcher.js");
+  const tr = await import("../src/translate.js");
+  const tex = await import("../src/textures.js");
+  const engineName = `p0-engine-${process.pid}`;
+  const slug = `test-p0-patch-${process.pid}`;
+  fs.rmSync(path.join(root, "projects", slug), { recursive: true, force: true });
+  fs.rmSync(path.join(root, "engines", engineName), { recursive: true, force: true });
+  const p = pm.createProject({ name: "P0 Patch", slug, engine: engineName, activate: false });
+  fs.mkdirSync(path.join(root, "engines", engineName), { recursive: true });
+  fs.writeFileSync(path.join(root, "engines", engineName, "patches.engine.jsonl"),
+    JSON.stringify({ id: "P001", scope: "engine", match: { regex: "NaoExisteP0", flags: "g" }, replace: "NadaAqui", expected_hits: 0, reason: "id igual em outra camada" }) + "\n");
+  fs.writeFileSync(path.join(p.paths.translated, "dialog.jsonl"), [
+    { table: "Dialog_en", id: "1", field: "text", translation: "Sem Rosto falou." },
+    { table: "Dialog_en", id: "2", field: "text", translation: "O do era curto." },
+  ].map((r) => JSON.stringify(r)).join("\n") + "\n");
+  // replace curto ("do") não prova idempotência; linha inválida é reportada; id P001 repete entre engine e projeto
+  fs.writeFileSync(p.paths.patches, JSON.stringify({
+    id: "P001", scope: "project", match: { table: "Dialog_en", regex: "\\bFulano\\b", flags: "g" },
+    replace: "do", expected_hits: 1, reason: "regra obsoleta com replace curto",
+  }) + "\n{linha invalida}\n");
+  const r1 = patcher.applyPatches(slug);
+  assert(r1.stale.includes("P001"), JSON.stringify({ stale: r1.stale, invalid: r1.invalidRules }));
+  assert(r1.invalidRules.length === 1 && r1.invalidRules[0].line === 2, JSON.stringify(r1.invalidRules));
+  assert(r1.duplicateIds.some((d) => d.id === "P001" && d.layers.includes("engine") && d.layers.includes("project")), JSON.stringify(r1.duplicateIds));
+  // review_translation não grava patches por padrão; autoPatches:true grava
+  const file = path.join(p.paths.translated, "dialog.jsonl");
+  fs.writeFileSync(file, JSON.stringify({ table: "Dialog_en", id: "3", field: "text", translation: "O Faceless sumiu." }) + "\n");
+  const before = fs.readFileSync(file, "utf8");
+  const rev = await tr.toolReviewTranslation(
+    [{ source: "Faceless", translation: "O Faceless sumiu.", table: "Dialog_en", id: "3", field: "text" }],
+    { projectSlug: slug },
+  );
+  assert(rev.patches && rev.patches.dryRun === true && rev.patches.applied === 0, JSON.stringify(rev.patches).slice(0, 300));
+  assert(fs.readFileSync(file, "utf8") === before, "review_translation gravou patches sem autoPatches");
+  const rev2 = await tr.toolReviewTranslation(
+    [{ source: "Faceless", translation: "O Faceless sumiu.", table: "Dialog_en", id: "3", field: "text" }],
+    { projectSlug: slug, autoPatches: true },
+  );
+  assert(rev2.patches && rev2.patches.dryRun === false && rev2.patches.mode === "apply", JSON.stringify(rev2.patches).slice(0, 300));
+  // textura: build pré-valida manifesto/scripts/workflow antes do OCR (absorve texture_glossary_validate)
+  const texSrc = fs.readFileSync(path.join(root, "src", "textures.js"), "utf8");
+  assert(/const validation = toolTextureGlossaryValidate\(manifestPath/.test(texSrc), "toolTextureGlossaryBuild sem pré-validação");
+  await assert.rejects(() => tex.toolTextureGlossaryBuild(path.join(root, "temp", "p0-sem-manifesto.json"), { projectSlug: slug }),
+    /Manifesto não encontrado|nao encontrado/i);
+  fs.rmSync(path.join(root, "engines", engineName), { recursive: true, force: true });
+  fs.rmSync(path.join(root, "projects", slug), { recursive: true, force: true });
+  ok("P0: apply_patches (id duplicado/JSONL inválido/idempotência), review sem gravar patch e textura pré-validada");
+}
+
+const TOTAL = 134;
 assert.strictEqual(pass, TOTAL, `esperava ${TOTAL} testes, rodei ${pass}`);
 console.log(`\n${pass}/${TOTAL} testes passaram.`);

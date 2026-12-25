@@ -4,7 +4,7 @@ Servidor MCP local que dá ferramentas para a IA traduzir um jogo sozinha:
 extrai textos, traduz para PT-BR (com glossário), valida o patch, reempacota o
 mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta externa.
 
-**Versão:** v0.40.0 · **31 tools MCP** · **132 testes** — os mesmos valores de
+**Versão:** v0.40.0 · **31 tools MCP** · **134 testes** — os mesmos valores de
 `package.json` e `STATUS.md`.
 
 - **Roteamento por playbooks (v0.40.0+):** `AGENTS.md` virou manual de
@@ -28,7 +28,7 @@ mod **e traduz as texturas** — tudo dentro deste repositório, sem pasta exter
   `translate_video` devolve `vramNotes` para os 8 GB da RTX 2060 Super;
   `continue_batch.py --register` cria `continue.json`.
 
-- **31 tools MCP** (stdio) e **132 testes** locais que rodam **sem GPU**.
+- **31 tools MCP** (stdio) e **134 testes** locais que rodam **sem GPU**.
 - **Slot medido por chave na tabela de UI** (v0.31.4): `05_review/ui_width_allow.json`
   dá o `columns` medido na tela para o rótulo cujo original en é mais curto que a
   caixa real (`Hard` → `Difícil` no menu de dificuldade); o scanner
@@ -264,7 +264,7 @@ reaproveita essas traduções e só manda ao Ollama o que ainda não existe.
 npm install
 # dependências Python do pipeline (PIL, OCR, download de modelos)
 tools\env\Scripts\python.exe -m pip install -r requirements.txt
-npm test      # 132 testes, sem GPU e sem ComfyUI ativo
+npm test      # 134 testes, sem GPU e sem ComfyUI ativo
 npm start     # sobe o servidor MCP (stdio: Claude Desktop / app MCP)
 ```
 
@@ -283,10 +283,14 @@ e ComfyUI em `C:\ComfyUI` com `main.py`.
 
 ### Texto e engine
 - `detect_engine(gameDir, projectSlug?)` — Unreal / Unity / Godot / RPG Maker /
-  Ren'Py / CryEngine / .pak. Com `projectSlug` (ou projeto já apontando para o
-  `gameDir`), registra/atualiza `project.json` com a engine detectada.
+  Ren'Py / CryEngine / .pak. Normaliza `\` para `/` (RPG Maker `www/data/system.json`
+  agora é detectado no Windows) e não confunde `*.assets.bak` com Unity; engine
+  `unknown` não cria projeto sem `projectSlug` explícito. Com `projectSlug` (ou
+  projeto já apontando para o `gameDir`), registra/atualiza `project.json`.
 - `extract_archive(archivePath, outputDir?, projectSlug?)` — extrai .pak/.zip
-  (padrão: `01_extracted/`).
+  (padrão: `01_extracted/`). ZIP é extraído em Node puro (sem PowerShell), com
+  bloqueio de path traversal; `.pak` que é ZIP é reconhecido por magic; formato
+  sem extrator (`.pck`, `.rpa`) não registra ferramenta no projeto.
 - `analyze_hardcoded_strings(exePath, minLen?, maxResults?)` — strings do .exe com offsets hex.
 - `build_offset_patch(projectSlug?, assetsOrig?, assetsPatched?)` — gera o **patch de
   offsets**: manifesto `{arquivo, offset, old, new}` só com o que muda (rótulos de
@@ -347,8 +351,10 @@ e ComfyUI em `C:\ComfyUI` com `main.py`.
   `MonoBehaviour`, classifica formato/idioma/`path_id`/bytes/slot ativo e grava
   `textSurfaces` no `project.json` (usado por `plan_extraction`).
 - `apply_glossary(text, field?, table?, projectSlug?)` / `clean_map(map)`.
-- `smoke_test_game(exePath, ..., projectSlug?)` — sobe o jogo, lê o `Player.log` e
-  salva log + `smoke_result.json` em `06_build/`.
+- `smoke_test_game(exePath, ..., logDir?, logFile?, projectSlug?)` — sobe o jogo,
+  lê o `Player.log` e salva log + `smoke_result.json` em `06_build/`. Log vazio ou
+  ausente não aprova (`ok:false`, `logEmpty:true`); procura `Player.log` no
+  LocalLow se o jogo ignorar `-logFile`.
 - `visual_qa_capture(mode?, projectSlug?, inputDir?, exePath?, lang?, launchGame?,
   rdpPort?, maxFrames?, intervalSec?, keys?, fallbackVision?, dryRun?)` — **31ª tool**: auditoria
   visual automática em segundo plano (`scripts/qa/visual_qa_capture.py`). `mode`
@@ -423,7 +429,7 @@ e ComfyUI em `C:\ComfyUI` com `main.py`.
    `source`, mesmo em projeto nascido com `sourceLang: "en"`. Toda tradução
    aprovada é gravada de volta em `03_translated/tables/*.xml` (`writeTables:false`
    desliga), porque é esse XML que o build injeta.
-3. `review_translation(pairs, sourceLang?, backTranslate?, projectSlug?)` — QA
+3. `review_translation(pairs, sourceLang?, backTranslate?, projectSlug?, autoPatches?)` — QA
    com **severidade**: `error` bloqueia (CJK residual, placeholder/tag, glossário,
    `description`×`detail` divergentes, descrição duplicada, vazio), `warning`
    informa (calque, PT-PT, inglês residual, `length-blowup` em campo visual pela
@@ -1061,7 +1067,7 @@ sair. Sem `tools/env`, cai para `pythonw` do PATH.
 
 ## Testes
 
-`npm test` roda **132 testes** sem GPU, sem ComfyUI ativo e sem rede. Cobrem:
+`npm test` roda **134 testes** sem GPU, sem ComfyUI ativo e sem rede. Cobrem:
 estrutura/metadados de projeto, `init_project`/`select_project`/`list_projects`,
 isolamento total entre dois projetos, `detect_engine` registrando `project.json`,
 `validate_patch` alimentando `05_review/`, memória de tradução (sha1 e chave
@@ -1185,7 +1191,14 @@ playbooks em `playbooks/`, descrição obrigatória de toda tool em
 (JS/Python) com slug seguro e `init_batch`/`continue_batch.py --register`, trava
 Windows 11 do QA visual (`forceBackground`/`--force-background` e
 `cleanupReminder`) e `nextReminder`/`vramNotes` nas tools críticas. Total
-**132/132**.
+**132/132**. As **correções P0** (testes 133–134) corrigem `detect_engine` no
+Windows, `extraction_coverage` (teto oculto de 100 órfãos e caminho relativo),
+`extract_archive` (ZIP em Node com bloqueio de path traversal e sem registro
+indevido), `smoke_test_game` (log vazio não aprova), `apply_patches` (id por
+camada, idempotência só com replace específico, JSONL inválido reportado),
+`review_translation` (`autoPatches:false` por padrão) e absorvem
+`texture_glossary_validate` como pré-validação de `texture_glossary_build`.
+Total **134/134**.
 
 ## Manutenção da documentação
 

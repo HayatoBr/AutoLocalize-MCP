@@ -130,13 +130,18 @@ export function toolTextureGlossaryValidate(manifestPath, opts = {}) {
   const projectSlug = opts.projectSlug ?? opts.project;
   const { main } = glossaryPaths(projectSlug);
   // Valida o workflow JSON sem exigir GPU/ComfyUI ativo.
-  const wf = JSON.parse(fs.readFileSync(path.join(TEX_DIR, "comfy_inpaint_workflow.json"), "utf8"));
+  let wf;
+  try {
+    wf = JSON.parse(fs.readFileSync(path.join(TEX_DIR, "comfy_inpaint_workflow.json"), "utf8"));
+  } catch (e) {
+    throw new Error(`comfy_inpaint_workflow.json inválido (JSON): ${e.message}`);
+  }
   // "LaMaInpainting" é o class_type registrado pelos custom_nodes instalados
   // (ComfyUI-LamaInpaint e mixlab); o nome antigo fica aceito por compatibilidade.
   if (!wf["3"] || !["LaMaInpainting", "LaMaInpaint"].includes(wf["3"].class_type)) {
     throw new Error("comfy_inpaint_workflow.json inválido: nó 3 deve ser LaMaInpainting.");
   }
-  return { ok: fs.existsSync(main), manifestTextures: items.length, glossaryPath: main, project: projectContext(projectSlug).slug, internal: true };
+  return { ok: fs.existsSync(main), workflowOk: true, manifestTextures: items.length, glossaryPath: main, project: projectContext(projectSlug).slug, internal: true };
 }
 
 /**
@@ -369,7 +374,9 @@ export function textureGlossaryCandidates(texts, opts = {}) {
  * temp/workspace/texture_glossary.json (interno, versionável).
  */
 export async function toolTextureGlossaryBuild(manifestPath, opts = {}) {
-  assertInternalReady();
+  // Pré-validação (absorve o antigo export órfão toolTextureGlossaryValidate):
+  // manifesto + scripts internos + workflow LaMa antes de gastar OCR.
+  const validation = toolTextureGlossaryValidate(manifestPath, { projectSlug: opts.projectSlug ?? opts.project });
   const items = readTextureManifest(manifestPath);
   const projectSlug = opts.projectSlug ?? opts.project;
   const ctx = projectContext(projectSlug);
@@ -405,7 +412,7 @@ export async function toolTextureGlossaryBuild(manifestPath, opts = {}) {
   for (const row of ocr) for (const t of row.texts || []) if (t && /[A-Za-z]{3,}/.test(t)) texts.push(t);
   const candidates = textureGlossaryCandidates(texts, { minCount: opts.minCount ?? 1 });
   const fresh = candidates.filter((c) => !(c.term in current) && !Object.keys(current).some((k) => k.toLowerCase() === c.term.toLowerCase()));
-  const result = { ok: true, project: ctx.slug, sampled: sample.length, ocrTexts: texts.length, candidates: candidates.slice(0, 60), fresh: fresh.slice(0, 60), draft, applied: 0, internal: true, nextReminder: "Revise 02_glossaries/texture_glossary.json (entradas por palavra do OCR) antes do lote; memória do jogo fica no projeto." };
+  const result = { ok: true, project: ctx.slug, validation: { manifestTextures: validation.manifestTextures, workflowOk: validation.workflowOk, glossaryExists: validation.ok }, sampled: sample.length, ocrTexts: texts.length, candidates: candidates.slice(0, 60), fresh: fresh.slice(0, 60), draft, applied: 0, internal: true, nextReminder: "Revise 02_glossaries/texture_glossary.json (entradas por palavra do OCR) antes do lote; memória do jogo fica no projeto." };
   if (opts.propose === false) return result;
   const host = (CONFIG.ollamaHost || "http://127.0.0.1:11434").replace(/\/$/, "");
   const terms = (fresh.length ? fresh : candidates).slice(0, 80).map((c) => c.term);

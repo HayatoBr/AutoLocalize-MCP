@@ -9,9 +9,10 @@ textura candidata). Ignore mapas 4K e partículas/chamas sobre preto.
 
 ## Fluxo obrigatório
 
-1. `texture_glossary_build(manifestPath, apply: true, projectSlug)` — OCR
-   interno + candidatos (inclua entradas por palavra: o OCR quebra frases) e
-   rascunho; revise `02_glossaries/texture_glossary.json`.
+1. `texture_glossary_build(manifestPath, apply: true, projectSlug)` — pré-valida
+   manifesto, scripts internos e workflow LaMa; depois OCR interno + candidatos
+   (inclua entradas por palavra: o OCR quebra frases) e rascunho; revise
+   `02_glossaries/texture_glossary.json`.
 2. `translate_texture(source_image_path, projectSlug, styleMode: "auto")` para
    uma imagem ou `translate_textures_batch(manifestPath, projectSlug,
    styleMode: "auto")` para lote. **Sempre com `projectSlug`** (abre o HUD em

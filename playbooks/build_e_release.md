@@ -42,5 +42,7 @@ Leia `AGENTS.md` e o `projects/<slug>/RESUMO.md` antes de começar.
 
 ## Smoke (opcional, só com pedido)
 
-`smoke_test_game(exePath, projectSlug)` sobe o jogo, lê `Player.log` e grava
-`06_build/smoke_result.json`.
+`smoke_test_game(exePath, logDir?, logFile?, projectSlug?)` sobe o jogo, lê
+`Player.log` e grava `06_build/smoke_result.json`. Log vazio/ausente devolve
+`ok:false` (`logEmpty:true`): não considere aprovado e passe `logDir`/`logFile`
+se o jogo ignorar `-logFile`.

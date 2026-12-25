@@ -1227,8 +1227,10 @@ export async function toolReviewTranslation(pairs, opts = {}) {
     mandatory: e.mandatory === true,
   }));
   const glossaryMap = new Map(entries.map((e) => [String(e.source).toLowerCase(), e]));
-  // Cascata declarativa antes do QA: corrige o que já é regra conhecida.
-  const patches = ctx.legacy ? null : applyPatches(ctx.slug);
+  // Cascata declarativa antes do QA: por padrão em dry-run (não altera
+  // 03_translated/); para gravar, rode apply_patches ou passe autoPatches:true.
+  const autoPatches = opts.autoPatches === true;
+  const patches = ctx.legacy ? null : applyPatches(ctx.slug, { dryRun: !autoPatches });
   const qaRules = loadQaRules(engineOf(ctx), ctx.slug);
   const review = reviewPairs(withTranslation, {
     sourceLang, glossary, glossaryMap, maxGrowth: opts.maxGrowth, qaRules: qaRules.rules,
@@ -1240,7 +1242,16 @@ export async function toolReviewTranslation(pairs, opts = {}) {
     flagged: review.flagged.slice(0, 100),
     structural: review.structural.slice(0, 100),
     suppressed: (review.suppressed || []).slice(0, 50),
-    patches: patches ? { applied: patches.applied, hits: patches.hits, stale: patches.stale } : null,
+    patches: patches ? {
+      mode: autoPatches ? "apply" : "dry-run",
+      dryRun: !autoPatches,
+      applied: autoPatches ? patches.applied : 0,
+      wouldChange: patches.applied,
+      hits: patches.hits,
+      stale: patches.stale,
+      changedFiles: patches.changedFiles,
+      note: autoPatches ? "correções gravadas em 03_translated" : "dry-run: nada foi gravado; rode apply_patches (ou autoPatches:true) para aplicar",
+    } : null,
     qaRules: { rules: qaRules.rules.length, files: qaRules.files, suppressed: (review.suppressed || []).length },
   };
   if (!ctx.legacy) {

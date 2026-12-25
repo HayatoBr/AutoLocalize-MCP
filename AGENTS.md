@@ -76,7 +76,7 @@ um **manual de roteamento**: detalhes longos vivem em
 | Diagnóstico de strings/formato | `novo_jogo_e_extracao` | `analyze_hardcoded_strings`, `analyze_unknown_format` | reescrever no binário errado; script paralelo | `promote_fix(engine_adapter)` + doc |
 | Glossário do jogo | `traducao_lote` | `build_glossary`, `apply_glossary`, `promote_fix` | traduzir sem `glossary.json` revisado | `translate:false` em teclas/siglas, aliases |
 | Tradução de texto/lote | `traducao_lote` | `translate_texts(..., projectSlug)` | `AUTOLOCALIZE_NO_HUD=1`; sem HUD/`continue.json`; lotes Python sem `Progress` + `continuar_traducao.bat` | `03_translated/tables/*.xml` atualizado + `I_TRANSLATE_BATCH` |
-| Patches/QA/promoção | `correcao_bug` | `apply_patches`, `review_translation`, `resolve_review`, `promote_fix` | editar string isolada; ignorar `error` | `apply_patches` + `review_translation` de novo |
+| Patches/QA/promoção | `correcao_bug` | `apply_patches`, `review_translation`, `resolve_review`, `promote_fix` | editar string isolada; ignorar `error`; `review_translation` só grava patch com `autoPatches:true` (padrão dry-run) | `apply_patches` + `review_translation` de novo |
 | Glossário de texturas | `traducao_texturas` | `texture_glossary_build` (com `projectSlug`) | OCR quebra frase: falta entrada por palavra | `02_glossaries/texture_glossary.json` revisado |
 | Traduzir textura (1 ou lote) | `traducao_texturas` | `translate_texture`, `translate_textures_batch` (sempre `projectSlug`), `import_canva_texture` | `cv2.inpaint` simples; ignorar gate/`needs_review.json` | PNG em `04_textures/pt/` conferido + backup em `original/` |
 | Vídeo com legenda queimada | `traducao_videos` | `translate_video` (`band`/`lama`/`propainter`) | LaMa/ProPainter sem checar 8 GB (`subvideoLength`/ROI/FP16); resquício da legenda antiga | `check_band_residual.py --work-dir` e revisão de transições/áudio |
@@ -85,7 +85,7 @@ um **manual de roteamento**: detalhes longos vivem em
 | Build tree + manifesto | `build_e_release` | `build_translation_patch` | gerar instalador aqui | `06_build/build_manifest.json` + MD5 |
 | Entrega leve de offsets | `build_e_release` | `build_offset_patch` | instalar/apagar backup; editar `patch/` à mão | `applied`/`failed` + `--verify-only` limpo |
 | Auditoria do pacote | `build_e_release` | `validate_patch(syncManifest: false)` | usar `syncManifest:true` no fluxo normal | `ok:true`, `overflowClosed`, erros abertos zerados |
-| Smoke do jogo (se pedido) | `build_e_release` | `smoke_test_game` | abrir o jogo sem pedido | `06_build/smoke_result.json` |
+| Smoke do jogo (se pedido) | `build_e_release` | `smoke_test_game(exePath, logDir?, logFile?)` | abrir o jogo sem pedido; log vazio não aprova (`logEmpty`) | `06_build/smoke_result.json` |
 | Instalador NSIS (release) | `build_e_release` | `build_nsis_installer` **após confirmação explícita** | rodar sem confirmação ou com erro aberto | `.exe` + créditos + `npm test` 100% |
 | Correção no próprio MCP | `correcao_bug` | docs + `tests/run-all.js` + `npm test` | esquecer `tool-catalog.js`/playbooks | versão/tools/testes sincronizados |
 
@@ -134,11 +134,14 @@ um **manual de roteamento**: detalhes longos vivem em
 
 ## 4. Testes e manutenção
 
-- `npm test` (`tests/run-all.js`) roda **132 testes** sem GPU e sem rede.
+- `npm test` (`tests/run-all.js`) roda **134 testes** sem GPU e sem rede.
 - Travas automáticas: teste 127 (`AGENTS.md` <= 250 linhas + termos críticos),
   128 (playbooks + roteamento), 129 (descrição de toda tool em
   `src/tool-catalog.js` e citação em `AGENTS.md`/playbooks), 130 (`PROJECTS_ROOT`
   + slug seguro + Python), 131 (trava Windows 11 do QA visual + limpeza),
-  132 (`nextReminder`/VRAM de vídeo).
+  132 (`nextReminder`/VRAM de vídeo), 133 (P0: `detect_engine` Windows,
+  `extraction_coverage` sem teto, ZIP sem path traversal, `extract_archive` e
+  smoke sem falso positivo) e 134 (P0: `apply_patches` com id duplicado/JSONL
+  inválido, `review_translation` sem gravar patch e textura pré-validada).
 - Tool nova só entra com descrição em `src/tool-catalog.js` e citação nesta
   tabela ou em `playbooks/`; senão o teste 129 falha.

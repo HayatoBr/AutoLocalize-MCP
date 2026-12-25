@@ -1,6 +1,6 @@
 # AutoLocalize-MCP — STATUS
 
-**Versão:** 0.40.0 · **Tools MCP:** 31 · **Testes:** 132/132 (`npm test`, sem GPU)
+**Versão:** 0.40.0 · **Tools MCP:** 31 · **Testes:** 134/134 (`npm test`, sem GPU)
 
 > Histórico detalhado por versão/validação: `CHANGELOG.md`.
 > Capacidades vigentes: `core/CAPABILITIES.md` + `engines/<engine>/CAPABILITIES.md`.
@@ -48,6 +48,19 @@ rótulos novos (`assets-ui`, inclui `sharedassets24.assets`). Open: nenhum.
   `continue_batch.py --register` cria `continue.json` (`init_batch`). Testes
   127–132 travam `AGENTS.md` ≤ 250 linhas, playbooks, descrição/citação de tool,
   `PROJECTS_ROOT`, trava do QA visual e lembretes.
+- **Correções P0 (testes 133–134):** `detect_engine` normaliza `\` no Windows
+  (RPG Maker `www/data/system.json`), não confunde `.assets.bak` com Unity e não
+  cria projeto para engine `unknown`; `extraction_coverage` conta
+  `orphansTotal` real (>100), casa caminho relativo/sufixo e ignora `.exe`/`.dll`
+  como órfãos; `extract_archive` extrai ZIP em Node (sem PowerShell, com bloqueio
+  de path traversal), detecta `.pak` ZIP por magic e não registra ferramenta em
+  `.pck`/`.rpa`; `smoke_test_game` não aprova log vazio (`logEmpty`) e aceita
+  `logDir`/`logFile`; `apply_patches` usa chave por camada/engine/id, só conta
+  "já aplicado" com replace específico (>=3 chars), reporta JSONL inválido/ids
+  duplicados e não loga em dry-run; `review_translation` roda patches em dry-run
+  por padrão (`autoPatches:true` grava); `texture_glossary_build` pré-valida
+  manifesto/scripts/workflow com `toolTextureGlossaryValidate` (export deixou de
+  ser órfão). 31 tools e v0.40.0 mantidas.
 - **Resolução do projeto**: `projectSlug` da chamada → `AUTOLOCALIZE_PROJECT` →
   `projects/_active.json` → legado `temp/workspace`/`temp/translated`.
 - **Código versionado** (`core/`, `engines/<engine>/`, `scripts/`, `src/`) guarda

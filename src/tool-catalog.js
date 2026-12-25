@@ -35,6 +35,8 @@ export const TOOL_DESCRIPTIONS = {
   extract_archive:
     "Quando usar: abrir .pak/.zip de jogo antes da extração estruturada. "
     + "Obrigatório: archivePath; opcionais: outputDir (padrão 01_extracted/) e projectSlug. "
+    + "ZIP é extraído em Node com bloqueio de path traversal; .pak que é ZIP é detectado por magic; "
+    + ".pck/.rpa sem extrator retornam erro sem registrar ferramenta. "
     + "Armadilha: .pak exige UnrealPakTool (UNREAL_PAK_TOOL); depois rode locate_text_surfaces/plan_extraction "
     + "em vez de varrer arquivos por conta própria.",
 
@@ -54,6 +56,7 @@ export const TOOL_DESCRIPTIONS = {
   texture_glossary_build:
     "Quando usar: montar glossário de texturas por OCR + proposta do modelo antes do lote. "
     + "Obrigatórios: manifestPath e projectSlug; apply:true funde no glossário do projeto. "
+    + "Pré-valida manifesto, scripts internos e workflow LaMa (toolTextureGlossaryValidate) antes do OCR. "
     + "Armadilha: OCR quebra frases — inclua entradas por palavra; o glossário de textura vive em "
     + "02_glossaries/texture_glossary.json do projeto, nunca no núcleo.",
 
@@ -191,7 +194,8 @@ export const TOOL_DESCRIPTIONS = {
 
   review_translation:
     "Quando usar: QA com severidade após traduzir/patchear (error bloqueia o build). "
-    + "Opcionais: projectSlug, pairs/records, sourceLang, backTranslate, resolve, maxGrowth. "
+    + "Opcionais: projectSlug, pairs/records, sourceLang, backTranslate, backTranslateSample, resolve, maxGrowth, "
+    + "autoPatches (padrão false = cascata em dry-run, não grava 03_translated). "
     + "Armadilha: orçamento de largura vem do qa_limits medido do jogo (singleLine conta o prefixo do falante); "
     + "para cada error promova a causa com promote_fix e rode apply_patches + review_translation de novo.",
 
@@ -207,7 +211,8 @@ export const TOOL_DESCRIPTIONS = {
 
   smoke_test_game:
     "Quando usar: abrir o jogo rapidamente, ler Player.log e salvar smoke_result.json em 06_build/. "
-    + "Obrigatório: exePath; opcionais: company, product, timeoutSec, projectSlug. "
-    + "Armadilha: nunca abra o jogo nem compile .exe sem pedido; para QA visual de telas use visual_qa_capture "
+    + "Obrigatório: exePath; opcionais: company, product, timeoutSec, logDir, logFile, projectSlug. "
+    + "Armadilha: nunca abra o jogo nem compile .exe sem pedido; Player.log vazio/ausente NÃO aprova "
+    + "(ok:false, logEmpty:true) e para QA visual de telas use visual_qa_capture "
     + "com mode:rdp e setup_qa_session.py (playbook qa_visual_jogo).",
 };

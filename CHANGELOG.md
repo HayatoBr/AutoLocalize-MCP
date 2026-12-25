@@ -6,6 +6,28 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**v0.40.0 (correções P0 de robustez; 31 tools, 134 testes):**
+`detect_engine` normaliza `\` para `/` (RPG Maker `www/data/system.json` no
+Windows), troca `has(".assets")` por extensão real (`*.assets.bak` deixa de ser
+Unity) e não cria projeto para engine `unknown` sem `projectSlug` explícito.
+`extraction_coverage` conta `orphansTotal` antes de cortar a lista (sem teto
+oculto de 100), casa `file` relativo/sufixo do JSONL e classifica só arquivos
+de texto (`exe`/`managed-dll` fora dos órfãos). `extract_archive` substitui o
+PowerShell por extração ZIP em Node (`zlib`) com checagem de path traversal
+(zip slip), detecta `.pak` que na verdade é ZIP por magic e só registra
+ferramenta após extração (`.pck`/`.rpa` sem extrator não registram nada).
+`smoke_test_game` não aprova log vazio/ausente (`logEmpty`), aceita
+`logDir`/`logFile` no schema, procura `Player.log` recente no LocalLow e
+devolve `exitCode`/`signal`/`spawnError`. `apply_patches` usa chave
+camada/engine/id (id igual em camadas diferentes não colide), só prova
+idempotência com replace literal específico (>=3 chars, sem `$1`/`$&`), expõe
+`invalidRules`/`duplicateIds`/`duplicateRules` e não grava eventos em dry-run.
+`review_translation` roda a cascata em dry-run por padrão (não altera
+`03_translated/`; `autoPatches:true` grava) e o schema aceita `pairs` com
+`text`/`original`/`target` e `backTranslateSample`. `texture_glossary_build`
+pré-valida manifesto/scripts/workflow chamando `toolTextureGlossaryValidate`
+(export que estava órfão). Testes 133–134 novos; `npm test` 134/134.
+
 **v0.40.0 (documentação, playbooks e travas; 31 tools, 132 testes):**
 reorganização sem mudar o comportamento de extração, tradução, inpainting, vídeo,
 QA ou build. `AGENTS.md` passou a 145 linhas (tetorizado em 250 no teste 127) com

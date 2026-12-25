@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import zlib from "node:zlib";
 import { spawnSync } from "node:child_process";
 import { CONFIG, PROJECT_ROOT } from "./config.js";
 import { projectContext, initProject, selectProject, listProjectsDetailed, resolveNeedsReview, touchProject, writeProjectStatus, readCredits, registerStageTools, registerProjectTool } from "./project-manager.js";
@@ -15,16 +16,109 @@ function run(cmd, args, opts = {}) {
   return { ok: r.status === 0, code: r.status, stdout: (r.stdout||"").slice(0,4000), stderr: (r.stderr||"").slice(0,4000) };
 }
 
+const ZIP_MAX_ENTRIES = 200000;
+const ZIP_MAX_ENTRY_BYTES = 512 * 1024 * 1024;
+
+/** Resolve a entrada dentro de outAbs; recusa caminho absoluto/drive e `..` (zip slip). */
+function safeZipTarget(outAbs, entryName) {
+  const name = String(entryName || "").replace(/\\/g, "/");
+  if (!name) return null;
+  if (name.startsWith("/") || /^[A-Za-z]:/.test(name)) {
+    throw new Error(`Zip inválido: caminho absoluto na entrada "${name}".`);
+  }
+  const parts = name.split("/").filter(Boolean);
+  if (!parts.length) return null;
+  if (parts.some((p) => p === ".." || p.includes(":"))) {
+    throw new Error(`Zip inválido: path traversal na entrada "${name}".`);
+  }
+  const target = path.resolve(outAbs, ...parts);
+  if (target !== outAbs && !target.startsWith(outAbs + path.sep)) {
+    throw new Error(`Zip inválido: entrada fora da pasta de destino "${name}".`);
+  }
+  return { target, isDir: name.endsWith("/") };
+}
+
+/**
+ * Extração ZIP em Node puro (sem PowerShell): evita injeção de comando com
+ * aspas no caminho e bloqueia zip slip antes de gravar qualquer arquivo.
+ * Suporta entradas stored (0) e deflate (8); CRC não é conferido.
+ */
+export function extractZipSafe(zipPath, outDir) {
+  const buf = fs.readFileSync(zipPath);
+  let eocd = -1;
+  const minPos = Math.max(0, buf.length - 65557);
+  for (let i = buf.length - 22; i >= minPos; i--) {
+    if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) throw new Error("Zip inválido: EOCD não encontrado.");
+  const total = buf.readUInt16LE(eocd + 10);
+  if (total > ZIP_MAX_ENTRIES) throw new Error(`Zip gigante: ${total} entradas.`);
+  let pos = buf.readUInt32LE(eocd + 16);
+  const outAbs = path.resolve(outDir);
+  fs.mkdirSync(outAbs, { recursive: true });
+  let files = 0, bytes = 0;
+  for (let n = 0; n < total; n++) {
+    if (pos + 46 > buf.length || buf.readUInt32LE(pos) !== 0x02014b50) {
+      throw new Error("Zip inválido: diretório central corrompido.");
+    }
+    const flags = buf.readUInt16LE(pos + 8);
+    const method = buf.readUInt16LE(pos + 10);
+    const compSize = buf.readUInt32LE(pos + 20);
+    const uncompSize = buf.readUInt32LE(pos + 24);
+    const nameLen = buf.readUInt16LE(pos + 28);
+    const extraLen = buf.readUInt16LE(pos + 30);
+    const commentLen = buf.readUInt16LE(pos + 32);
+    const localOffset = buf.readUInt32LE(pos + 42);
+    const name = buf.subarray(pos + 46, pos + 46 + nameLen).toString("utf8");
+    pos += 46 + nameLen + extraLen + commentLen;
+    if (flags & 1) throw new Error(`Zip criptografado não suportado: "${name}".`);
+    const dest = safeZipTarget(outAbs, name);
+    if (!dest) continue;
+    if (dest.isDir) { fs.mkdirSync(dest.target, { recursive: true }); continue; }
+    if (localOffset + 30 > buf.length || buf.readUInt32LE(localOffset) !== 0x04034b50) {
+      throw new Error(`Zip inválido: header local ausente para "${name}".`);
+    }
+    if (uncompSize > ZIP_MAX_ENTRY_BYTES) throw new Error(`Zip: entrada grande demais "${name}" (${uncompSize} bytes).`);
+    const lNameLen = buf.readUInt16LE(localOffset + 26);
+    const lExtraLen = buf.readUInt16LE(localOffset + 28);
+    const dataStart = localOffset + 30 + lNameLen + lExtraLen;
+    const data = buf.subarray(dataStart, dataStart + compSize);
+    let content;
+    if (method === 0) content = data;
+    else if (method === 8) content = zlib.inflateRawSync(data);
+    else throw new Error(`Zip: método de compressão ${method} não suportado em "${name}".`);
+    fs.mkdirSync(path.dirname(dest.target), { recursive: true });
+    fs.writeFileSync(dest.target, content);
+    files++;
+    bytes += content.length;
+  }
+  return { files, bytes };
+}
+
 export function toolExtractArchive(archivePath, outputDir, projectSlug) {
   if (!archivePath || !fs.existsSync(archivePath)) throw new Error(`Arquivo nao encontrado: ${archivePath}`);
   const ctx = projectContext(projectSlug);
   const out = outputDir || ctx.dirs.extracted;
   fs.mkdirSync(out, { recursive: true });
   const ext = path.extname(archivePath).toLowerCase();
-  if (!ctx.legacy) {
-    const ferramenta = ext === ".pck" ? "GodotPckTool" : ext === ".rpa" ? "unrpa" : ext === ".pak" ? "UnrealLocres" : "UnityPy";
-    registerProjectTool(ctx.slug, { name: ferramenta, stage: "01_extract" });
-  }
+  const register = (name) => { if (!ctx.legacy) registerProjectTool(ctx.slug, { name, stage: "01_extract" }); };
+  // ZIP começa com PK\x03\x04 (ou PK\x05\x06 vazio / PK\x07\x08): detecta também
+  // .pak que na verdade é ZIP (CryEngine e outros) antes de chamar UnrealPakTool.
+  let zipMagic = false;
+  try {
+    const fd = fs.openSync(archivePath, "r");
+    const head = Buffer.alloc(4);
+    fs.readSync(fd, head, 0, 4, 0);
+    fs.closeSync(fd);
+    zipMagic = head[0] === 0x50 && head[1] === 0x4b && [0x03, 0x05, 0x07].includes(head[2]);
+  } catch { /* decide pela extensão */ }
+  const runZip = () => {
+    const r = extractZipSafe(archivePath, out);
+    register("UnityPy");
+    if (!ctx.legacy) writeProjectStatus(ctx.slug);
+    return { ok: true, out, project: ctx.slug, files: r.files, bytes: r.bytes, message: `Extraido para ${out} (${r.files} arquivo(s)).` };
+  };
+  if (ext === ".zip" || (ext === ".pak" && zipMagic)) return runZip();
   // .pak via UnrealPakTool (se configurado)
   if (ext === ".pak") {
     const tool = CONFIG.unrealPakTool;
@@ -33,19 +127,15 @@ export function toolExtractArchive(archivePath, outputDir, projectSlug) {
       return { ok: false, out, message: `UnrealPakTool nao encontrado (UNREAL_PAK_TOOL=${tool}). Extraia manualmente o .pak para ${out} ou instale o UnrealPakTool.` };
     }
     const r = run(tool, [archivePath, `-Extract`, out], { timeout: 30*60*1000 });
-    if (r.ok && !ctx.legacy) writeProjectStatus(ctx.slug);
-    return { ok: r.ok, out, project: ctx.slug, detail: (r.stdout+r.stderr).slice(0,2000) };
-  }
-  // .zip via PowerShell (Windows) ou unzip
-  if (ext === ".zip") {
-    let r;
-    if (process.platform === "win32") r = run("powershell", ["-NoProfile","-Command", `Expand-Archive -LiteralPath '${archivePath}' -DestinationPath '${out}' -Force`], { timeout: 10*60*1000 });
-    else r = run("unzip", ["-o", archivePath, "-d", out], { timeout: 10*60*1000 });
-    if (!r.ok) throw new Error(`Falha ao extrair zip: ${r.stderr||r.stdout}`);
+    if (!r.ok) return { ok: false, out, project: ctx.slug, detail: (r.stdout + r.stderr).slice(0, 2000), message: `UnrealPakTool falhou (exit ${r.code ?? "?"}).` };
+    register("UnrealLocres");
     if (!ctx.legacy) writeProjectStatus(ctx.slug);
-    return { ok: true, out, project: ctx.slug, message: `Extraido para ${out}` };
+    return { ok: true, out, project: ctx.slug, detail: (r.stdout+r.stderr).slice(0,2000) };
   }
-  throw new Error(`Formato ${ext} sem extrator automatico. Copie o conteudo para ${out} manualmente.`);
+  const hint = ext === ".pck" ? "Use o GodotPckTool (tools/godot) ou analyze_unknown_format."
+    : ext === ".rpa" ? "Use unrpa/unrpyc (tools/renpy) ou analyze_unknown_format."
+    : "Use analyze_unknown_format para gerar evidências e receita.";
+  throw new Error(`Formato ${ext || "(sem extensão)"} sem extrator automatico. ${hint} Nada foi extraído em ${out}; nenhuma ferramenta foi registrada.`);
 }
 
 export function toolAnalyzeHardcodedStrings(exePath, minLen = 4, maxResults = 200) {
