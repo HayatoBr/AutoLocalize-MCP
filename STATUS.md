@@ -27,13 +27,17 @@ ocorrencias; backup pristino `aac202db1ef3ed61cd8ae95ab5c95ec1`), `level50`
 `ldstr`; `RemoveRange` e os streams de metadados intactos). `patch_offsets.jsonl`
 15.650.472 B, 85.554 entradas, MD5 `9e287ebb779ecf0193fd880826bd5890`; zip
 `06_build/bloodyspell_PTBR_offsets.zip` MD5 `4fb231988e35c511cf7c1eb05dda8e65`.
-**Desatualizados (anteriores a esta correcao, contem o bug dos dialogos):**
-instalador NSIS `06_build/installer/bloodyspell_PTBR_setup.exe` e copia em
-`06_build/release/` (`93aa647e...`), ZIP `release/bloodyspell_PTBR_v1.0.zip`
-(`d397e774...`), `release/LEIA-ME.txt` e `POST.md`; recompilar/regenerar so com
-confirmacao explicita. Heap `#US` remontado (mapa 610) e 23 rotulos novos
-(`assets-ui`, inclui `sharedassets24.assets`). Open: recompilar instalador/ZIP de
-release e o usuario testar `load_xu`.
+Instalador NSIS recompilado em 25/12 depois da correcao (`mode offset`, 151
+`.pat` = 79.563.375 B, 25.661.777 B, `ok:true`, MD5
+`daa25f91db3420060f07255b080205ed`; copia em `06_build/release/`); os `.pat`
+principais (DLL, `level50`, `resources.assets`, `sharedassets0/1/2/24`, DLL do
+GameServer) aplicados ao pristino em pasta temp reproduzem os MD5 do build. ZIP
+`release/bloodyspell_PTBR_v1.0.zip` (25.439.199 B, MD5
+`962b8482bf3bbf91506104cc51b2c4d3`, exe + LEIA-ME 5.122 B), `release/LEIA-ME.txt`
+(MD5 `7f2a90bf948e0a1348feb0c4ea57a0ed`) e `POST.md` (MD5
+`9924fd6bbc2fc3124587ec06668ecdf6`) regenerados com o exe novo. Heap `#US`
+remontado (mapa 610) e 23 rotulos novos (`assets-ui`, inclui
+`sharedassets24.assets`). Open: o usuario testar `load_xu`.
 
 | Etapa | Pasta | O que entrega |
 | --- | --- | --- |

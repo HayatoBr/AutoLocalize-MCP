@@ -26,9 +26,15 @@ aplicado (`applied 85554`, `failed 0`, `problems []`); `--verify-only`: `applied
 `85554 unchanged`, `failed 0`, `problems []`; MD5 no jogo = build (`level50`
 `18154aa89572abce3a20d71217d2a163`). O jogo não foi aberto nesta rodada.
 
-**Próximo passo:** o usuário testar `load_xu` no jogo; recompilar o instalador
-NSIS e regenerar ZIP/LEIA-ME/POST (ainda com o build anterior) após confirmação
-explícita.
+**Release:** após confirmação do usuário, instalador NSIS recompilado (151
+`.pat`, 79.563.375 B, 25.661.777 B, MD5
+`daa25f91db3420060f07255b080205ed`, cópia em `06_build/release/`) e ZIP
+`release/bloodyspell_PTBR_v1.0.zip` refeito (25.439.199 B, MD5
+`962b8482bf3bbf91506104cc51b2c4d3`) com LEIA-ME/POST novos. `.pat` principais
+(DLL, `level50`, `resources.assets`, `sharedassets0/1/2/24`, GameServer DLL)
+aplicados ao pristino em pasta temp deram os MD5 do build.
+
+**Próximo passo:** o usuário testar `load_xu` no jogo.
 
 ## ✅ Canal Python das texturas em UTF-8 (pós-v0.40.0, 31 tools, 136 testes)
 
