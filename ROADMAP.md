@@ -7,6 +7,29 @@
 >
 > Atual: **v0.40.0 · 31 tools · 136/136 testes**.
 
+## ✅ Falas de cena dos `level*` sem deslocar o layout (pós-v0.40.0, 31 tools, 136 testes)
+
+**Mudança:** `scripts/unity-scene-dialogs.py` mantém o `u32` original do slot da
+fala e preenche o restante com espaços (antes gravava `u32 = len(tradução)` e
+NUL no resto). O Unity lê o MonoBehaviour pelo layout da classe; o `u32` menor
+deslocava `heibian`/`talkobj1..6`/`xuzhangpd` e as falas seguintes. Selftest,
+idempotência e fallback ajustados. `engines/unity/CAPABILITIES.md` atualizado.
+
+**Verificado:** `--selftest` do script ok (5 checks); `npm test` 136/136; build
+oficial ok (85.554 entradas, 151 arquivos, `patch_offsets.jsonl` 15.650.472 B MD5
+`9e287ebb779ecf0193fd880826bd5890`); parser sequencial próprio no `level50` novo:
+`read == size` nos 5 objetos e campos finais corretos; `validate_patch(syncManifest:
+false)` sem regressão (mesma dívida conhecida: 10 erros em tabelas XML, cjk 1,
+pendingNotInjected 1049; fontCoverage ok, fontMetricDrift 0, mismatched 0,
+missing 0); jogo restaurado de `_backup_jogo_original` (151 arquivos) e pacote
+aplicado (`applied 85554`, `failed 0`, `problems []`); `--verify-only`: `applied 0`,
+`85554 unchanged`, `failed 0`, `problems []`; MD5 no jogo = build (`level50`
+`18154aa89572abce3a20d71217d2a163`). O jogo não foi aberto nesta rodada.
+
+**Próximo passo:** o usuário testar `load_xu` no jogo; recompilar o instalador
+NSIS e regenerar ZIP/LEIA-ME/POST (ainda com o build anterior) após confirmação
+explícita.
+
 ## ✅ Canal Python das texturas em UTF-8 (pós-v0.40.0, 31 tools, 136 testes)
 
 **Mudança:** em `src/textures.js`, `runPython` passou a definir

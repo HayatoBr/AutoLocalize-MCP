@@ -56,10 +56,14 @@ desloca offsets) → 3. texturas de prompt (`04_textures/ui`, atlas inline) →
   `scripts/unity-prefab-props.py` **depois** dos rótulos e só aceita se o objeto
   mantiver o tamanho e o campo conferir no artefato.
 - **Falas de cena dos `level*` (`kind=scene-dialog`):** `u32 LE tamanho + UTF-8 +
-  NUL` em slot fixo; `scripts/unity-scene-dialogs.py extract|apply` grava o novo
-  `u32` e enche o resto com NUL (nunca espaço, para a legenda centralizada não
-  deslocar). Fonte: `03_translated/scene_dialogs.jsonl`. O passo parte sempre do
-  pristino e roda depois dos rótulos; o injetor de rótulos ignora
+  NUL` em slot fixo; `scripts/unity-scene-dialogs.py extract|apply` mantém o `u32`
+  original do slot e enche o resto com espaços (nunca `u32` menor com NUL: o Unity
+  lê o MonoBehaviour sequencialmente pelo layout da classe, e encurtar a string
+  desloca `heibian`/`talkobj1..6`/`xuzhangpd` e as falas seguintes — foi a causa
+  do crash em `load_xu`/`level50`). Os `Text` dos `talkobj` são
+  `TextAnchor.MiddleLeft` com `HorizontalOverflow = Overflow`, então o padding de
+  espaço não desloca a legenda. Fonte: `03_translated/scene_dialogs.jsonl`. O passo
+  parte sempre do pristino e roda depois dos rótulos; o injetor de rótulos ignora
   `kind=scene-dialog`/`field=dialogue`. `overflow` = `E_INJECT_SIZE_MISMATCH`.
 - **DLL extra (`dllExtra`):** `project.json -> dllExtra: ["<rel>"]` copia o
   pristino do backup, aplica `05_review/dll_strings_extra_pt.json` e grava em

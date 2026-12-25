@@ -9,8 +9,8 @@ traduzir/reaplicar essas falas (elas ficavam em chines).
 Extracao:
   python scripts/unity-scene-dialogs.py extract --root "<BloodySpell_Data>" \
       --out 01_extracted/scene_dialogs.jsonl
-Reinjecao (mesmo numero de bytes, ``u32`` regravado com o tamanho novo e o resto
-preenchido com NUL):
+Reinjecao (mesmo numero de bytes, ``u32`` original preservado e o resto do slot
+preenchido com espaco, sem deslocar os campos seguintes do MonoBehaviour):
   python scripts/unity-scene-dialogs.py apply --src level2 --values values.json \
       --out level2.patched --report report.json
 Teste do slot sintetico (sem jogo):
@@ -117,9 +117,12 @@ def _occurrences(data: bytes, source: bytes) -> list:
 def apply_dialogs(data: bytearray, values: list) -> dict:
     """Reescreve cada fala no mesmo numero de bytes.
 
-    ``u32`` recebe o tamanho novo e o resto do slot e preenchido com NUL: o
-    objeto mantem o tamanho e o campo seguinte nao anda. Fala cuja traducao nao
-    cabe no slot vira ``overflow`` (nunca e escrita pela metade).
+    O ``u32`` original (tamanho do slot) fica intacto e o resto do slot e
+    preenchido com espaco: o Unity le a string ate o fim do slot e o campo
+    seguinte nao anda (o layout do MonoBehaviour e sequencial; regravar um
+    ``u32`` menor com NUL deslocava todo o resto do objeto e corrompia a cena).
+    Fala cuja traducao nao cabe no slot vira ``overflow`` (nunca e escrita pela
+    metade).
     """
     applied, unchanged, overflow, missed = [], [], [], []
     for item in values:
@@ -139,7 +142,8 @@ def apply_dialogs(data: bytearray, values: list) -> dict:
                 off = -1
             if 4 <= off < len(data):
                 atual = _u32(data, off - 4)
-                if 0 < atual <= MAX_LEN and bytes(data[off:off + atual]) == payload:
+                if (0 < atual <= MAX_LEN and len(payload) <= atual
+                        and bytes(data[off:off + atual]) == payload + b" " * (atual - len(payload))):
                     unchanged.append({"id": item.get("id"), "source": source, "offset": off})
                     continue
             missed.append({"id": item.get("id"), "source": source})
@@ -149,13 +153,13 @@ def apply_dialogs(data: bytearray, values: list) -> dict:
                 overflow.append({"id": item.get("id"), "source": source,
                                  "slot": slot, "bytes": len(payload), "translation": str(translation)})
                 break
+            padded = payload + b" " * (slot - len(payload))
             current = bytes(data[offset:offset + slot])
-            if current == payload + b"\x00" * (slot - len(payload)) and _u32(data, offset - 4) == len(payload):
+            if current == padded and _u32(data, offset - 4) == slot:
                 unchanged.append({"id": item.get("id"), "source": source,
                                   "offset": offset, "slot": slot})
                 continue
-            struct.pack_into("<I", data, offset - 4, len(payload))
-            data[offset:offset + slot] = payload + b"\x00" * (slot - len(payload))
+            data[offset:offset + slot] = padded
             applied.append({"id": item.get("id"), "source": source, "translation": str(translation),
                             "offset": offset, "slot": slot, "bytes": len(payload)})
     return {"applied": applied, "unchanged": unchanged, "overflow": overflow, "missed": missed}
@@ -178,9 +182,9 @@ def _selftest() -> int:
     assert len(repo["applied"]) == 1 and not repo["overflow"], repo
     assert len(bufs) == tamanho
     largura = len(curta.encode("utf-8"))
-    assert _u32(bytes(bufs), 8) == largura
+    assert _u32(bytes(bufs), 8) == largo  # u32 original preservado (layout intacto)
     assert bytes(bufs[12:12 + largura]) == curta.encode("utf-8")
-    assert bytes(bufs[12 + largura:12 + largo]) == b"\x00" * (largo - largura)
+    assert bytes(bufs[12 + largura:12 + largo]) == b" " * (largo - largura)
     assert bytes(bufs[:8]) == b"\x55" * 8 and bytes(bufs[13 + largo:]) == b"\x66" * 8
 
     # idempotente: segunda passada nao escreve nada

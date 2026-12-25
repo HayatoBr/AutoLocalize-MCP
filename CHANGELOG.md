@@ -6,6 +6,28 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**Pós-v0.40.0 (falas de cena dos `level*`: `u32` original preservado + padding de espaço; 31 tools, 136 testes — 25/12/2026):**
+o `scripts/unity-scene-dialogs.py` gravava `u32 = len(tradução)` no início de cada
+fala (`u32 + UTF-8` em slot fixo) e enchia o resto do slot com NUL. O Unity lê o
+MonoBehaviour sequencialmente pelo layout da classe: encurtar a string desloca
+`heibian`, `talkobj1..6`, `xuzhangpd` e as falas seguintes. No jogo isso gerou
+`A script behaviour (probably juqing_duihua?) has a different serialization
+layout when loading. (Read 412 bytes but expected 700 bytes)` e crash ao entrar
+em `load_xu` (`level50`): `Size overflow in allocator` e Access Violation em
+`UnityPlayer.dll`. Agora o injetor mantém o `u32` original do slot e preenche o
+restante com espaços (como `unity-scene-labels.py`); os `Text` dos `talkobj` são
+`TextAnchor.MiddleLeft` com `HorizontalOverflow = Overflow`, então o padding não
+desloca a legenda. Selftest, idempotência e fallback de build repetido ajustados.
+`npm test` 136/136. Build refeito (85.554 entradas, 151 arquivos; `level50`
+`18154aa89572abce3a20d71217d2a163`, `resources.assets`
+`ebbacbfa91aece1e3795a4f252e0c008`, `sharedassets0.assets`
+`717dd06f415cd0be330264aea8f8e566`, DLL `3b3ce61a0db1f49227866079d7e76036`;
+`patch_offsets.jsonl` 15.650.472 B MD5 `9e287ebb779ecf0193fd880826bd5890`, zip
+`4fb231988e35c511cf7c1eb05dda8e65`); jogo restaurado do backup e pacote aplicado
+(`85554 applied`, `failed 0`, `--verify-only` limpo). O instalador NSIS
+(`93aa647e…`), o ZIP de release (`d397e774…`), `LEIA-ME.txt` e `POST.md` são
+anteriores a esta correção e precisam ser refeitos após confirmação.
+
 **Pós-v0.40.0 (canal Python das texturas em UTF-8; 31 tools, 136 testes — 25/12/2026):**
 `src/textures.js` definia `PYTHONIOSENCODING` (typo) em vez de
 `PYTHONIOENCODING` no ambiente do Python filho. No Windows, o stdout em cp1252

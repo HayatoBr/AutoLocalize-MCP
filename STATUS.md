@@ -10,27 +10,30 @@
 
 **Bloody Spell:** pacote de offsets de 25/12/2026 (151 arquivos) aplicado em
 `C:\Program Files (x86)\Steam\steamapps\common\BloodySpell` (`applied 85554`,
-`failed 0`, `problems []`; `--verify-only`: `85554 unchanged`, `failed 0`). MD5
-no build e no jogo: `resources.assets` `7356aeb004f1a22c9bdbecf2596a122d`,
-`sharedassets0.assets` `94c305f4cadc926b224cdc0eac242f44`,
-`sharedassets1.assets` `7aecd66dd0dd0dc6c5483e63f842cc30`,
-`sharedassets2.assets` `bd5f3cfaafb16a8bcc5ae4c5014acb48`,
-`sharedassets24.assets` `5e049098ba6198ac0707b6498e1b00e3` (rótulo `巫狰之心`
-→ `Coração Wu`, 2 ocorrências; backup pristino
-`aac202db1ef3ed61cd8ae95ab5c95ec1`),
+`failed 0`, `problems []`; `--verify-only`: `85554 unchanged`, `failed 0`) com a
+correcao das falas de cena (`scripts/unity-scene-dialogs.py`: mantem o `u32`
+original do slot e preenche o resto com espacos; o `u32` menor deslocava
+`heibian`/`talkobj1..6`/`xuzhangpd` em `juqing_duihua` e causava o crash em
+`load_xu`/`level50`). MD5 no build e no jogo: `resources.assets`
+`ebbacbfa91aece1e3795a4f252e0c008`, `sharedassets0.assets`
+`717dd06f415cd0be330264aea8f8e566`, `sharedassets1.assets`
+`7aecd66dd0dd0dc6c5483e63f842cc30`, `sharedassets2.assets`
+`bd5f3cfaafb16a8bcc5ae4c5014acb48`, `sharedassets24.assets`
+`5e049098ba6198ac0707b6498e1b00e3` (rotulo `巫狰之心` -> `Coração Wu`, 2
+ocorrencias; backup pristino `aac202db1ef3ed61cd8ae95ab5c95ec1`), `level50`
+`18154aa89572abce3a20d71217d2a163` (pristino `350c2699b69b052790de02e7f76fdf94`),
 `BloodySpell_Data/Managed/Assembly-CSharp.dll`
 `3b3ce61a0db1f49227866079d7e76036` (remount do `#US` restrito a operandos
-`ldstr`; `RemoveRange` e os streams de metadados intactos). Zip do pacote
-`06_build/bloodyspell_PTBR_offsets.zip` MD5 `8c2e58c614499ab7e75a85918483de17`.
-Instalador NSIS `06_build/installer/bloodyspell_PTBR_setup.exe` recompilado em
-25/12 (151 `.pat`, 25.662.761 B, `ok:true`, MD5
-`93aa647ebdf848ceb142bb3fb84a89a5`; cópia em `06_build/release/`) já contém a
-correção do DLL (`Assembly-CSharp.dll` `3b3ce61a0db1f49227866079d7e76036`); o
-`.pat` do DLL e os 4 `.assets` principais aplicados ao pristino em pasta temp
-reproduzem os MD5 do build. ZIP `06_build/release/bloodyspell_PTBR_v1.0.zip` (25.440.148 B, MD5
-`d397e7741fb08a32b8a970fb8343b9f4`, com o exe novo) e `release/LEIA-ME.txt` /
-`POST.md` regenerados em 25/12 com os números atuais. Heap `#US` remontado (mapa 610) e 23 rótulos
-novos (`assets-ui`, inclui `sharedassets24.assets`). Open: nenhum.
+`ldstr`; `RemoveRange` e os streams de metadados intactos). `patch_offsets.jsonl`
+15.650.472 B, 85.554 entradas, MD5 `9e287ebb779ecf0193fd880826bd5890`; zip
+`06_build/bloodyspell_PTBR_offsets.zip` MD5 `4fb231988e35c511cf7c1eb05dda8e65`.
+**Desatualizados (anteriores a esta correcao, contem o bug dos dialogos):**
+instalador NSIS `06_build/installer/bloodyspell_PTBR_setup.exe` e copia em
+`06_build/release/` (`93aa647e...`), ZIP `release/bloodyspell_PTBR_v1.0.zip`
+(`d397e774...`), `release/LEIA-ME.txt` e `POST.md`; recompilar/regenerar so com
+confirmacao explicita. Heap `#US` remontado (mapa 610) e 23 rotulos novos
+(`assets-ui`, inclui `sharedassets24.assets`). Open: recompilar instalador/ZIP de
+release e o usuario testar `load_xu`.
 
 | Etapa | Pasta | O que entrega |
 | --- | --- | --- |
