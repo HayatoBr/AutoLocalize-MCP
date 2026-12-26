@@ -12,36 +12,34 @@
 > (`bloodyspell/work/{raiz,x,ilspy}`; `gujian-1/work/` com `raiz/`). `temp/` só
 > tem pastas/arquivos de teste do MCP (`workspace`, `evidence`, `fake-*`, etc.);
 > `temp/gujian` não existe mais (conteúdo em `projects/gujian-1/work/`).
-**Bloody Spell:** pacote de offsets de 25/12/2026 (151 arquivos) aplicado em
-`C:\Program Files (x86)\Steam\steamapps\common\BloodySpell` (`applied 85554`,
-`failed 0`, `problems []`; `--verify-only`: `85554 unchanged`, `failed 0`) com a
-correcao das falas de cena (`scripts/unity-scene-dialogs.py`: mantem o `u32`
-original do slot e preenche o resto com espacos; o `u32` menor deslocava
-`heibian`/`talkobj1..6`/`xuzhangpd` em `juqing_duihua` e causava o crash em
-`load_xu`/`level50`). MD5 no build e no jogo: `resources.assets`
-`ebbacbfa91aece1e3795a4f252e0c008`, `sharedassets0.assets`
-`717dd06f415cd0be330264aea8f8e566`, `sharedassets1.assets`
+**Bloody Spell:** pacote de offsets de 26/12/2026 (151 arquivos) aplicado em
+`C:\Program Files (x86)\Steam\steamapps\common\BloodySpell` (`applied 85567`,
+`failed 0`, `problems []`; `--verify-only`: `85567 unchanged`, `failed 0`) com as
+correcoes das fotos do usuario: tutorial do controle na DLL (`' and '` -> `' e '`,
+`' at the same time when hit'` -> `' ao mesmo tempo ao ser atingido'`; mapa com
+612 entradas; `#US` remount restrito a operandos `ldstr`), 13 nomes e 22
+descricoes de efeito de `equipment_en.xml` encurtados (`Vida ate 30%: +100%
+Critico`), `UITable` `Dir.` e puzzle (`rule`/`intro_joy`) em 5-6 linhas,
++19 falas de cena traduzidas (Studio `Arte/Animacao/Programacao/Design` e
+`Pessoa Estranha` no `level28`), `build_manifest.json` sincronizado (20
+registros; mismatched 0). MD5 no build e no jogo: `resources.assets`
+`5324f7fca58f3f4c39fe19a41a0917e2`, `sharedassets0.assets`
+`395ed2a300e6f35599382695b72396ed`, `sharedassets1.assets`
 `7aecd66dd0dd0dc6c5483e63f842cc30`, `sharedassets2.assets`
 `bd5f3cfaafb16a8bcc5ae4c5014acb48`, `sharedassets24.assets`
-`5e049098ba6198ac0707b6498e1b00e3` (rotulo `巫狰之心` -> `Coração Wu`, 2
-ocorrencias; backup pristino `aac202db1ef3ed61cd8ae95ab5c95ec1`), `level50`
-`18154aa89572abce3a20d71217d2a163` (pristino `350c2699b69b052790de02e7f76fdf94`),
-`BloodySpell_Data/Managed/Assembly-CSharp.dll`
-`3b3ce61a0db1f49227866079d7e76036` (remount do `#US` restrito a operandos
-`ldstr`; `RemoveRange` e os streams de metadados intactos). `patch_offsets.jsonl`
-15.650.472 B, 85.554 entradas, MD5 `9e287ebb779ecf0193fd880826bd5890`; zip
-`06_build/bloodyspell_PTBR_offsets.zip` MD5 `4fb231988e35c511cf7c1eb05dda8e65`.
-Instalador NSIS recompilado em 25/12 depois da correcao (`mode offset`, 151
-`.pat` = 79.563.375 B, 25.661.777 B, `ok:true`, MD5
-`daa25f91db3420060f07255b080205ed`; copia em `06_build/release/`); os `.pat`
-principais (DLL, `level50`, `resources.assets`, `sharedassets0/1/2/24`, DLL do
-GameServer) aplicados ao pristino em pasta temp reproduzem os MD5 do build. ZIP
-`release/bloodyspell_PTBR_v1.0.zip` (25.439.199 B, MD5
-`962b8482bf3bbf91506104cc51b2c4d3`, exe + LEIA-ME 5.122 B), `release/LEIA-ME.txt`
-(MD5 `7f2a90bf948e0a1348feb0c4ea57a0ed`) e `POST.md` (MD5
-`9924fd6bbc2fc3124587ec06668ecdf6`) regenerados com o exe novo. Heap `#US`
-remontado (mapa 610) e 23 rotulos novos (`assets-ui`, inclui
-`sharedassets24.assets`). Open: o usuario testar `load_xu`.
+`5e049098ba6198ac0707b6498e1b00e3`, `level2` `c24334d3ef94dfd37ad9f4270bc8a99d`,
+`level6` `27f02eb4c3d7a6b16a0fa7015266e00a`, `level12`
+`c5dbd3ac1d3d69a5c7f7e4b8f4c7772f`, `level28`
+`1fb2d255d8fa1e432f336384f6d0bda9`, `BloodySpell_Data/Managed/Assembly-CSharp.dll`
+`53c22e435118ea90d2b755e395004bd8`. `patch_offsets.jsonl` 15.656.098 B, 85.567
+entradas, MD5 `34f16797842a3aa3a5e919d7712cd694`; zip
+`06_build/bloodyspell_PTBR_offsets.zip` 615.116.418 B, MD5
+`701c1516f3b583e7beb9910e9b9c1675`. `npm test` 136/136;
+`validate_patch(syncManifest:false)` sem regressao (mesma divida conhecida: 10
+erros em tabelas XML, cjk 1, pendingNotInjected 1049; mismatched 0, missing 0,
+fontCoverage ok, fontMetricDrift 0). Instalador NSIS, ZIP de release,
+LEIA-ME e POST continuam os de 25/12 ate confirmacao explicita. Open: o usuario
+testar as correcoes no jogo (tutorial do controle, equipamentos, puzzle, Studio).
 
 | Etapa | Pasta | O que entrega |
 | --- | --- | --- |

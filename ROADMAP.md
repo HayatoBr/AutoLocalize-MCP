@@ -7,6 +7,30 @@
 >
 > Atual: **v0.40.0 · 31 tools · 136/136 testes**.
 
+## ✅ Fotos do Bloody Spell de 26/12: tutorial, equipamentos, puzzle e Studio (pós-v0.40.0, 31 tools, 136 testes)
+
+**Mudança:** dados do projeto (`projects/bloodyspell/`, fora do git): mapa de
+diálogos da DLL ganhou `' and '` → `' e '` e `' at the same time when hit'` →
+`' ao mesmo tempo ao ser atingido'`; `equipment_en.xml` teve 13 nomes e 22
+descrições de efeito encurtados (largura medida com a fonte `simkai` do build,
+alvo ≤ 396 px @23 px; `Vida < 30%` inválido em XML virou `Vida até 30%: +100%
+Crítico`); `UITable` ganhou `Dir.` e puzzle (`rule`/`intro_joy`) em 5–6 linhas;
++19 falas de cena traduzidas (Studio e `Pessoa Estranha`); `build_manifest.json`
+sincronizado (20 registros).
+
+**Verificado:** `npm test` 136/136; build oficial ok (85.567 entradas, 151
+arquivos, `patch_offsets.jsonl` 15.656.098 B MD5
+`34f16797842a3aa3a5e919d7712cd694`); `validate_patch(syncManifest:false)` sem
+regressão (mesma dívida conhecida: 10 erros em tabelas XML, cjk 1,
+pendingNotInjected 1049; mismatched 0, missing 0, fontCoverage ok,
+fontMetricDrift 0); jogo restaurado do backup (151 arquivos) e pacote aplicado
+(`applied 85567`, `failed 0`, `problems []`); `--verify-only`: `85567 unchanged`,
+`failed 0`; MD5 no jogo = build; `level2/6/12` sem `口罩` e com as falas do Studio.
+O jogo não foi aberto nesta rodada.
+
+**Próximo passo:** usuário testar no jogo; após confirmação, recompilar o
+instalador NSIS e regenerar o ZIP de release/LEIA-ME/POST.
+
 ## ✅ Workspace organizado por projeto (pós-v0.40.0, 31 tools, 136 testes)
 
 **Mudança:** arquivos de trabalho saíram de `temp/` e `temp/gujian/` e foram para

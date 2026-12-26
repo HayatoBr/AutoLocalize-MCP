@@ -6,6 +6,45 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**Pós-v0.40.0 (correções das fotos de 26/12 no Bloody Spell: tutorial, equipamentos, puzzle e Studio; 31 tools, 136 testes — 26/12/2026):**
+o usuário reportou textos em inglês e chinês e estouro de texto nas fotos do jogo.
+Correções nos dados do projeto (`projects/bloodyspell/`, fora do git):
+(1) DLL `#US`: `' and '` → `' e '` e `' at the same time when hit'` →
+`' ao mesmo tempo ao ser atingido'` (tutorial do controle: "Onda de Explosão: X e
+A ao mesmo tempo ao ser atingido"; `'Blast Wave: Press '` já estava no mapa); mapa
+com 612 entradas, `tooLong`/`noRoom`/`missing` vazios.
+(2) `equipment_en.xml`: 13 nomes encurtados (`Espada de Bronze` → `Espada Bronze`,
+`Vara de madeira` → `Vara de Pau`, `Chapéu do Sem Rosto` → `Chapéu Sem Rosto`,
+`Bota do Sem Rosto` → `Bota Sem Rosto`, `Armadura do Sem Rosto` → `Traje Sem
+Rosto`, `Elmo/Armadura/Manoplas/Botas da Sombra Púrpura` → `Elmo/Armadura/Luvas/Botas
+Púrpuras`, `Máscara/Vestimenta/Luva/Sapatos ... da Seita Lingxu` → `Máscara
+Noturna`/`Veste Noturna`/`Luva Noturna`/`Sapatos Noturnos`) e 22 descrições de
+efeito encurtadas; `Vida < 30%: +100% de Crítico` virou `Vida até 30%: +100%
+Crítico` (`<` é inválido em atributo XML). Largura medida com a fonte `simkai`
+do build (alvo ≤ 396 px @23 px; antes 408–852 px, corte já visível no EN).
+(3) `UITable`: `tips/directions` `Direção` → `Dir.`; `littleGame/HRD/rule` e
+`littleGame/HRD/intro_joy` encurtados para caber nas 5–6 linhas visíveis
+(~390–428 px nativos).
+(4) `scene_dialogs.jsonl`: +18 falas do Studio (`美术/动画/程序/策划` →
+`Arte/Animação/Programação/Design`) em `level2/6/12/28` e +1 em `level28`
+(`Pessoa Estranha: Tem vinho para desinfetar minha ferida?`), todas dentro do
+`strlen` do slot. `build_manifest.json` sincronizado nos 20 registros alterados
+(`translation` + `hash`). Build oficial ok (85.567 entradas, 151 arquivos;
+`patch_offsets.jsonl` 15.656.098 B MD5 `34f16797842a3aa3a5e919d7712cd694`;
+`resources.assets` `5324f7fca58f3f4c39fe19a41a0917e2`, `sharedassets0.assets`
+`395ed2a300e6f35599382695b72396ed`, `sharedassets1.assets`
+`7aecd66dd0dd0dc6c5483e63f842cc30`, `sharedassets2.assets`
+`bd5f3cfaafb16a8bcc5ae4c5014acb48`, DLL
+`53c22e435118ea90d2b755e395004bd8`, zip 615.116.418 B MD5
+`701c1516f3b583e7beb9910e9b9c1675`). `npm test` 136/136;
+`validate_patch(syncManifest:false)` sem regressão (mesma dívida: 10 erros em
+tabelas XML, cjk 1, pendingNotInjected 1049; mismatched 0, missing 0,
+fontCoverage ok, fontMetricDrift 0). Jogo restaurado de `_backup_jogo_original`
+(151 arquivos) e pacote aplicado (`85567 applied`, `failed 0`, `problems []`);
+`--verify-only`: `85567 unchanged`, `failed 0`; MD5 no jogo = build. Instalador
+NSIS, ZIP de release, LEIA-ME e POST continuam os de 25/12 (aguardam confirmação
+explícita). O jogo não foi aberto nesta rodada.
+
 **Pós-v0.40.0 (organização do workspace: trabalho de cada jogo em `projects/<slug>/work/`; 31 tools, 136 testes — 25/12/2026):**
 os arquivos de trabalho do Bloody Spell estavam em `temp/` (raiz) e em
 `temp/gujian/x` (pasta do Gujian 1), e o `temp/gujian` ficava fora de
