@@ -7,6 +7,31 @@
 >
 > Atual: **v0.40.0 · 31 tools · 136/136 testes**.
 
+## ✅ Falas de cena restantes do Bloody Spell traduzidas (pós-v0.40.0, 31 tools, 136 testes — 26/12/2026)
+
+**Mudança:** traduzidas as 335 fontes únicas restantes de
+`01_extracted/scene_dialogs.jsonl` (2.630 registros; `03_translated/scene_dialogs.jsonl`
+passou de 900 para 3.530 registros em 99 cenas), dentro do `strlen` de cada
+slot, sem CJK residual e preservando tags `<color>`. As 55 cenas `level*` que
+faltavam no `_backup_jogo_original`/`06_build/patch` foram copiadas do jogo
+(pristinas) para as duas árvores; o build passou a ter 206 arquivos (198 `level*`).
+
+**Verificado:** `npm test` 136/136; build oficial ok (86.727 entradas, 206
+arquivos; 99/99 cenas `ok:true`, `applied 3530`, `overflow 0`, `missed 0`;
+`patch_offsets.jsonl` 16.148.805 B MD5 `02da9672f049781775a3f44dcc552907`;
+`resources.assets` `d5f25e82e44d0fdde96d78e4a443bdc1`, `sharedassets0.assets`
+`eb3ff9c241f6f99c830c19f8890c525b`; zip 615.328.285 B MD5
+`3ab2e018e6cdbfad080cdd90c2803e68`); `validate_patch(syncManifest:false)` sem
+regressão (mesma dívida conhecida: 10 erros em tabelas XML, cjk 1,
+pendingNotInjected 1049; mismatched 0, missing 0, fontCoverage ok,
+fontMetricDrift 0); jogo restaurado do backup (206 arquivos; 0 divergências) e
+pacote aplicado (`applied 86727`, `failed 0`, `problems []`); `--verify-only`:
+`86727 unchanged`; MD5 no jogo = build (`level2`, `level10`, `level171`,
+`level100`, `level52`). O jogo não foi aberto nesta rodada.
+
+**Próximo passo:** usuário testar no jogo; após confirmação, recompilar o
+instalador NSIS e regenerar o ZIP de release/LEIA-ME/POST.
+
 ## ✅ Fotos do Bloody Spell de 26/12: tutorial, equipamentos, puzzle e Studio (pós-v0.40.0, 31 tools, 136 testes)
 
 **Mudança:** dados do projeto (`projects/bloodyspell/`, fora do git): mapa de

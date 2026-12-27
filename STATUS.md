@@ -12,34 +12,36 @@
 > (`bloodyspell/work/{raiz,x,ilspy}`; `gujian-1/work/` com `raiz/`). `temp/` só
 > tem pastas/arquivos de teste do MCP (`workspace`, `evidence`, `fake-*`, etc.);
 > `temp/gujian` não existe mais (conteúdo em `projects/gujian-1/work/`).
-**Bloody Spell:** pacote de offsets de 26/12/2026 (151 arquivos) aplicado em
-`C:\Program Files (x86)\Steam\steamapps\common\BloodySpell` (`applied 85567`,
-`failed 0`, `problems []`; `--verify-only`: `85567 unchanged`, `failed 0`) com as
-correcoes das fotos do usuario: tutorial do controle na DLL (`' and '` -> `' e '`,
-`' at the same time when hit'` -> `' ao mesmo tempo ao ser atingido'`; mapa com
-612 entradas; `#US` remount restrito a operandos `ldstr`), 13 nomes e 22
-descricoes de efeito de `equipment_en.xml` encurtados (`Vida ate 30%: +100%
-Critico`), `UITable` `Dir.` e puzzle (`rule`/`intro_joy`) em 5-6 linhas,
-+19 falas de cena traduzidas (Studio `Arte/Animacao/Programacao/Design` e
-`Pessoa Estranha` no `level28`), `build_manifest.json` sincronizado (20
-registros; mismatched 0). MD5 no build e no jogo: `resources.assets`
-`5324f7fca58f3f4c39fe19a41a0917e2`, `sharedassets0.assets`
-`395ed2a300e6f35599382695b72396ed`, `sharedassets1.assets`
+**Bloody Spell:** pacote de offsets de 26/12/2026 (206 arquivos) aplicado em
+`C:\Program Files (x86)\Steam\steamapps\common\BloodySpell` (`applied 86727`,
+`failed 0`, `problems []`, `files_touched 206`; `--verify-only`: `86727
+unchanged`, `failed 0`) com as correcoes das fotos do usuario (tutorial do
+controle na DLL, 13 nomes e 22 descricoes de `equipment_en.xml`, `UITable`
+`Dir.` e puzzle em 5-6 linhas, falas do Studio) e a traducao das 335 fontes
+unicas restantes de falas de cena (2.630 registros; `03_translated/scene_dialogs.jsonl`
+agora com 3.530 registros em 99 cenas; 55 cenas `level*` que faltavam no backup
+foram copiadas do jogo: backup com 206 arquivos / 198 `level*`). Todas as 99
+cenas com `ok:true`, `applied 3530`, `overflow 0`, `missed 0`;
+`build_manifest.json` sincronizado (mismatched 0). MD5 no build e no jogo:
+`resources.assets` `d5f25e82e44d0fdde96d78e4a443bdc1`, `sharedassets0.assets`
+`eb3ff9c241f6f99c830c19f8890c525b`, `sharedassets1.assets`
 `7aecd66dd0dd0dc6c5483e63f842cc30`, `sharedassets2.assets`
 `bd5f3cfaafb16a8bcc5ae4c5014acb48`, `sharedassets24.assets`
-`5e049098ba6198ac0707b6498e1b00e3`, `level2` `c24334d3ef94dfd37ad9f4270bc8a99d`,
-`level6` `27f02eb4c3d7a6b16a0fa7015266e00a`, `level12`
-`c5dbd3ac1d3d69a5c7f7e4b8f4c7772f`, `level28`
-`1fb2d255d8fa1e432f336384f6d0bda9`, `BloodySpell_Data/Managed/Assembly-CSharp.dll`
-`53c22e435118ea90d2b755e395004bd8`. `patch_offsets.jsonl` 15.656.098 B, 85.567
-entradas, MD5 `34f16797842a3aa3a5e919d7712cd694`; zip
-`06_build/bloodyspell_PTBR_offsets.zip` 615.116.418 B, MD5
-`701c1516f3b583e7beb9910e9b9c1675`. `npm test` 136/136;
+`5e049098ba6198ac0707b6498e1b00e3`, `Assembly-CSharp.dll`
+`53c22e435118ea90d2b755e395004bd8`, `level2` `379e38849e289f3493fd22d0a0775e1c`,
+`level10` `cc0097cb5e5210d24aab920c1b232dd0`, `level171`
+`da784be8a434d86319016cba0e870495`, `level100`
+`6ea4e98d4802ee2be22f7d48ce4d78f4`, `level52`
+`f376caf6f554ad3e955deed36613c917`. `patch_offsets.jsonl` 16.148.805 B, 86.727
+entradas, MD5 `02da9672f049781775a3f44dcc552907`; zip
+`06_build/bloodyspell_PTBR_offsets.zip` 615.328.285 B, MD5
+`3ab2e018e6cdbfad080cdd90c2803e68`. `npm test` 136/136;
 `validate_patch(syncManifest:false)` sem regressao (mesma divida conhecida: 10
 erros em tabelas XML, cjk 1, pendingNotInjected 1049; mismatched 0, missing 0,
 fontCoverage ok, fontMetricDrift 0). Instalador NSIS, ZIP de release,
 LEIA-ME e POST continuam os de 25/12 ate confirmacao explicita. Open: o usuario
-testar as correcoes no jogo (tutorial do controle, equipamentos, puzzle, Studio).
+testar o jogo (tutorial do controle, equipamentos, puzzle, Studio e falas de
+cena).
 
 | Etapa | Pasta | O que entrega |
 | --- | --- | --- |

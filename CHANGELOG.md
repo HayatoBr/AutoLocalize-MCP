@@ -6,6 +6,39 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**Pós-v0.40.0 (falas de cena restantes do Bloody Spell traduzidas; 31 tools, 136 testes — 26/12/2026):**
+o usuário pediu para traduzir as falas de cena que ainda estavam sem tradução e
+apareciam no jogo. `01_extracted/scene_dialogs.jsonl` tinha 3.530 registros em 99
+cenas; `03_translated/scene_dialogs.jsonl` cobria só 900 (42 cenas). Traduzi as
+335 fontes únicas restantes (2.630 registros: `Su Ye Jin`, `Sem Rosto`, `Fang
+Li`, `E-Long`, `Tio Li`, `Xiao Li`, `Texto na parede` etc.; 0 estouros de bytes,
+0 CJK residual, tags `<color>` preservadas) e anexei os registros a
+`03_translated/scene_dialogs.jsonl` (3.530 registros). 55 das 99 cenas
+(`level*` com 2–37 falas: `level100–108`, `level120–150`, `level165–195` etc.)
+existem no jogo mas não estavam no `_backup_jogo_original` nem no
+`06_build/patch`; copiei-as do jogo (pristinas, 5.549,7 MB) para as duas árvores
+(backup passou de 151 para 206 arquivos; 198 `level*`). Build oficial ok: 86.727
+entradas, 206 arquivos; 99/99 cenas com `ok:true`, `applied 3530`, `overflow 0`,
+`missed 0`; `patch_offsets.jsonl` 16.148.805 B MD5
+`02da9672f049781775a3f44dcc552907`; `resources.assets`
+`d5f25e82e44d0fdde96d78e4a443bdc1`, `sharedassets0.assets`
+`eb3ff9c241f6f99c830c19f8890c525b`, `sharedassets1/2` iguais,
+`Assembly-CSharp.dll` `53c22e435118ea90d2b755e395004bd8`; zip 615.328.285 B MD5
+`3ab2e018e6cdbfad080cdd90c2803e68`. `npm test` 136/136;
+`validate_patch(syncManifest:false)` sem regressão (mesma dívida: 10 erros em
+tabelas XML, cjk 1, pendingNotInjected 1049; mismatched 0, missing 0,
+fontCoverage ok, fontMetricDrift 0). Jogo restaurado do backup (206 arquivos; 0
+MD5 divergentes) e pacote aplicado (`applied 86727`, `failed 0`, `problems []`,
+`files_touched 206`); `--verify-only`: `applied 0`, `unchanged 86727`, `failed 0`;
+MD5 no jogo = build (`level2` `379e38849e289f3493fd22d0a0775e1c`, `level10`
+`cc0097cb5e5210d24aab920c1b232dd0`, `level171` `da784be8a434d86319016cba0e870495`,
+`level100` `6ea4e98d4802ee2be22f7d48ce4d78f4`, `level52`
+`f376caf6f554ad3e955deed36613c917`). Observação: a frase `门派弟子：誓死守卫门派…`
+também aparece 9x por cena como `m_Text` de `Text` (fora das 3.530 falas
+extraídas); esses `Text` não fazem parte da superfície de falas. Instalador NSIS,
+ZIP de release, LEIA-ME e POST continuam os de 25/12. O jogo não foi aberto nesta
+rodada.
+
 **Pós-v0.40.0 (correções das fotos de 26/12 no Bloody Spell: tutorial, equipamentos, puzzle e Studio; 31 tools, 136 testes — 26/12/2026):**
 o usuário reportou textos em inglês e chinês e estouro de texto nas fotos do jogo.
 Correções nos dados do projeto (`projects/bloodyspell/`, fora do git):
