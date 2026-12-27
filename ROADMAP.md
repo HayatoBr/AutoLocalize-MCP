@@ -7,6 +7,35 @@
 >
 > Atual: **v0.40.0 · 31 tools · 136/136 testes**.
 
+## ✅ Revisão das falas de cena novas do Bloody Spell (pós-v0.40.0, 31 tools, 136 testes — 27/12/2026)
+
+**Mudança:** das 341 fontes novas (2.646 registros), 40 casos claros foram
+corrigidos em `03_translated/scene_dialogs.jsonl` (184 registros, 23 cenas):
+`Irmão Su!` para 师兄, fala trocada de pessoa em `Lu Tinghan`/`Su Ye Jin`,
+ordem `arrastaram até aqui para executá-lo`, `balestra` em vez de `besta` (箭弩),
+`causa da morte incerta`, `será que não posso...`, `Se atacado... defender/aparar`,
+`Pular ajuda a esquivar...`, `persistência`, `se dissolveram`, `não ser
+derrotado`, `Credo!`, `ninguém entra`, `interromper o ritual`, `Xi... Xiao Li...`,
+`Caçula?`, `Você é...?`, `Bloody Spell` (jogo) no lugar de `Selo de Sangue` em
+Tio Li; o resto ficou igual e os registros antigos com `\x01` não foram tocados.
+
+**Verificado:** pré-checagem 3.530 registros, 99 cenas, 0 overflow, 0 CJK, 0
+duplicadas; `npm test` 136/136; build oficial ok (86.727 entradas, 206 arquivos;
+99/99 cenas `ok:true`, `applied 3530`; `patch_offsets.jsonl` MD5
+`0ad67d02b72e679a7bfcac56a2b51175`; zip MD5 `d140be693a5a5f5f47e6b27d9441ca15`;
+`resources.assets` `21d9d0f1dd97ec21cf7fcc5332c5cab4`, `sharedassets0.assets`
+`c79c6bed7a5022b01117d800cbef546a`, `level2` `187d2c800fe9c4c90d84af8b857b02f5`,
+`level10` `0312fbd8e14bb55e86090ea407194086`); `validate_patch(syncManifest:false)`
+sem regressão (mesma dívida: 10 erros em tabelas XML, cjk 1, pendingNotInjected
+1049; mismatched 0, missing 0, fontCoverage ok, fontMetricDrift 0); jogo
+restaurado do backup (206 arquivos; 0 divergências) e aplicado (`applied 86727`,
+`failed 0`, `problems []`); `--verify-only`: `86727 unchanged`; 206 arquivos do
+jogo = patch e 184 registros novos presentes nas 23 cenas. O jogo não foi aberto.
+
+**Próximo passo:** usuário testar no jogo; o instalador NSIS e o ZIP/LEIA-ME/POST
+de 27/12 ficam anteriores a esta revisão — recompilar/regenerar só com nova
+confirmação explícita.
+
 ## ✅ Falas de cena restantes do Bloody Spell traduzidas (pós-v0.40.0, 31 tools, 136 testes — 26/12/2026)
 
 **Mudança:** traduzidas as 335 fontes únicas restantes de

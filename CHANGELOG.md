@@ -6,6 +6,40 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**Pós-v0.40.0 (revisão das falas de cena novas do Bloody Spell: 40 fontes corrigidas; 31 tools, 136 testes — 27/12/2026):**
+o usuário pediu para revisar os textos recém-traduzidos nas falas de cena e corrigir
+só os casos claros de tradução literal ou fora do tom. Das 341 fontes novas
+(2.646 registros), 40 tinham problema claro: `Mestre Su!` para 师兄 (`Irmão Su!`),
+fala trocada de pessoa em `Lu Tinghan` (`ele aparece sozinho` → `você veio se
+entregar`; `já seria um espírito` → `você já seria espírito`), ordem invertida em
+`executado e arrastado` (os guardas arrastaram para executar), `Seita Lingxu
+invadiu a seita`/`estar fora na seita`, calques (`morte estranha` → `causa da
+morte incerta`, `Você é o resultado`, `não quero visitar este lugar sempre`,
+`besta` ambíguo com “fera” em 箭弩 → `balestra`, `arte proibida de espíritos` →
+`domar espíritos`, `se separaram` → `se dissolveram`, `teimosia` →
+`persistência`, `invencível` → `não ser derrotado`, `Medo!` → `Credo!`, `né` →
+`não`, `não passe` → `ninguém entra`, `X... Xiao Li...` → `Xi... Xiao Li...`,
+`Irmão?` para 师弟 → `Caçula?`, `Quem é?` → `Você é...?`, `Selo de Sangue`
+onde Tio Li fala do jogo → `Bloody Spell`), mantendo `Oi!`/`ponto de save` por
+causa do slot. 40 fontes, 184 registros em 23 cenas; o resto ficou igual e os
+registros antigos prefixados com `\x01` não foram tocados. Build oficial ok:
+86.727 entradas, 206 arquivos; 99/99 cenas `ok:true`, `applied 3530`;
+`patch_offsets.jsonl` 16.148.805 B MD5 `0ad67d02b72e679a7bfcac56a2b51175`; zip
+`615.328.848 B` MD5 `d140be693a5a5f5f47e6b27d9441ca15`; `resources.assets`
+`21d9d0f1dd97ec21cf7fcc5332c5cab4`, `sharedassets0.assets`
+`c79c6bed7a5022b01117d800cbef546a`, `level2`
+`187d2c800fe9c4c90d84af8b857b02f5`, `level10`
+`0312fbd8e14bb55e86090ea407194086`. `npm test` 136/136;
+`validate_patch(syncManifest:false)` sem regressão (mesma dívida: 10 erros em
+tabelas XML, cjk 1, pendingNotInjected 1049; mismatched 0, missing 0,
+fontCoverage ok, fontMetricDrift 0). Jogo restaurado (206 arquivos; 0
+Divergências MD5) e aplicado (`applied 86727`, `failed 0`, `problems []`);
+`--verify-only`: `86727 unchanged`, `failed 0`; 206 arquivos do jogo = patch e
+184 registros novos presentes nas 23 cenas (em `level4`/`level48` um slot de
+`无面：敌人攻击时按住...LB...` mantém a tradução antiga do build por
+deduplicação da mesma fonte). O instalador NSIS/ZIP de 27/12 ficam anteriores a
+esta revisão; o jogo não foi aberto.
+
 **Pós-v0.40.0 (instalador NSIS recompilado e ZIP de release regenerado com as correções de 26–27/12 do Bloody Spell; 31 tools, 136 testes — 27/12/2026):**
 o usuário confirmou ("Pode recompilar o instalador NSIS e regenerar o ZIP de
 release, LEIA-ME e POST com as correções de hoje, sem abrir o jogo"). Antes do

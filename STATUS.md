@@ -22,23 +22,33 @@ unicas restantes de falas de cena (2.630 registros; `03_translated/scene_dialogs
 agora com 3.530 registros em 99 cenas; 55 cenas `level*` que faltavam no backup
 foram copiadas do jogo: backup com 206 arquivos / 198 `level*`). Todas as 99
 cenas com `ok:true`, `applied 3530`, `overflow 0`, `missed 0`;
-`build_manifest.json` sincronizado (mismatched 0). MD5 no build e no jogo:
-`resources.assets` `d5f25e82e44d0fdde96d78e4a443bdc1`, `sharedassets0.assets`
-`eb3ff9c241f6f99c830c19f8890c525b`, `sharedassets1.assets`
+`build_manifest.json` sincronizado (mismatched 0). Depois, a pedido do usuario,
+revisei as 341 fontes novas (2.646 registros) e corrigi 40 casos claros (184
+registros em 23 cenas): `Irmão Su!`, fala trocada de pessoa em Lu Tinghan/Su Ye
+Jin, ordem `arrastaram até aqui para executá-lo`, `balestra` (箭弩), `causa da
+morte incerta`, `Pular ajuda a esquivar...`, `Se atacado... defender/aparar`,
+`persistência`, `se dissolveram`, `Credo!`, `ninguém entra`, `Xi... Xiao Li...`,
+`Caçula?`, `Bloody Spell` (jogo) em Tio Li; resto igual, registros antigos `\x01`
+intactos. MD5 no build e no jogo:
+`resources.assets` `21d9d0f1dd97ec21cf7fcc5332c5cab4`, `sharedassets0.assets`
+`c79c6bed7a5022b01117d800cbef546a`, `sharedassets1.assets`
 `7aecd66dd0dd0dc6c5483e63f842cc30`, `sharedassets2.assets`
 `bd5f3cfaafb16a8bcc5ae4c5014acb48`, `sharedassets24.assets`
 `5e049098ba6198ac0707b6498e1b00e3`, `Assembly-CSharp.dll`
-`53c22e435118ea90d2b755e395004bd8`, `level2` `379e38849e289f3493fd22d0a0775e1c`,
-`level10` `cc0097cb5e5210d24aab920c1b232dd0`, `level171`
+`53c22e435118ea90d2b755e395004bd8`, `level2` `187d2c800fe9c4c90d84af8b857b02f5`,
+`level10` `0312fbd8e14bb55e86090ea407194086`, `level171`
 `da784be8a434d86319016cba0e870495`, `level100`
 `6ea4e98d4802ee2be22f7d48ce4d78f4`, `level52`
 `f376caf6f554ad3e955deed36613c917`. `patch_offsets.jsonl` 16.148.805 B, 86.727
-entradas, MD5 `02da9672f049781775a3f44dcc552907`; zip
-`06_build/bloodyspell_PTBR_offsets.zip` 615.328.285 B, MD5
-`3ab2e018e6cdbfad080cdd90c2803e68`. `npm test` 136/136;
+entradas, MD5 `0ad67d02b72e679a7bfcac56a2b51175`; zip
+`06_build/bloodyspell_PTBR_offsets.zip` 615.328.848 B, MD5
+`d140be693a5a5f5f47e6b27d9441ca15`. `npm test` 136/136;
 `validate_patch(syncManifest:false)` sem regressao (mesma divida conhecida: 10
 erros em tabelas XML, cjk 1, pendingNotInjected 1049; mismatched 0, missing 0,
-fontCoverage ok, fontMetricDrift 0). Instalador NSIS recompilado em 27/12 depois das correcoes (`mode offset`, 206
+fontCoverage ok, fontMetricDrift 0); jogo restaurado do backup (206 arquivos; 0
+divergencias), aplicado (`applied 86727`, `failed 0`, `problems []`) e
+`--verify-only` (`86727 unchanged`, `failed 0`); 206 arquivos do jogo = patch.
+Instalador NSIS recompilado em 27/12 antes desta revisao de textos (`mode offset`, 206
 `.pat` = 79.707.349 B, 25.691.646 B, `ok:true`, MD5
 `788f182f2c085833a373bf9d9de08bfc`; copia em `06_build/release/`); `.pat` de
 amostra (DLL, `level50`, `level100`, `level2`, `resources.assets`,
@@ -48,8 +58,10 @@ reproduzem os MD5 do build. ZIP `release/bloodyspell_PTBR_v1.0.zip`
 `release/LEIA-ME.txt` (MD5 `1411d4b36997f53f205c49aee50c8c72`) e `POST.md` (MD5
 `606245b7a9e711708b70aa7782066a18`) regenerados em 27/12 com o exe novo (206
 arquivos, 86.727 entradas, 3.530 falas de cena em 99 cenarios, 612 textos na
-DLL, backup ~15,5 GB). `npm test` 136/136. Open: o usuario testar o jogo
-(tutorial do controle, equipamentos, puzzle, Studio e falas de cena).
+DLL, backup ~15,5 GB) — esses artefatos de release ficam anteriores a esta
+revisao de textos e aguardam nova confirmacao. `npm test` 136/136. Open: o
+usuario testar o jogo (tutorial do controle, equipamentos, puzzle, Studio e
+falas de cena, incluindo os textos revisados).
 
 | Etapa | Pasta | O que entrega |
 | --- | --- | --- |
