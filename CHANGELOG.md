@@ -6,6 +6,38 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**Pós-v0.40.0 (revisão manual completa das falas de cena do Bloody Spell (4 lotes, 293 achados) aplicada; escopo 2 `Dialog_en.xml` Lote 1 revisado; 31 tools, 136 testes — 27/12/2026):**
+o usuário pediu revisão manual linha a linha das 569 fontes únicas de falas de cena
+(3.530 registros, 99 cenas) em 4 lotes de 150 e, depois de validar, aplicar as
+correções aprovadas (D1–D8) e seguir para o escopo 2 (`Dialog_en.xml`).
+
+- **Lotes 1–4 (569/569 fontes):** 293 achados = 69 na tradução nova + 39
+  variantes antigas divergentes (198 registros, Lote 1) + 185 nas fontes antigas
+  (Lotes 3–4). Decisões D1–D8: 苏夜锦 → `Yejin`; 灵虚队长 → `Capitão Lingxu`;
+  `Pessoa Estranha` mantido; 邪魂钩 → `Gancho de Alma`; #049 mantido; antigos
+  alinhados à nova final; #296 `Discípulo da Seita Wanfa: Irmão Su! Você veio!`;
+  中年男子 → `Homem maduro`.
+- **Aplicação (`work/x/apply_revisao_dialogos.py`):** 1.940 registros alterados em
+  `03_translated/scene_dialogs.jsonl` (1.256 novos: 468 sugestões + 788 `Su Ye
+  Jin`→`Yejin` + `Comandante Lingxu`→`Capitão Lingxu`; 198 antigos alinhados; 317
+  antigos do Lote 3; 169 do Lote 4); tags divergentes 34→0, 0 overflow, 0 CJK,
+  0 resíduos. Glossário: 中年男子 → `Homem maduro` (alias `Homem de meia-idade`).
+- **Verificação:** `npm test` 136/136; build oficial ok (86.733 entradas, 206
+  arquivos; 99/99 cenas `ok:true`; `patch_offsets.jsonl` 16.149.174 B MD5
+  `911a059c1bec22249e47d02661fe6938`; zip 615.334.548 B MD5
+  `868754a45ad9d59ba738249ca01774d6`; `resources.assets`
+  `35fe2707a91c3e5b3aebd6c8e197f84c`; `sharedassets0.assets`
+  `fb289160a143d4d7defb75bbd3f20081`); `validate_patch(syncManifest:false)` sem
+  regressão (mesma dívida: 10 erros em tabelas XML, cjk 1, pendingNotInjected
+  1049; mismatched 0, missing 0); jogo restaurado do backup (206 arquivos; 0
+  divergências) e aplicado (`applied 86733`, `failed 0`, `problems []`);
+  `--verify-only`: `86733 unchanged`, `failed 0`; textos novos conferidos em
+  `level10`/`level22`/`level46`. O jogo não foi aberto.
+- **Escopo 2 (`Dialog_en.xml` × `Dialog.xml`):** índice com 570 fontes únicas
+  (618 registros, 24 multi-variante, 0 overflow de 102 colunas, 1 CJK #343);
+  Lote 1 (001–150) revisado com 35 problemas em
+  `05_review/revisao_dialog_table_relatorio.md`; arquivo ainda não editado.
+
 **Pós-v0.40.0 (revisão das falas de cena novas do Bloody Spell: 40 fontes corrigidas; 31 tools, 136 testes — 27/12/2026):**
 o usuário pediu para revisar os textos recém-traduzidos nas falas de cena e corrigir
 só os casos claros de tradução literal ou fora do tom. Das 341 fontes novas

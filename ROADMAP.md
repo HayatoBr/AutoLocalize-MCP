@@ -7,6 +7,33 @@
 >
 > Atual: **v0.40.0 · 31 tools · 136/136 testes**.
 
+## ✅ Revisão manual das falas de cena do Bloody Spell aplicada + escopo 2 `Dialog_en.xml` (pós-v0.40.0, 31 tools, 136 testes — 27/12/2026)
+
+**Mudança:** revisão manual das 569 fontes únicas de falas de cena (3.530 registros,
+99 cenas) em 4 lotes, 293 achados (69 tradução nova + 39 variantes antigas
+divergentes / 198 registros + 185 fontes antigas); D1–D8 (苏夜锦 → `Yejin`, 灵虚队长 →
+`Capitão Lingxu`, 邪魂钩 → `Gancho de Alma`, 中年男子 → `Homem maduro`, antigos
+alinhados à nova final, #296 `Irmão Su!`, #049 mantido). Aplicado em
+`03_translated/scene_dialogs.jsonl`: 1.940 registros (1.256 novos, 198 alinhados,
+317 L3, 169 L4), tags 34→0, 0 overflow/CJK/resíduos; glossário `Homem maduro`.
+Escopo 2 (`Dialog_en.xml` × `Dialog.xml`): índice (570 fontes, 618 registros, 0
+overflow, 1 CJK #343) e Lote 1 (001–150) revisado com 35 problemas.
+
+**Verificado:** `npm test` 136/136; build oficial ok (86.733 entradas, 206
+arquivos; 99/99 cenas `ok:true`; `patch_offsets.jsonl` MD5
+`911a059c1bec22249e47d02661fe6938`; zip MD5 `868754a45ad9d59ba738249ca01774d6`;
+`resources.assets` `35fe2707a91c3e5b3aebd6c8e197f84c`, `sharedassets0.assets`
+`fb289160a143d4d7defb75bbd3f20081`); `validate_patch(syncManifest:false)` sem
+regressão (mesma dívida: 10 erros em tabelas XML, cjk 1, pendingNotInjected
+1049; mismatched 0, missing 0); jogo restaurado do backup (206 arquivos; 0
+divergências) e aplicado (`applied 86733`, `failed 0`, `problems []`);
+`--verify-only`: `86733 unchanged`; textos novos conferidos em
+`level10`/`level22`/`level46`. O jogo não foi aberto.
+
+**Próximo passo:** usuário validar o Lote 1 do escopo 2; revisar Lotes 2–4
+(151–570); aplicar em `Dialog_en.xml` (incluindo CJK #343 e `Start`→`Iniciar`);
+instalador NSIS/ZIP só com nova confirmação explícita.
+
 ## ✅ Revisão das falas de cena novas do Bloody Spell (pós-v0.40.0, 31 tools, 136 testes — 27/12/2026)
 
 **Mudança:** das 341 fontes novas (2.646 registros), 40 casos claros foram
