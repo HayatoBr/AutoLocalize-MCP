@@ -6,6 +6,33 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**Pós-v0.40.0 (instalador NSIS recompilado e ZIP de release regenerado com as correções de 26–27/12 do Bloody Spell; 31 tools, 136 testes — 27/12/2026):**
+o usuário confirmou ("Pode recompilar o instalador NSIS e regenerar o ZIP de
+release, LEIA-ME e POST com as correções de hoje, sem abrir o jogo"). Antes do
+build: `npm test` 136/136; o `E_INJECT_SIZE_MISMATCH` aberto de 27/12 00:05
+(transitório, com as 55 cenas ainda fora do backup/patch) foi fechado com evento
+`auto_fixed` referenciando o build final (99/99 cenas `ok:true`, `overflow 0`,
+`missed 0`); `dryRun` do `build_nsis_installer` ok (0 erros abertos, modo
+`offset`, v1.0). `build_nsis_installer` recompilou o instalador (206 `.pat` =
+79.707.349 B; 25.691.646 B; MD5 `788f182f2c085833a373bf9d9de08bfc`; NSIS v3.10;
+`game.ico`; créditos 3 ferramentas), copiado para `06_build/release/` com o
+mesmo MD5. `.pat` de amostra (índices 1, 148, 6, 114 = DLL, `level50`, `level100`,
+`level2`, e 201–206 = `resources.assets`, `sharedassets0/1/2/24`, DLL do
+GameServer) aplicados ao pristino em pasta temp reproduziram os MD5 do
+`06_build/patch` (o `result.txt` do mini instalador registra só o último item,
+quirk já conhecido; todos os 10 arquivos finais conferem por MD5).
+`update_release_2712.py` conferiu o exe contra `installer.json` e regenerou
+`release/LEIA-ME.txt` (5.319 B, MD5 `1411d4b36997f53f205c49aee50c8c72`),
+`release/POST.md` (5.510 B, MD5 `606245b7a9e711708b70aa7782066a18`) e o ZIP
+`release/bloodyspell_PTBR_v1.0.zip` (25.469.187 B, 24,3 MB, MD5
+`64d5387d6c8c1be275490269dd76e0b9`; itens `bloodyspell_PTBR_setup.exe`
+25.691.646 B CRC `6bab63b9` + `LEIA-ME.txt` 5.319 B CRC `5f90d0c4`; `testzip`
+None; extraído em temp, exe e LEIA-ME do ZIP com MD5 iguais aos de release).
+Textos atualizados para 27/12/2026: 206 arquivos, 86.727 entradas, 3.530 falas de
+cena em 99 cenários, 612 textos na DLL, backup ~15,5 GB (requisito ~17 GB). O
+jogo foi restaurado e aplicado em 27/12 (`applied 86727`, `--verify-only`
+limpo); nesta rodada o jogo não foi aberto.
+
 **Pós-v0.40.0 (falas de cena restantes do Bloody Spell traduzidas; 31 tools, 136 testes — 26/12/2026):**
 o usuário pediu para traduzir as falas de cena que ainda estavam sem tradução e
 apareciam no jogo. `01_extracted/scene_dialogs.jsonl` tinha 3.530 registros em 99

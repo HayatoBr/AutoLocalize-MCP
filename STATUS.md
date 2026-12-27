@@ -38,10 +38,18 @@ entradas, MD5 `02da9672f049781775a3f44dcc552907`; zip
 `3ab2e018e6cdbfad080cdd90c2803e68`. `npm test` 136/136;
 `validate_patch(syncManifest:false)` sem regressao (mesma divida conhecida: 10
 erros em tabelas XML, cjk 1, pendingNotInjected 1049; mismatched 0, missing 0,
-fontCoverage ok, fontMetricDrift 0). Instalador NSIS, ZIP de release,
-LEIA-ME e POST continuam os de 25/12 ate confirmacao explicita. Open: o usuario
-testar o jogo (tutorial do controle, equipamentos, puzzle, Studio e falas de
-cena).
+fontCoverage ok, fontMetricDrift 0). Instalador NSIS recompilado em 27/12 depois das correcoes (`mode offset`, 206
+`.pat` = 79.707.349 B, 25.691.646 B, `ok:true`, MD5
+`788f182f2c085833a373bf9d9de08bfc`; copia em `06_build/release/`); `.pat` de
+amostra (DLL, `level50`, `level100`, `level2`, `resources.assets`,
+`sharedassets0/1/2/24`, DLL do GameServer) aplicados ao pristino em pasta temp
+reproduzem os MD5 do build. ZIP `release/bloodyspell_PTBR_v1.0.zip`
+(25.469.187 B, MD5 `64d5387d6c8c1be275490269dd76e0b9`, exe + LEIA-ME 5.319 B),
+`release/LEIA-ME.txt` (MD5 `1411d4b36997f53f205c49aee50c8c72`) e `POST.md` (MD5
+`606245b7a9e711708b70aa7782066a18`) regenerados em 27/12 com o exe novo (206
+arquivos, 86.727 entradas, 3.530 falas de cena em 99 cenarios, 612 textos na
+DLL, backup ~15,5 GB). `npm test` 136/136. Open: o usuario testar o jogo
+(tutorial do controle, equipamentos, puzzle, Studio e falas de cena).
 
 | Etapa | Pasta | O que entrega |
 | --- | --- | --- |

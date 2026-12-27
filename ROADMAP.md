@@ -29,8 +29,20 @@ pacote aplicado (`applied 86727`, `failed 0`, `problems []`); `--verify-only`:
 `86727 unchanged`; MD5 no jogo = build (`level2`, `level10`, `level171`,
 `level100`, `level52`). O jogo não foi aberto nesta rodada.
 
-**Próximo passo:** usuário testar no jogo; após confirmação, recompilar o
-instalador NSIS e regenerar o ZIP de release/LEIA-ME/POST.
+**Release (27/12/2026):** após confirmação do usuário, `build_nsis_installer`
+recompilou o instalador com as correções de 26–27/12 (206 `.pat` = 79.707.349 B;
+25.691.646 B; MD5 `788f182f2c085833a373bf9d9de08bfc`; cópia em
+`06_build/release/`) e o ZIP `release/bloodyspell_PTBR_v1.0.zip` foi refeito
+(25.469.187 B, MD5 `64d5387d6c8c1be275490269dd76e0b9`) com `LEIA-ME.txt` (MD5
+`1411d4b36997f53f205c49aee50c8c72`) e `POST.md` (MD5
+`606245b7a9e711708b70aa7782066a18`) novos (206 arquivos, 86.727 entradas, 3.530
+falas de cena em 99 cenários, 612 textos na DLL). `.pat` de amostra (DLL,
+`level50`, `level100`, `level2`, `resources.assets`, `sharedassets0/1/2/24`,
+GameServer DLL) aplicados ao pristino em pasta temp deram os MD5 do build; o
+exe e o LEIA-ME do ZIP conferem por MD5. O jogo não foi aberto nesta rodada.
+
+**Próximo passo:** usuário testar no jogo (tutorial do controle, equipamentos,
+puzzle, Studio e falas de cena) e publicar o ZIP/`POST.md` atualizados.
 
 ## ✅ Fotos do Bloody Spell de 26/12: tutorial, equipamentos, puzzle e Studio (pós-v0.40.0, 31 tools, 136 testes)
 
