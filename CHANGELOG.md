@@ -6,6 +6,42 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**Pós-v0.40.0 (escopo 2 concluído no Bloody Spell: 570 fontes de `Dialog_en.xml` revisadas e aplicadas, 118 achados/137 registros; dívidas de `validate_patch` em `Dialog_en` fechadas; 31 tools, 136 testes — 28/12/2026):**
+o usuário validou os Lotes 1–2, pediu a revisão dos Lotes 3–4 e a aplicação de todas as
+correções aprovadas, fechando as dívidas `cjk-residual` (#343) e
+`glossary-divergence` (`Start`→`Iniciar`, #216).
+
+- **Revisão (Lotes 1–4, 570/570 fontes):** 118 problemas = 34 (L1) + 34 (L2) +
+  28 (L3) + 22 (L4). Padrões alinhados às falas de cena: Seita Wanfa, Seita Lingxu,
+  Contrato de Almas, Fornalha Wanfa, Sombra, sangue espiritual, deus Caos/Deus
+  Maligno, Homem maduro, Bloody Spell (falas do produtor), retindências `...`.
+  Achados gravados em `work/x/revisao_dialog_table_l1..l4.py`; relatório em
+  `05_review/revisao_dialog_table_relatorio.md` e progresso em
+  `05_review/revisao_dialogos_progresso.md`.
+- **Aplicação (`work/x/apply_revisao_dialog_table.py --apply`):** 137 registros
+  (77 `dialog id`) alterados em `03_translated/tables/Dialog_en.xml`; 135 regras
+  ancoradas e idempotentes em `05_review/patches.jsonl` (`PROJ_P394`–`PROJ_P528`);
+  `translation_memory.json` (52 por hash + 2 com `table=Dialog_en`) e
+  `translate_resume.json` (10) sincronizados; comentários XML chineses traduzidos
+  (34); backups em `work/x/*.pre_revisao_lotes.*`. Depois: 618 registros, 570
+  fontes, 5 multi-variante (eram 24), 0 overflow, 0 CJK (era 1, #343 «Yejin:
+  ！！！» → «Yejin: !??»), máximo 102 colunas; `Start` → `Iniciar` em #216.
+- **Verificação:** `npm test` 136/136; build oficial ok (86.733 entradas, 206
+  arquivos; `patch_offsets.jsonl` 16.149.174 B MD5
+  `d4a4db7103fcdf26267ea170b358dfaf`; `resources.assets` do build
+  `fc8774c0c0c1f6522017672faf9b1593`, `sharedassets0.assets`
+  `373257055e4791a17b8f1163a098e7f3`, `sharedassets1`/`sharedassets2` e DLL iguais
+  aos anteriores); `build_manifest.json` ressincronizado do binário
+  (`--resync-manifest`: 37 entradas, mismatched 0); `validate_patch(syncManifest:false)`:
+  `artifact.ok:true` (cjk 0, missing 0, mismatched 0, unverified 0; 0 fontMetricDrift;
+  uiTableWidth ok) e sem achados em `Dialog_en`; restam 8 erros fora de `Dialog_en`
+  (`equipment_en` cjk + 'No' 6x; `item_en` 'rune'; `MsgTips_en` 'rune' 11x;
+  `runeSkill_en` 'rune' 64x; `weaponSkill_en` cjk + 'Continue' + 'No' 5x) e o aviso
+  `manifest-pending` 1049; jogo restaurado do backup (206 arquivos; 0 MD5
+  divergentes), pacote aplicado (`applied 86733`, `failed 0`, `problems []`) e
+  `--verify-only` limpo (`applied 0`, `unchanged 86733`); textos novos conferidos em
+  `BloodySpell_Data/resources.assets` do jogo. O jogo não foi aberto.
+
 **Pós-v0.40.0 (revisão manual completa das falas de cena do Bloody Spell (4 lotes, 293 achados) aplicada; escopo 2 `Dialog_en.xml` Lote 1 revisado; 31 tools, 136 testes — 27/12/2026):**
 o usuário pediu revisão manual linha a linha das 569 fontes únicas de falas de cena
 (3.530 registros, 99 cenas) em 4 lotes de 150 e, depois de validar, aplicar as

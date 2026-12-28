@@ -7,6 +7,34 @@
 >
 > Atual: **v0.40.0 · 31 tools · 136/136 testes**.
 
+## ✅ Escopo 2 concluído: `Dialog_en.xml` revisado e aplicado (pós-v0.40.0, 31 tools, 136 testes — 28/12/2026)
+
+**Mudança:** revisão manual dos Lotes 3–4 e aplicação das 570 fontes do
+`Dialog_en.xml` (118 achados: 34+34+28+22) a pedido do usuário, fechando as
+dívidas do `validate_patch` em `Dialog_en`: `cjk-residual` (#343 «Yejin: ！！！» →
+«Yejin: !??» e comentários XML traduzidos) e `glossary-divergence` (`Start` →
+`Iniciar`, #216). Aplicado: 137 registros (77 `dialog id`), 135 regras
+`PROJ_P394`–`PROJ_P528`, memória/retomada sincronizadas, backups em
+`work/x/*.pre_revisao_lotes.*`; depois: 5 multi-variante (eram 24), 0 overflow,
+0 CJK.
+
+**Verificado:** `npm test` 136/136; build oficial ok (86.733 entradas, 206
+arquivos; `patch_offsets.jsonl` MD5 `d4a4db7103fcdf26267ea170b358dfaf`;
+`resources.assets` `fc8774c0c0c1f6522017672faf9b1593`, `sharedassets0.assets`
+`373257055e4791a17b8f1163a098e7f3`); `build_manifest.json` ressincronizado do
+binário (37 entradas); `validate_patch(syncManifest:false)` com `artifact.ok:true`
+(cjk 0, missing 0, mismatched 0, unverified 0; fontMetricDrift 0; uiTableWidth ok)
+e sem achados em `Dialog_en` (restam 8 erros nas demais tabelas + aviso
+`manifest-pending` 1049); jogo restaurado do backup (206 arquivos; 0 divergências),
+pacote aplicado (`applied 86733`, `failed 0`, `problems []`); `--verify-only`:
+`86733 unchanged`; textos novos conferidos no `resources.assets` do jogo. O jogo
+não foi aberto.
+
+**Próximo passo:** fechar os 8 erros restantes das demais tabelas (`equipment_en`,
+`item_en`, `MsgTips_en`, `runeSkill_en`, `weaponSkill_en`: cjk em comentários,
+'rune'→'runa', 'No'→'Não', 'Continue'→'Continuar'); instalador NSIS/ZIP/LEIA-ME/POST
+só com nova confirmação explícita.
+
 ## ✅ Revisão manual das falas de cena do Bloody Spell aplicada + escopo 2 `Dialog_en.xml` (pós-v0.40.0, 31 tools, 136 testes — 27/12/2026)
 
 **Mudança:** revisão manual das 569 fontes únicas de falas de cena (3.530 registros,
