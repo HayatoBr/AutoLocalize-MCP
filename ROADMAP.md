@@ -7,6 +7,28 @@
 >
 > Atual: **v0.40.0 · 31 tools · 136/136 testes**.
 
+## ✅ Release do Bloody Spell recompilado: instalador NSIS, ZIP, LEIA-ME e POST com as revisões de 27–28/12 (pós-v0.40.0, 31 tools, 136 testes — 28/12/2026)
+
+**Mudança:** com o `validate_patch` ok e a confirmação explícita do usuário,
+o `build_nsis_installer` (modo offset, v1.0; dryRun ok, 0 erros abertos)
+recompilou o instalador (206 `.pat` = 79.707.603 B, 25.686.506 B, MD5
+`3a3c7f85ccd6b40eaeb90e3c29b25e14`, 86.733 entradas) e o fluxo
+`update_release_2812.py` regenerou `LEIA-ME.txt` (5.407 B, MD5
+`60fbaa95793a2c376dd4cd7b9e89eafc`), `POST.md` (5.597 B, MD5
+`1a3d3c0a252f4cd056a0099dca5fbd0a`) e `bloodyspell_PTBR_v1.0.zip`
+(25.464.077 B / 24,3 MB, MD5 `ffee876f4f20e77ea10d726fa3163627`), agora com as
+revisões de 27/12 (falas de cena, 569 fontes) e 28/12 (`Dialog_en.xml`, 570
+fontes; 8 erros do `validate_patch` fechados).
+
+**Verificado:** `verify_zip_2812.py` ok (`testzip` None, exe e LEIA-ME do ZIP =
+release, sem placeholders nem números antigos); `check_installer_pat_2812.py`
+(pasta temp, sem tocar no jogo): 10/10 `.pat` de amostra (DLL, level50,
+level100, level2, resources.assets, sharedassets0/1/2/24, GameServer DLL)
+deram os MD5 de `06_build/patch`. O jogo não foi aberto.
+
+**Próximo passo:** usuário testar no jogo e publicar o ZIP/POST.md; recompilar
+só se o jogo mudar de versão.
+
 ## ✅ `validate_patch` do Bloody Spell zerado: 8 erros restantes fechados (pós-v0.40.0, 31 tools, 136 testes — 28/12/2026)
 
 **Mudança:** em `equipment_en`, `weaponSkill_en`, `item_en`, `MsgTips_en` e

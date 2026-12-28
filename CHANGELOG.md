@@ -6,6 +6,30 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**Pós-v0.40.0 (instalador NSIS, ZIP, LEIA-ME e POST do Bloody Spell recompilados com as revisões de 27–28/12; 31 tools, 136 testes — 28/12/2026):**
+com o `validate_patch` ok, o usuário autorizou o release. Pré-voo ok no
+`build_nsis_installer` (modo offset, v1.0; 0 erros abertos); instalador
+recompilado: 206 `.pat` = 79.707.603 B, `bloodyspell_PTBR_setup.exe`
+25.686.506 B (24,5 MB), MD5 `3a3c7f85ccd6b40eaeb90e3c29b25e14`, NSIS v3.10,
+`game.ico`, 206 arquivos/86.733 entradas; copiado para `06_build/release/`.
+
+- **`update_release_2812.py`:** confere o exe contra `installer.json` e gera
+  `LEIA-ME.txt` (5.407 B, MD5 `60fbaa95793a2c376dd4cd7b9e89eafc`), `POST.md`
+  (5.597 B, MD5 `1a3d3c0a252f4cd056a0099dca5fbd0a`) e o ZIP
+  `bloodyspell_PTBR_v1.0.zip` (25.464.077 B / 24,3 MB, MD5
+  `ffee876f4f20e77ea10d726fa3163627`; itens exe 25.686.506 B CRC `a189a729` +
+  `LEIA-ME.txt` 5.407 B CRC `e9352339`). Texto: 28/12/2026, 206 arquivos,
+  86.733 entradas, 3.530 falas de cena em 99 cenários, 2.125 rótulos em 143
+  cenas, 612 textos na DLL, 133 rótulos de assets, novidades = revisão manual
+  das falas de cena (569 fontes) e dos diálogos (570 fontes) + ajustes de
+  tabelas.
+- **Verificação:** `verify_zip_2812.py`: `testzip` None; extraído em temp, exe e
+  LEIA-ME do ZIP = release; sem placeholders nem números antigos
+  (151/85.554/882/42/610/86.727). `check_installer_pat_2812.py` (pasta temp,
+  sem tocar no jogo): `.pat` 1/148/6/114/201/202/203/204/205/206 aplicados ao
+  pristino dão os 10 MD5 de `06_build/patch` (o `result.txt` do mini instalador
+  registra só o último item, quirk conhecido). O jogo não foi aberto.
+
 **Pós-v0.40.0 (8 erros restantes do `validate_patch` do Bloody Spell zerados: comentários CJK em `equipment_en`/`weaponSkill_en`, falsos positivos 'No'/'Continue' e alvo 'runa' em `item_en`/`MsgTips_en`/`runeSkill_en`; 31 tools, 136 testes — 28/12/2026):**
 o `validate_patch` acusava 8 erros: `cjk-residual` em `equipment_en` (comentário XML em
 chinês) e `weaponSkill_en` (skill comentada em chinês); `glossary-divergence`
