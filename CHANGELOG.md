@@ -6,6 +6,35 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**Pós-v0.40.0 (8 erros restantes do `validate_patch` do Bloody Spell zerados: comentários CJK em `equipment_en`/`weaponSkill_en`, falsos positivos 'No'/'Continue' e alvo 'runa' em `item_en`/`MsgTips_en`/`runeSkill_en`; 31 tools, 136 testes — 28/12/2026):**
+o `validate_patch` acusava 8 erros: `cjk-residual` em `equipment_en` (comentário XML em
+chinês) e `weaponSkill_en` (skill comentada em chinês); `glossary-divergence`
+'No'→'Não' em `equipment_en` (6x, «No norte há uma beldade…», português correto) e
+em `weaponSkill_en` (5x, «No Ar …», idem); 'Continue'→'Continuar' em `weaponSkill_en`
+(«Continue chutando…», idem); e 'rune'→'runa' em `item_en` (comentário «rune skill
+book»), `MsgTips_en` (11 chaves `rune_*` de script) e `runeSkill_en` (32 tags
+`<rune>` do parser), sem o alvo `runa` no arquivo.
+
+- **Correções (`work/x/apply_fix_tabelas_2812.py --apply`):** comentários XML
+  em chinês traduzidos (3); «No norte» → «Ao norte» (60161/60162/60163,
+  description+detail); «No Ar …» → «Aéreo …» (skills 10008 keys/keys2, 30007,
+  40008, 50009); «Continue chutando…» → «Siga chutando…» (40006);
+  `MsgTips_en` `rune_sureLearn` → «Confirmar aprendizado da runa?»;
+  `runeSkill_en` id 0 `title` «Nenhum» → «Sem runa» (tags `<rune>` e chaves
+  `rune_*` intactas). 14 regras novas em `05_review/patches.jsonl`
+  (`PROJ_P529`–`PROJ_P542`); backups `work/x/*.pre_fix_2812.xml.bak`.
+- **Verificação:** `npm test` 136/136; build ok (86.733 entradas, 206 arquivos;
+  `patch_offsets.jsonl` 16.149.174 B MD5 `b21a7393f86a3d9586a18aee7dbf2ced`;
+  `resources.assets` do build `6b51b6a99bd11cb915839029dc7fb123`, `sharedassets0.assets`
+  `ca6cfdb098ae0bf43f6d137921fba291`, `sharedassets1`/`sharedassets2` e DLL iguais
+  aos anteriores); `build_manifest.json` ressincronizado do binário
+  (`--resync-manifest`: 14 entradas, mismatched 0); `validate_patch(syncManifest:false)`:
+  **`ok: true`**, 0 erros, 1 aviso (`manifest-pending` 1049), `artifact.ok: true`
+  (cjk 0, missing 0, mismatched 0, unverified 0), fontMetricDrift 0, uiTableWidth ok;
+  jogo restaurado do backup (206 arquivos; 0 MD5 divergentes), pacote aplicado
+  (`applied 86733`, `failed 0`, `problems []`) e `--verify-only` limpo (`applied 0`,
+  `unchanged 86733`). O jogo não foi aberto.
+
 **Pós-v0.40.0 (escopo 2 concluído no Bloody Spell: 570 fontes de `Dialog_en.xml` revisadas e aplicadas, 118 achados/137 registros; dívidas de `validate_patch` em `Dialog_en` fechadas; 31 tools, 136 testes — 28/12/2026):**
 o usuário validou os Lotes 1–2, pediu a revisão dos Lotes 3–4 e a aplicação de todas as
 correções aprovadas, fechando as dívidas `cjk-residual` (#343) e

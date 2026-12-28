@@ -7,6 +7,30 @@
 >
 > Atual: **v0.40.0 · 31 tools · 136/136 testes**.
 
+## ✅ `validate_patch` do Bloody Spell zerado: 8 erros restantes fechados (pós-v0.40.0, 31 tools, 136 testes — 28/12/2026)
+
+**Mudança:** em `equipment_en`, `weaponSkill_en`, `item_en`, `MsgTips_en` e
+`runeSkill_en`: comentários XML em chinês traduzidos; falsos positivos do glossário
+corrigidos sem quebrar o português («No norte» → «Ao norte», «No Ar …» → «Aéreo …»,
+«Continue chutando…» → «Siga chutando…»); alvo `runa` incluído em `item_en`
+(comentário), `MsgTips_en` (`rune_sureLearn` → «Confirmar aprendizado da runa?»)
+e `runeSkill_en` (id 0 `title` → «Sem runa»), sem mexer nas chaves `rune_*` nem nas
+tags `<rune>`. 14 regras novas (`PROJ_P529`–`PROJ_P542`); backups
+`work/x/*.pre_fix_2812.xml.bak`.
+
+**Verificado:** `npm test` 136/136; build ok (86.733 entradas, 206 arquivos;
+`patch_offsets.jsonl` MD5 `b21a7393f86a3d9586a18aee7dbf2ced`; `resources.assets`
+`6b51b6a99bd11cb915839029dc7fb123`, `sharedassets0.assets`
+`ca6cfdb098ae0bf43f6d137921fba291`); `build_manifest.json` ressincronizado do
+binário (14 entradas, mismatched 0); `validate_patch(syncManifest:false)`: **`ok:
+true`**, 0 erros, 1 aviso (`manifest-pending` 1049), `artifact.ok: true` (cjk 0,
+missing 0, mismatched 0, unverified 0); jogo restaurado do backup (206 arquivos; 0
+divergências), pacote aplicado (`applied 86733`, `failed 0`, `problems []`) e
+`--verify-only`: `86733 unchanged`. O jogo não foi aberto.
+
+**Próximo passo:** instalador NSIS/ZIP/LEIA-ME/POST só com nova confirmação
+explícita (o de 27/12 fica anterior a esta revisão de textos).
+
 ## ✅ Escopo 2 concluído: `Dialog_en.xml` revisado e aplicado (pós-v0.40.0, 31 tools, 136 testes — 28/12/2026)
 
 **Mudança:** revisão manual dos Lotes 3–4 e aplicação das 570 fontes do
