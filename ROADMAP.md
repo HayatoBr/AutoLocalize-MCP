@@ -7,6 +7,42 @@
 >
 > Atual: **v0.40.0 · 31 tools · 136/136 testes**.
 
+## ✅ Selo `Novo` das conquistas afastado do contador + release v1.2 do Bloody Spell (pós-v0.40.0, 31 tools, 136 testes — 30/12/2026, 3ª rodada)
+
+**Mudança:** o usuário validou o selo `Novo` inteiro, mas nas conquistas ele
+cobria os números de progresso (`250/250`, `6000/6000`). Em `sharedassets191.assets`
+e `level191` (`achieveCell`), `Text (4)` ficou com caixa 88 e `pos.x 1273→1304`
+(+31): o contador `Text (3)` (caixa 148, centro 1181) termina em 1255 e a tinta
+do `Novo` (Arial 30 = 71 un) passou a ocupar 1268,5..1339,5 (folga ~13 un).
+`work/x/gen_tips_props_3012.py` atualizado (`NOVO_CONQUISTA_X`), `prefab_props.json`
+regerado. A pedido do usuário, `build_nsis_installer` (offset, v1.2) recompilou o
+instalador e `work/x/update_release_v12.py` regenerou `LEIA-ME.txt`, `POST.md` e o
+ZIP v1.2 com as melhorias (rodapés `Direcional`/`Ordenar`, setas `← → ↓`, selo
+`Novo` sem corte nem sobreposição).
+
+**Verificado:** `npm test` 136/136; build ok (87.036 entradas, 207 arquivos;
+`patch_offsets.jsonl` 16.197.572 B MD5 `14550486b4e7403c2f5525f928cfae48`;
+`props_report` 155/155, 329/329, 2/2, 6/6 `inplace` 0 `missed`; `resources.assets`
+`1760584b6d2598cd88ed21ba189f1f70`, `level0` `06d0e720837d364cae591e77bbea6f94`,
+`level191` `81f816e4ca40cdb0722e6da94f965bc6`, `sharedassets0`
+`0d41c6a6f78f6409502fbec8648f0189`, `sharedassets191.assets`
+`f2d76bb8df6d37a1effd637310a766ff`); `--resync-manifest` 0 entradas, mismatched 0;
+`validate_patch`: `ok:true`, 0 erros, 1 aviso (`manifest-pending` 1049),
+`artifact.ok:true` (cjk 0/missing 0/mismatched 0/unverified 0), `fontMetricDrift` 0;
+`work/x/audit_shared191.py`: `Text (4)` 88 em `pos.x 1304` no build e no jogo;
+jogo restaurado (207 arquivos), aplicado (`applied 87036`, `failed 0`, `problems []`,
+`files_replaced 4`, `files_touched 207`) e `--dry-run`: 87036 `unchanged`; jogo = build;
+instalador `bloodyspell_PTBR_setup.exe` 25.692.793 B MD5
+`a5b9db4e1df62928d99f4528e6828858` (207 `.pat` = 79.714.616 B, `PATCH_VERSION
+"1.2"`); `LEIA-ME.txt` MD5 `e9a91e76809536dcd6b9402ff94f21ba`, `POST.md` MD5
+`12d4278370ecc5f92a5ea9f2127eae0d`, ZIP `bloodyspell_PTBR_v1.2.zip` 25.470.578 B
+MD5 `779874f936b856d53d427ce4eda76a37`; `verify_zip_v12.py` ok; `.pat` de amostra
+(level0, level191, sharedassets191.assets, resources.assets, GameServer DLL) = 5/5
+MD5 = `06_build/patch`. Jogo não aberto nesta rodada.
+
+**Limitação/próximo passo:** usuário validar o afastamento no jogo e publicar o ZIP
+v1.2; se o jogo mudar de versão, recompilar o instalador.
+
 ## ✅ Selos `Novo` do Bloody Spell nos prefabs reais de `sharedassets191.assets` (pós-v0.40.0, 31 tools, 136 testes — 30/12/2026, 2ª rodada)
 
 **Mudança:** o usuário testou e os selos `Nov` continuavam cortados nas
