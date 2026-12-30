@@ -44,6 +44,45 @@ o usuário validou o afastamento dos rodapés e pediu textos melhores, o selo
   `resources.assets`, `level0` e `level191` do jogo = build. O jogo não foi
   aberto nesta rodada.
 
+**Pós-v0.40.0 — correção (selos `Novo` do Bloody Spell nos prefabs de `sharedassets191.assets`; 31 tools, 136 testes — 30/12/2026, 2ª rodada):**
+o usuário testou e os selos `Nov` continuavam cortados nas habilidades e nas
+conquistas. Causa: `UI_Rune` e `UI_Standard`/`UI_Achievement` instanciam
+`prefabCell` de `sharedassets191.assets` (`Btn rune cell`, `achieveCell`,
+`Btn unitIntro cell`), não as células da cena `level191`; o `Text` é
+`UnityEngine.UI.Text` com `HorizontalOverflow=Wrap` e `VerticalOverflow=Truncate`,
+então caixa menor que o texto quebra a linha e trunca em `Nov` (Arial 28 =
+66 un > 60; Arial 30 = 71 un > 63/61,6; antes o vício só apareceu na cena).
+
+- **Prefabs:** `sharedassets191.assets` copiado do jogo (pristino) para
+  `_backup_jogo_original/BloodySpell_Data` e `patch/BloodySpell_Data`;
+  `work/x/gen_tips_props_3012.py` agora também gera props para
+  `sharedassets191.assets` em `05_review/prefab_props.json`: `Text setting tag (1)`
+  (habilidades) 60→84 (`pos.x 29,18→17,18`, borda direita fixa), `Text (4)`
+  (conquistas) 63→88 (centro fixo), `Text (1)` (unit intro) 61,6→84
+  (`pos.x −74,1→−85,3`, borda direita fixa); retratos 114,1 mantidos.
+- **Verificação:** build ok (87.036 entradas, 207 arquivos; `sharedassets191.assets`
+  no pacote; `patch_offsets.jsonl` 16.197.524 B MD5
+  `c5864be02ccbb357d36fc05fe5019b63`); `props_report`: level0 155/155, level191
+  328/328, resources.assets 2/2 e sharedassets191.assets 5/5 (todos `inplace`,
+  `sizePreserved`, 0 `missed`); MD5 build = jogo: `sharedassets191.assets`
+  `4544a60139fa5e454ad46dc8c8048754`, `resources.assets`
+  `ab856f9fdb2a52421374df33a06eaa2c`, `level0`
+  `06d0e720837d364cae591e77bbea6f94`, `level191`
+  `6dec16dbe086da89feee09a306a3bc36`, `sharedassets0.assets`
+  `0c5a861598b3f360bc426ec5736b67a3`, `sharedassets1/2`
+  `7aecd66dd0dd0dc6c5483e63f842cc30`/`bd5f3cfaafb16a8bcc5ae4c5014acb48`, DLL
+  `53c22e435118ea90d2b755e395004bd8`; `build_manifest.json` ressincronizado
+  (`--resync-manifest`: 0 entradas, mismatched 0; MD5
+  `e48d148d7bf1cf9cfc01042c1874b497`); `validate_patch(syncManifest:false)`:
+  `ok:true`, 0 erros, 1 aviso (`manifest-pending` 1049), `artifact.ok:true`
+  (cjk 0, missing 0, mismatched 0, unverified 0; 15474/14266), `uiTableWidth`
+  ok, `fontMetricDrift` 0; auditoria `work/x/audit_shared191.py`: selos
+  84/88/84 no build e no jogo (Arial: `Novo` 66<84, 71<88, 71<84); jogo
+  restaurado do backup (207 arquivos), pacote aplicado (`applied 87036`,
+  `failed 0`, `problems []`, `files_replaced 4`, `files_touched 207`) e
+  `--dry-run`: `applied 0`, `unchanged 87036`, `failed 0`, `problems []`;
+  `npm test` 136/136. Jogo não aberto nesta rodada.
+
 **Pós-v0.40.0 (rodapé `Panel btn tips` do Bloody Spell: caixas de texto 120 e botões afastados em todos os menus de `level191`/`level0`, `Dir.` → `Direção`; `prefab_props` in-place para cenas; 31 tools, 136 testes — 29/12/2026):**
 o usuário validou o teste do rodapé no menu de equipamento e pediu o mesmo
 layout nos outros menus, com a palavra inteira em `Dir.`.

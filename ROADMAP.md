@@ -7,6 +7,40 @@
 >
 > Atual: **v0.40.0 · 31 tools · 136/136 testes**.
 
+## ✅ Selos `Novo` do Bloody Spell nos prefabs reais de `sharedassets191.assets` (pós-v0.40.0, 31 tools, 136 testes — 30/12/2026, 2ª rodada)
+
+**Mudança:** o usuário testou e os selos `Nov` continuavam cortados nas
+habilidades e conquistas. `UI_Rune`/`UI_Standard` instanciam `prefabCell` de
+`sharedassets191.assets` (`Btn rune cell`, `achieveCell`, `Btn unitIntro cell`),
+não as células da cena `level191`; o `UI.Text` (`Wrap`/`Truncate`) quebra e
+trunca quando a caixa é menor que o texto (Arial 28 = 66 un > 60; Arial 30 =
+71 un > 63/61,6). `sharedassets191.assets` foi copiado do jogo para
+`_backup_jogo_original` e `patch`, e `work/x/gen_tips_props_3012.py` passou a
+gerar `prefab_props.json` também para ele (5 props): `Text setting tag (1)`
+60→84 (`pos.x 29,18→17,18`, borda direita fixa), `Text (4)` 63→88 (centro),
+`Text (1)` unit intro 61,6→84 (`pos.x −74,1→−85,3`, borda direita fixa).
+
+**Verificado:** `npm test` 136/136; build ok (87.036 entradas, 207 arquivos;
+`patch_offsets.jsonl` 16.197.524 B MD5 `c5864be02ccbb357d36fc05fe5019b63`;
+`props_report` level0 155/155, level191 328/328, resources.assets 2/2,
+sharedassets191.assets 5/5, todos `inplace`, 0 `missed`; `resources.assets`
+`ab856f9fdb2a52421374df33a06eaa2c`, `level0`
+`06d0e720837d364cae591e77bbea6f94`, `level191`
+`6dec16dbe086da89feee09a306a3bc36`, `sharedassets0`
+`0c5a861598b3f360bc426ec5736b67a3`, `sharedassets191.assets`
+`4544a60139fa5e454ad46dc8c8048754`); `build_manifest.json` ressincronizado
+(0 entradas, mismatched 0; MD5 `e48d148d7bf1cf9cfc01042c1874b497`);
+`validate_patch(syncManifest:false)`: `ok:true`, 0 erros, 1 aviso
+(`manifest-pending` 1049), `artifact.ok:true`, `uiTableWidth` ok,
+`fontMetricDrift` 0; auditoria `audit_shared191.py`: 84/88/84 no build e no
+jogo; jogo restaurado (207 arquivos) e aplicado (`applied 87036`, `failed 0`,
+`problems []`), `--dry-run`: 87036 `unchanged`; arquivos do jogo = build. Jogo
+não aberto nesta rodada.
+
+**Próximo:** usuário validar os selos `Novo`; só com confirmação explícita
+recompilar o instalador NSIS/ZIP/LEIA-ME/POST (release de 28/12 fica anterior
+a estes ajustes).
+
 ## ✅ Rodapé `Panel btn tips` do Bloody Spell: `Direcional`/`Ordenar`, selos `Novo` e setas nas habilidades (pós-v0.40.0, 31 tools, 136 testes — 30/12/2026)
 
 **Mudança:** depois de o usuário validar o afastamento dos rodapés,
