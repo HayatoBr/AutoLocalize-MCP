@@ -7,6 +7,34 @@
 >
 > Atual: **v0.40.0 · 31 tools · 136/136 testes**.
 
+## ✅ Rodapé `Panel btn tips` do Bloody Spell: `Direcional`/`Ordenar`, selos `Novo` e setas nas habilidades (pós-v0.40.0, 31 tools, 136 testes — 30/12/2026)
+
+**Mudança:** depois de o usuário validar o afastamento dos rodapés,
+`ui_table_pt.json` passou a ter `tips/directions` `Direcional`, `equip/sort`
+`Ordenar`, `rune/left` `←`, `rune/right` `→` e `rune/down` `↓`;
+`ui_width_allow.json` ficou com `tips/directions` 10 colunas e `equip/sort` 7.
+`work/x/gen_tips_props_3012.py` regerou `prefab_props.json`: `level0`
+(155 props) e `level191` (327 props) com painel `800→930` (`pos.x += 65`),
+ícones `x=37+228*rank` (37/265/493/721), Text `160` com centro por chave
+e selos `Novo` 56→76, 60→84 e 63→88.
+
+**Verificado:** `npm test` 136/136; build ok (87.033 entradas, 206 arquivos;
+`patch_offsets.jsonl` 16.196.983 B MD5 `4d839767d9bfe7c055f2473fc2c682e6`;
+`props_report_level0/191` 155/155 e 327/327 `inplace`, 0 `missed`;
+`ui_width_report` ok (0/328); `resources.assets` `ae46f21ba7c38a53f995b4f44764d545`,
+`level0` `06d0e720837d364cae591e77bbea6f94`, `level191`
+`973694354647a40c0ae70f559c9d5410`; auditoria dos 36 painéis e selos ok;
+`build_manifest.json` ressincronizado (5 entradas, mismatched 0);
+`validate_patch(syncManifest:false)`: `ok:true`, 0 erros, 1 aviso
+(`manifest-pending` 1049), `artifact.ok:true`, `uiTableWidth` ok,
+`fontMetricDrift` 0; jogo restaurado do backup e aplicado (`applied 87033`,
+`failed 0`, `problems []`), `--dry-run`: 87033 `unchanged`; arquivos do jogo =
+build. Jogo não aberto nesta rodada.
+
+**Próximo:** usuário validar no jogo os rodapés, os selos `Novo` e as setas; só
+com confirmação explícita recompilar o instalador NSIS/ZIP/LEIA-ME/POST
+(release de 28/12 fica anterior a estes ajustes).
+
 ## ✅ Rodapé `Panel btn tips` do Bloody Spell em todos os menus: caixas 120, botões afastados e `Direção` (pós-v0.40.0, 31 tools, 136 testes — 29/12/2026)
 
 **Mudança:** depois de o usuário validar o teste no menu de equipamento,

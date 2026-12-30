@@ -6,6 +6,44 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**Pós-v0.40.0 (rodapé `Panel btn tips` do Bloody Spell: `Direcional`/`Ordenar`, caixas 160 e ícones a cada 228; selos `Novo` alargados; setas `←` `→` `↓` nas habilidades; 31 tools, 136 testes — 30/12/2026):**
+o usuário validou o afastamento dos rodapés e pediu textos melhores, o selo
+`Nov` inteiro e setas no lugar de `Esq.`/`Dir.`/`Baixo` nas habilidades.
+
+- **Rodapés:** `ui_table_pt.json`: `tips/directions` `Direção` → `Direcional` e
+  `equip/sort` `Ordem` → `Ordenar`. `work/x/gen_tips_props_3012.py` regerou
+  `prefab_props.json`: painel `800→930` (`pos.x += 65`, borda esquerda fixa),
+  ícones em `x=37+228*rank` (37/265/493/721), Text `120→160` com centro por
+  chave do botão (OK 61,7; Voltar 79,2; Direcional 106,7; Ordenar 95,0;
+  Atualizar 98,4; padrão 106,7).
+- **Selos `Novo` (`level191`):** caixas `56→76` (equipamento e unit intro),
+  `60→84` (tag da habilidade, borda direita fixa, `pos.x 29,18→17,18`) e
+  `63→88` (conquistas, centro fixo).
+- **Habilidades com controle:** `rune/left` `Esq.` → `←`, `rune/right` `Dir.`
+  → `→`, `rune/down` `Baixo` → `↓` (glifos presentes nas fontes do jogo).
+- **Largura:** `ui_width_allow.json`: `tips/directions` com 10 colunas e
+  `equip/sort` com 7 colunas.
+- **Verificação:** `npm test` 136/136; build ok (87.033 entradas, 206 arquivos;
+  `patch_offsets.jsonl` 16.196.983 B MD5 `4d839767d9bfe7c055f2473fc2c682e6`;
+  `props_report_level0/191`: 155/155 e 327/327 aplicados, modo `inplace`,
+  `sizePreserved`, 0 `missed`; `ui_width_report`: ok, 0/328;
+  `resources.assets` `ae46f21ba7c38a53f995b4f44764d545`, `level0`
+  `06d0e720837d364cae591e77bbea6f94`, `level191`
+  `973694354647a40c0ae70f559c9d5410`; `sharedassets1/2` e DLL iguais aos
+  anteriores; auditoria dos 36 painéis (painel 930, ícones 68 em
+  37/265/493/721, 145 rótulos com caixa 160 e centro por chave) e dos selos
+  `Novo` (76/84/88) sem problemas; `build_manifest.json` ressincronizado do
+  binário (`--resync-manifest`: 5 entradas, mismatched 0; MD5
+  `e48d148d7bf1cf9cfc01042c1874b497`); `validate_patch(syncManifest:false)`:
+  `ok:true`, 0 erros, 1 aviso (`manifest-pending` 1049), `artifact.ok:true`
+  (cjk 0, missing 0, mismatched 0, unverified 0; 15474/14266),
+  `uiTableWidth` ok (0/328), `fontMetricDrift` 0; jogo restaurado do backup
+  (206 arquivos; 0 MD5 divergentes), pacote aplicado (`applied 87033`,
+  `failed 0`, `problems []`, `files_replaced 4`, `files_touched 206`) e
+  `--dry-run`: `applied 0`, `unchanged 87033`, `failed 0`, `problems []`;
+  `resources.assets`, `level0` e `level191` do jogo = build. O jogo não foi
+  aberto nesta rodada.
+
 **Pós-v0.40.0 (rodapé `Panel btn tips` do Bloody Spell: caixas de texto 120 e botões afastados em todos os menus de `level191`/`level0`, `Dir.` → `Direção`; `prefab_props` in-place para cenas; 31 tools, 136 testes — 29/12/2026):**
 o usuário validou o teste do rodapé no menu de equipamento e pediu o mesmo
 layout nos outros menus, com a palavra inteira em `Dir.`.
