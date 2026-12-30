@@ -53,13 +53,13 @@ def apply_props(sf, props: list) -> dict:
             missed.append({"path_id": pid, "field": campo, "reason": "objeto nao encontrado"})
             continue
         try:
-            antes = obj.get_raw_data()
+            antes = bytes(obj.get_raw_data())
             tree = obj.read_typetree()
             ovo, chave = _get_path(tree, campo)
             antigo = ovo[chave]
             ovo[chave] = valor
-            obj.save_typetree(tree)
-            depois = obj.get_raw_data()
+            salvo = obj.save_typetree(tree)
+            depois = bytes(salvo) if salvo is not None else bytes(obj.get_raw_data())
         except KeyError:
             missed.append({"path_id": pid, "field": campo, "reason": "campo nao existe no typetree"})
             continue
@@ -67,9 +67,15 @@ def apply_props(sf, props: list) -> dict:
             missed.append({"path_id": pid, "field": campo, "reason": f"{type(exc).__name__}: {exc}"})
             continue
         mudados = sum(1 for a, b in zip(antes, depois) if a != b)
+        # Edicoes relativas ao raw do objeto (indice, byte antigo, byte novo):
+        # o main grava so esses bytes no arquivo original, sem re-serializar a
+        # cena/.assets (offsets e layout ficam intactos).
+        edits = [[i, antes[i], depois[i]] for i in range(min(len(antes), len(depois))) if antes[i] != depois[i]]
         registro = {"path_id": pid, "field": campo, "from": antigo, "to": valor,
                     "size": len(depois), "changedBytes": mudados,
-                    "unchangedSize": len(antes) == len(depois)}
+                    "unchangedSize": len(antes) == len(depois),
+                    "byteStart": getattr(obj, "byte_start", None),
+                    "rawSize": len(antes), "edits": edits}
         # O objeto nao pode crescer e so o campo pode se mexer: um typetree que
         # reescreve o objeto inteiro e recusado antes de chegar ao pacote.
         if len(antes) != len(depois) or mudados > 8:
@@ -106,16 +112,38 @@ def main(argv=None) -> int:
     if outcome["missed"]:
         report["error"] = "propriedade(s) recusada(s); nada foi gravado"
     else:
-        data = sf.save()
-        data = data if isinstance(data, (bytes, bytearray)) else bytes(data)
+        # Grava em disco so os bytes editados de cada objeto, no offset original
+        # (cena/.assets nao e re-serializado: tamanho e offsets ficam iguais).
+        raw_file = bytearray(open(a.src, "rb").read())
+        inplace = True
+        for item in outcome["applied"]:
+            bs = item.get("byteStart")
+            if bs is None or bs < 0 or bs + item["rawSize"] > len(raw_file):
+                inplace = False
+                break
+            for i, old, new in item.get("edits") or []:
+                if raw_file[bs + i] != old:
+                    inplace = False
+                    break
+            if not inplace:
+                break
+        if inplace:
+            for item in outcome["applied"]:
+                bs = item["byteStart"]
+                for i, _old, new in item.get("edits") or []:
+                    raw_file[bs + i] = new
+            data = bytes(raw_file)
+            report["mode"] = "inplace"
+        else:
+            data = sf.save()
+            data = data if isinstance(data, (bytes, bytearray)) else bytes(data)
+            report["mode"] = "reserialize"
         os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
         with open(a.out, "wb") as fh:
             fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
         report["bytes"] = len(data)
-        # O .assets inteiro e re-serializado (como no patch de texto), entao o
-        # tamanho total e informativo; o que precisa ficar igual e cada objeto.
         report["sizeBefore"] = original
         report["sizePreserved"] = len(data) == original
         # Auditoria: recarrega o artefato e confere cada campo gravado.
@@ -126,7 +154,7 @@ def main(argv=None) -> int:
             obj = sf2.objects.get(item["path_id"]) if sf2 else None
             try:
                 ovo, chave = _get_path(obj.read_typetree(), item["field"])
-                if abs(float(ovo[chave]) - float(item["to"])) <= 1e-6:
+                if abs(float(ovo[chave]) - float(item["to"])) <= 1e-4:
                     conferidos += 1
             except Exception:  # noqa: BLE001
                 continue

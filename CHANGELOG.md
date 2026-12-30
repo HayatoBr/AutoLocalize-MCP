@@ -6,6 +6,40 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**Pós-v0.40.0 (rodapé `Panel btn tips` do Bloody Spell: caixas de texto 120 e botões afastados em todos os menus de `level191`/`level0`, `Dir.` → `Direção`; `prefab_props` in-place para cenas; 31 tools, 136 testes — 29/12/2026):**
+o usuário validou o teste do rodapé no menu de equipamento e pediu o mesmo
+layout nos outros menus, com a palavra inteira em `Dir.`.
+
+- **Mudança:** `src/tools.js` aplica `05_review/prefab_props.json` também às
+  cenas `level*` (depois dos rótulos e falas de cena);
+  `scripts/unity-prefab-props.py` grava **in-place** (só os bytes dos campos;
+  tamanho/offsets preservados; cai em `sf.save()` se o offset não bater).
+  `05_review/prefab_props.json`: `level191` (24 painéis, 290 props) e `level0`
+  (12 painéis, 143 props) — Text de cada ícone `67,5→120` com borda esquerda
+  fixa, ícones `x=37+200*rank` (37/237/437/637) e painel `555→800`.
+  `ui_table_pt.json`: `tips/directions` `Dir.` → `Direção`;
+  `ui_width_allow.json`: `tips/directions` com orçamento de 8 colunas (caixa
+  alargada).
+- **Verificação:** `npm test` 136/136; build ok (87.021 entradas, 206 arquivos;
+  `patch_offsets.jsonl` 16.194.615 B MD5 `03bd85ed3f332ada9846fbeb6f6c111b`;
+  zip `bloodyspell_PTBR_offsets.zip` 615.350.040 B MD5
+  `5c5899d7a9d30bc64c5874ebdd81984d`; `resources.assets` do build
+  `b2590537813ff222de3ef3b29d105d62`; `sharedassets0.assets`
+  `5520de222b1906959dc3e5770d339ee6`; `sharedassets1/2` e DLL iguais aos
+  anteriores; `level0` `b365169ab06bafaf6a7d52c4112248d7`, `level191`
+  `430ced2405b3264627bcfed01ba89bbd`); `props_report_level0/191`:
+  143/143 e 290/290 aplicados, modo `inplace`, `sizePreserved`, 0 `missed`;
+  auditoria dos 36 painéis: painel 800, Text 120 e espaçamento 200;
+  `build_manifest.json` ressincronizado do binário (`--resync-manifest`: 1
+  entrada, mismatched 0); `validate_patch(syncManifest:false)`: `ok:true`,
+  0 erros, 1 aviso (`manifest-pending` 1049), `artifact.ok:true` (cjk 0,
+  missing 0, mismatched 0, unverified 0), `uiTableWidth` ok (0/328),
+  `fontMetricDrift` 0; jogo restaurado do backup (206 arquivos; 0 MD5
+  divergentes), pacote aplicado (`applied 87021`, `failed 0`, `problems []`,
+  `files_replaced 4`, `files_touched 206`) e `--dry-run`: `applied 0`,
+  `unchanged 87021`, `failed 0`, `problems []`; `level0`, `level191` e
+  `resources.assets` do jogo = build. O jogo não foi aberto nesta rodada.
+
 **Pós-v0.40.0 (instalador NSIS, ZIP, LEIA-ME e POST do Bloody Spell recompilados com as revisões de 27–28/12; 31 tools, 136 testes — 28/12/2026):**
 com o `validate_patch` ok, o usuário autorizou o release. Pré-voo ok no
 `build_nsis_installer` (modo offset, v1.0; 0 erros abertos); instalador

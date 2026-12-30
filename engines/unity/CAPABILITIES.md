@@ -13,7 +13,7 @@ como funciona / restrição**. Universais em `core/CAPABILITIES.md`.
 | Tabela de localização `zh/en/ja` com o jogo em **inglês** | `scripts/unity-l10n-table.py` + `05_review/ui_table_pt.json` | `dump` lista chaves; `apply --column 1` reescreve a coluna EN | mapa é **do projeto**; a coluna pode crescer sem deslocar offsets (objeto é recriado) |
 | Rótulo da tabela de UI **cortado** na tela (`Teclado` → `Tecado`) | `scripts/unity-ui-width-scan.py` (roda no `build_offset_patch`) | `.assets` pristino + build → `06_build/offset_patch/ui_width_report.json` | caixa do rótulo é fixa: acima de `--max-ratio 1.6` e `--max-delta 3` colunas = `E_UI_TABLE_WIDTH` (exit 1); encurte em `ui_table_pt.json`, não no binário |
 | Rótulo `UILabel` serializado em cena (`level*`) | `scripts/unity-scene-labels.py --scene-labels` (extrai) / `--all-matches` (reinjeta no build) | slot `u32 + utf-8`; build re-deriva o offset pelo texto de origem e grava `id` de volta; tradução maior cabe no padding NUL alinhado do slot (u32 regravado) | tamanho da cena fixo; duplicata com tradução diferente = `W_SCENE_LABEL_CONFLICT` |
-| Propriedade de prefab que não é texto (posição/tamanho de rótulo no `.assets`) | `scripts/unity-prefab-props.py` + `05_review/prefab_props.json` (roda no `build_offset_patch` depois dos rótulos) | `{path_id, field (caminho do typetree), value}`; grava pelo typetree e reconfere no artefato | objeto tem que manter o tamanho e só o campo pode mudar; caso contrário recusa e o build falha |
+| Propriedade de prefab/cena que não é texto (posição/tamanho de `RectTransform` no `.assets` ou em `level*`) | `scripts/unity-prefab-props.py` + `05_review/prefab_props.json` (roda no `build_offset_patch`: `.assets` depois dos rótulos; `level*` depois dos rótulos/falas de cena) | `{path_id, field (caminho do typetree), value}`; grava **in-place** (só os bytes do campo mudam; tamanho/offsets intactos) e reconfere no artefato | objeto tem que manter o tamanho e só o campo pode mudar; caso contrário recusa e o build falha |
 | Dica de carregamento (`提示 …`) em cena | `scripts/unity-scene-labels.py` com `--no-tips` para desligar | mesmo slot de cena, `kind=loading-tip` → `03_translated/loading_tips.jsonl` | reinjetada com padding, sem crescer a cena |
 | Lista de opções em `MonoBehaviour` (Modo Foto: pose/dança/música/cor) | `scripts/photo_option_lists.py` | entradas `u32 + utf-8 + pad4 + 12 B`, `kind=photo-option`; aceita padding **NUL** (string do `Dropdown`) e espaço (linha de tabela) | objeto `UITable` é ignorado (mesma forma, já sai pela tabela); tradução ocupa no máximo `align4(4+len)-4` e o objeto não muda de tamanho; item que precisa crescer (**reflow**) reescreve a lista inteira e só é aceito se o total ficar idêntico (`relocated`: id antigo → id novo) |
 | Rótulo `UILabel` dentro de `.assets` (prefab, ex.: Modo Foto) | `build_offset_patch` (injeção por `id`) + `validate_patch` | injeta `03_translated/*.jsonl` com `table` terminando em `.assets`, **antes** do `patch_font` | `sizePreserved` e `overflow == 0`; por `id`, nunca `--all-matches` num `.assets` de centenas de MB |
@@ -51,10 +51,14 @@ desloca offsets) → 3. texturas de prompt (`04_textures/ui`, atlas inline) →
   tamanho é regravado e o total do arquivo não muda; sem padding NUL depois do
   texto continua sendo `overflow`.
 - **`prefab_props.json`:** propriedade que não é texto (posição/tamanho de
-  rótulo) fica em `05_review/prefab_props.json` (`{ "<arquivo>.assets": [{
-  path_id, field, value }] }`, `field` em caminho de typetree). O build roda
-  `scripts/unity-prefab-props.py` **depois** dos rótulos e só aceita se o objeto
-  mantiver o tamanho e o campo conferir no artefato.
+  `RectTransform`, ex.: rodapé `Panel btn tips`) fica em
+  `05_review/prefab_props.json` (`{ "<arquivo>": [{ path_id, field, value }]
+  }`, `field` em caminho de typetree; vale para `.assets` e para cenas
+  `level*`). O build roda `scripts/unity-prefab-props.py` **depois** dos rótulos
+  (e, nas cenas `level*`, depois dos rótulos e falas de cena, que partem do
+  pristino). A gravação é **in-place**: só os bytes dos campos mudam, então
+  tamanho e offsets do arquivo ficam intactos; só aceita se o objeto mantiver o
+  tamanho e o campo conferir no artefato.
 - **Falas de cena dos `level*` (`kind=scene-dialog`):** `u32 LE tamanho + UTF-8 +
   NUL` em slot fixo; `scripts/unity-scene-dialogs.py extract|apply` mantém o `u32`
   original do slot e enche o resto com espaços (nunca `u32` menor com NUL: o Unity
@@ -74,8 +78,8 @@ desloca offsets) → 3. texturas de prompt (`04_textures/ui`, atlas inline) →
 - **Ordem no build de offsets:** rótulos de `.assets` (por `id`) → `patch_font`
   (muda o tamanho do `.assets` e desloca offsets) → texturas de prompt
   (`04_textures/ui`, atlas inline) → rótulos de cena (`level*`) → falas de cena
-  → literais do DLL/metadado → `prefab_props` → diff/`replace_file` →
-  `validate_patch`.
+  → literais do DLL/metadado → `prefab_props` (`.assets` inline; `level*`
+  in-place) → diff/`replace_file` → `validate_patch`.
 - **Créditos:** `project.json -> credits` + `core/credits.json` (fonte única);
   ferramentas usadas fora do MCP entram por `registerProjectTool` ou
   `05_review/credits_extra.json` (`extraTools` no instalador).

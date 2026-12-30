@@ -7,6 +7,40 @@
 >
 > Atual: **v0.40.0 · 31 tools · 136/136 testes**.
 
+## ✅ Rodapé `Panel btn tips` do Bloody Spell em todos os menus: caixas 120, botões afastados e `Direção` (pós-v0.40.0, 31 tools, 136 testes — 29/12/2026)
+
+**Mudança:** depois de o usuário validar o teste no menu de equipamento,
+`prefab_props.json` ganhou `level191` (24 painéis, 290 props) e `level0`
+(12 painéis, 143 props): Text de cada ícone `67,5→120` com borda esquerda fixa,
+ícones em `x=37+200*rank` (37/237/437/637) e painel `555→800`.
+`src/tools.js` aplica `prefab_props` também para cenas `level*` (depois dos
+rótulos/falas de cena) e `scripts/unity-prefab-props.py` grava **in-place**
+(só os bytes dos campos; tamanho/offsets preservados). `ui_table_pt.json`
+`tips/directions`: `Dir.` → `Direção`; `ui_width_allow.json`: orçamento de 8
+colunas para a caixa alargada. Docs: `engines/unity/CAPABILITIES.md`,
+`CHANGELOG.md`, `STATUS.md`, `ROADMAP.md`.
+
+**Verificado:** `npm test` 136/136; build ok (87.021 entradas, 206 arquivos;
+`patch_offsets.jsonl` 16.194.615 B MD5 `03bd85ed3f332ada9846fbeb6f6c111b`;
+zip `615.350.040 B` MD5 `5c5899d7a9d30bc64c5874ebdd81984d`; `resources.assets`
+`b2590537813ff222de3ef3b29d105d62`; `sharedassets0.assets`
+`5520de222b1906959dc3e5770d339ee6`; `level0`
+`b365169ab06bafaf6a7d52c4112248d7`; `level191`
+`430ced2405b3264627bcfed01ba89bbd`); `props_report_level0/191` 143/143 e
+290/290 em modo `inplace`, 0 `missed`; 36/36 painéis com painel 800, Text 120 e
+espaçamento 200; `build_manifest.json` ressincronizado do binário (1 entrada,
+mismatched 0); `validate_patch(syncManifest:false)`: **`ok:true`**, 0 erros,
+1 aviso (`manifest-pending` 1049), `artifact.ok:true` (cjk 0, missing 0,
+mismatched 0, unverified 0), `uiTableWidth` ok (0/328), `fontMetricDrift` 0;
+jogo restaurado do backup (206 arquivos; 0 divergências), aplicado (`applied
+87021`, `failed 0`, `problems []`, `files_replaced 4`) e `--dry-run`: 87021
+`unchanged`; `level0`, `level191` e `resources.assets` do jogo = build. O jogo
+não foi aberto nesta rodada.
+
+**Próximo passo:** usuário testar os rodapés no jogo (menus de equipamento,
+habilidades, conquistas, itens, ajustes e menu principal); com validação e
+confirmação explícita, rodar `build_nsis_installer` e o fluxo de release.
+
 ## ✅ Release do Bloody Spell recompilado: instalador NSIS, ZIP, LEIA-ME e POST com as revisões de 27–28/12 (pós-v0.40.0, 31 tools, 136 testes — 28/12/2026)
 
 **Mudança:** com o `validate_patch` ok e a confirmação explícita do usuário,
@@ -1692,3 +1726,9 @@ as etapas deixaram de operar sobre strings planas.
 - Parsers nativos Unity (I2)/Godot/Ren'Py dentro das tools (hoje delegam p/ tools/)
 - Patch diferencial xdelta (mod de 50MB -> ~2MB)
 - Preview in-game automático + `npm run` unificado
+
+## ⏳ Adaptadores de engine promovidos
+
+<!-- engine-adapters:start -->
+- `tamsoft` · TAMSOFT_CAT — Formato Tamsoft .cat (TextBank.cat com 2 tabelas TEXT e AvsScript.cat com children EN/JA) mapeado à mão; agora tem adapter oficial extract/apply em slot fixo com round-trip (fixture: tests/fixtures/tamsoft/TAMSOFT_CAT.json)
+<!-- engine-adapters:end -->
