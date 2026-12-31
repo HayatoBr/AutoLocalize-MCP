@@ -437,7 +437,11 @@ def cmd_apply(a):
                         and _in_ranges(st, code_ranges) \
                         and raw_out[st - 1] == 0x72:
                     v = struct.unpack_from("<I", raw_out, st)[0]
-                    if (v & 0xFF000000) == 0x70000000 and (v & 0x00FFFFFF) not in new_offsets:
+                    off = v & 0x00FFFFFF
+                    # off >= heap_size nao e offset de literal: e um byte 0x70
+                    # dentro do operando de outro ldstr (falso positivo).
+                    if (v & 0xFF000000) == 0x70000000 and off < heap_size \
+                            and off not in new_offsets:
                         stale.append({"pos": st, "token": hex(v)})
                 pos = raw_out.find(b"\x70", pos + 1)
             if stale:

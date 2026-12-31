@@ -7,6 +7,35 @@
 >
 > Atual: **v0.40.0 · 31 tools · 136/136 testes**.
 
+## ✅ Tutorial do Bloody Spell: HUD em PT completo (`ataque`, `Esquiva: LT/Shift`, `Pulo: espaço`, `Dardo: B B B`) (pós-v0.40.0, 31 tools, 136 testes — 30/12/2026, 4ª rodada)
+
+**Mudança:** o usuário viu `attack: X X X` em inglês e `Esq.: LT` abreviado no
+tutorial com controle. Os avisos do tutorial são literais UTF-16 do heap `#US` do
+`Assembly-CSharp.dll` (os rótulos de cena já estavam traduzidos; o HUD não os usa).
+`05_review/dll_strings_pt.json` recebeu `attack: X X X`→`ataque: X X X`, `Dodge: `→`Esquiva: `,
+`Dodge: LT`→`Esquiva: LT`, `Dodge: Shift`→`Esquiva: Shift`, `Jump: space`→`Pulo: espaço`,
+`dart: B B B`→`Dardo: B B B` e a dica de equipar habilidade traduzida (614 entradas;
+heap 309.475/311.240 B; a caixa do HUD não era o limite).
+`scripts/unity-dll-strings.py`: o verificador de tokens `ldstr` antigos agora só
+acusa offsets `< heap_size` (ignora byte `0x70` dentro do operando de um token novo).
+
+**Verificado:** `npm test` 136/136; build ok (87.029 entradas, 207 arquivos;
+`dll_report` 614/614 `verify ok`; `level4`/`level48` 64/64, 0 overflow, 0 missed;
+`patch_offsets.jsonl` 16.196.820 B MD5 `da0f6b976bf3bd203f66496a3f15093b`;
+`Assembly-CSharp.dll` `9fff5068e7740954e77b38697d77a785`, `resources.assets`
+`2d9bdeff2897195dd12b6de5926753cd`, `sharedassets0` `6e2c95c2b60b0cbcbdc44c380417c963`,
+`level4` `a2e330373803f03958d4e082306d443a`, `level48` `ee6fdcc92e0346931f5dac0dc720bfbb`);
+`--resync-manifest` 0 entradas, mismatched 0; `validate_patch`: `ok:true`, 0 erros,
+1 aviso (`manifest-pending` 1049), `artifact.ok:true`, `fontMetricDrift` 0; jogo
+restaurado (207 arquivos), aplicado (`applied 87029`, `failed 0`, `problems []`,
+`files_replaced 4`, `files_touched 207`) e `--dry-run`: 87029 `unchanged`; DLL do jogo
+sem `attack: X X X`/`Dodge: `/`Esq.:` e com `ataque: X X X`/`Esquiva: LT`/`Esquiva: Shift`/
+`Pulo: espaço`. Jogo não aberto nesta rodada.
+
+**Limitação/próximo passo:** usuário validar no tutorial; o release v1.2
+(instalador/ZIP/LEIA-ME/POST) fica anterior a esta correção e só deve ser
+recompilado a pedido explícito.
+
 ## ✅ Selo `Novo` das conquistas afastado do contador + release v1.2 do Bloody Spell (pós-v0.40.0, 31 tools, 136 testes — 30/12/2026, 3ª rodada)
 
 **Mudança:** o usuário validou o selo `Novo` inteiro, mas nas conquistas ele
