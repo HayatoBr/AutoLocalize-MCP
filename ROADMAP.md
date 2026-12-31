@@ -7,6 +7,32 @@
 >
 > Atual: **v0.40.0 · 31 tools · 136/136 testes**.
 
+## ✅ Selo `Novo` do equipamento do Bloody Spell afastado do nome do item (pós-v0.40.0, 31 tools, 136 testes — 31/12/2026)
+
+**Mudança:** o usuário validou a v1.3 no jogo e viu o selo `Novo` cobrindo o nome dos
+equipamentos (`Cabeça de Tigre`, `Bonsai de Yilong`, `Chapéu Sem Rosto`, `Fantasia de
+Gata -...`). Em `level191`, o nome é o `Label` do `Toggle` (241x54 em x=80 do `Text (N)`,
+centralizado em x=310 do `slot root`) e o selo `text new` (`al=0`) ficava em x=186
+(centro 416, caixa 378..454). `work/x/gen_tips_props_3012.py` agora gera 18 props novas:
+9 selos `pos.x 186→210` (caixa 402..478, `size.x 76` mantido) e 9 `Toggle` do nome
+`x 80→50` (caixa 155,5..400,5). Pior caso `Fantasia de Gata -...` (Arial 26 = 232 un)
+termina em 396, antes do selo em 402; o rótulo do slot não muda.
+
+**Verificado:** `npm test` 136/136; build ok (87.038 entradas, 207 arquivos;
+`patch_offsets.jsonl` 16.198.278 B MD5 `009aefeede3913fa347f9101f92d640c`; `props_report`
+level191 347/347, level0 155/155, sharedassets191 6/6 `inplace`, `missed` 0; `level191`
+`0a66396233ac9d71c168c964920707d9`, `resources.assets` `2ce3d62743532395c22cfea0663f28d7`,
+`sharedassets0` `0701c2514abb45b8c79c1c752d4fee6a`, `sharedassets191`/`sharedassets1`/
+`sharedassets2`/DLL iguais); `validate_patch(syncManifest:false)`: `ok:true`, 0 erros,
+1 aviso (`manifest-pending` 1049), `artifact.ok:true`; jogo restaurado do backup
+(207 arquivos), aplicado (`applied 87038`, `failed 0`, `problems []`, `files_replaced 4`,
+`files_touched 207`), `--dry-run`: 87038 `unchanged`; `work/x/audit_equip_3112.py`:
+build = jogo (9 Toggles x=50, 9 selos x=210 `size.x 76`). O jogo não foi aberto nesta
+rodada.
+
+**Limitação/próximo passo:** usuário validar no jogo o afastamento do selo; o
+instalador/ZIP v1.3 fica anterior a este ajuste (recompilar só com pedido).
+
 ## ✅ Release v1.3 do Bloody Spell com o HUD do tutorial em PT (pós-v0.40.0, 31 tools, 136 testes — 31/12/2026)
 
 **Mudança:** a pedido do usuário, `build_nsis_installer` (offset, v1.3) recompilou o
