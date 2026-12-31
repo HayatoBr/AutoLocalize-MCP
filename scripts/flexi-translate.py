@@ -2,9 +2,14 @@
 """Lote de traducao ZH -> PT-BR do Wushu Chronicles 2 (Flexi), com HUD e retomada.
 
 Le os registros de `projects/<slug>/01_extracted/*.jsonl`, deduplica por texto
-fonte e traduz em lotes numerados via Ollama (modelo unico `qwen3-vl-8b-gpu`,
-o mesmo de `config/llm.json`), usando prompts/glossario de
+fonte e traduz em lotes numerados via Ollama, usando prompts/glossario de
 `scripts/translation_prompt.py` (tom `wuxia`).
+
+Roteamento (A/B em 31/12/2026, `logs/ab_test.json`): duas filas para nao
+trocar de modelo a cada lote -- LIMPOS (sem tag/placeholder e sem termo do
+glossario) em lote com `hy-mt1.5` (~5,2 GB) e COMPLEXOS (tags ou glossario)
+em lote com `qwen3:8b` (~5,5 GB, `think:false`), cada um com retry solo e
+dica de glossario; `qwen3-vl-8b-gpu` fica so para QA visual (texturas/telas).
 
 Estado incremental: `03_translated/flexi_translations.json` (source -> {pt, model, at}).
 HUD/pausa: `projects/<slug>/logs/progress.json` via `progress_tracker.Progress`;
@@ -12,7 +17,8 @@ retomada: `continuar_traducao.bat` -> `continue_batch.py <slug>`.
 
 Uso:
   python -X utf8 scripts/flexi-translate.py --slug wushu-chronicles-2 [--limit N]
-      [--batch 12] [--model qwen3-vl-8b-gpu] [--files text_chineses,text_chinesesyy,xml_ui]
+      [--batch 12] [--model ali6parmak/hy-mt1.5:latest] [--complex-model qwen3:8b]
+      [--files text_chineses,text_chinesesyy,xml_ui]
 """
 import argparse
 import json
@@ -124,7 +130,8 @@ def normalize_aliases(pt_text, src, glossary):
 def clean_line(s):
     s = str(s or "").strip()
     s = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", s).strip()
-    s = re.sub(r"^\[\d+\]\s*[|).:\-]?\s*", "", s).strip()
+    s = re.sub(r"^\[\d+\]\s*", "", s).strip()
+    s = re.sub(r"^\d+\s*[|).:\-]\s*", "", s).strip()
     s = s.strip('"').strip("'").strip()
     s = re.sub(r"\s*/?no_think\s*$", "", s, flags=re.IGNORECASE).strip()
     return s
@@ -133,12 +140,14 @@ def clean_line(s):
 def parse_numbered(raw, expected):
     out = {}
     for line in str(raw or "").replace("\r", "").split("\n"):
-        m = re.match(r"^\s*\[?(\d+)\]?\s*[|).:\-]\s*(.+)$", line.strip())
+        s = line.strip()
+        m = re.match(r"^\[(\d+)\]\s*(.+)$", s) or re.match(r"^(\d+)\s*[|).:\-]\s*(.+)$", s)
         if not m:
             continue
         i = int(m.group(1))
-        if 1 <= i <= expected and i - 1 not in out:
-            out[i - 1] = clean_line(m.group(2))
+        txt = clean_line(m.group(2))
+        if txt and 1 <= i <= expected and i - 1 not in out:
+            out[i - 1] = txt
     if not out and expected == 1:
         only = clean_line(raw)
         if only:
@@ -208,7 +217,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--slug", default="wushu-chronicles-2")
     ap.add_argument("--files", default="text_chineses,text_chinesesyy,xml_ui")
-    ap.add_argument("--model", default="qwen3-vl-8b-gpu")
+    ap.add_argument("--model", default="ali6parmak/hy-mt1.5:latest", help="modelo da fila limpa")
+    ap.add_argument("--complex-model", default="qwen3:8b", help="modelo da fila complexa (tags/glossario)")
     ap.add_argument("--batch", type=int, default=12)
     ap.add_argument("--limit", type=int, default=0, help="traduz no maximo N textos (teste)")
     ap.add_argument("--dedupe", default="1", help="1 = traduz cada texto fonte uma vez")
@@ -255,29 +265,44 @@ def main():
             queue.append(src)
             if args.limit and len(queue) >= args.limit:
                 break
+    def is_complex(src):
+        _, toks = protect(src)
+        if any(t.startswith(("<", "{")) for t in toks):
+            return True
+        return any(e["source"] in src for e in glossary)
+
+    clean_q = [s for s in queue if not is_complex(s)]
+    complex_q = [s for s in queue if is_complex(s)]
+    batches = []
+    for phase, model in ((clean_q, args.model), (complex_q, args.complex_model)):
+        for i in range(0, len(phase), args.batch):
+            batches.append((phase[i:i + args.batch], model))
     total_pending = len(queue)
-    print(json.dumps({"queue": total_pending, "already": len(state), "counts": counts, "model": args.model}, ensure_ascii=False), flush=True)
+    print(json.dumps({"queue": total_pending, "clean": len(clean_q), "complex": len(complex_q),
+                      "already": len(state), "model": args.model, "complexModel": args.complex_model},
+                     ensure_ascii=False), flush=True)
     if not queue:
         return 0
 
     progress = pt.Progress(
         path=pt.progress_path(args.slug), task_type="text_batch", slug=args.slug,
         title=f"Wushu Chronicles 2 — traducao PT-BR ({total_pending})",
-        stage="Traduzindo texto (ZH -> PT-BR)", model=args.model, total=total_pending,
+        stage="Traduzindo texto (ZH -> PT-BR)",
+        model=f"{args.model} + {args.complex_model}", total=total_pending,
         current=0,
     )
     done = 0
     errors = 0
     qa_issues = []
     t0 = time.time()
+    processed = 0
     try:
-        for start in range(0, total_pending, args.batch):
-            chunk = queue[start:start + args.batch]
+        for chunk, chunk_model in batches:
             try:
-                got, terms = translate_batch(chunk, args.model, glossary, tone)
+                got, terms = translate_batch(chunk, chunk_model, glossary, tone)
             except Exception as exc:
                 got, terms = {}, []
-                qa_issues.append({"error": str(exc)[:160], "at": start})
+                qa_issues.append({"error": str(exc)[:160], "at": processed})
             for i, src in enumerate(chunk):
                 pt_text = got.get(i, "")
                 prot, toks = protect(src)
@@ -287,7 +312,7 @@ def main():
                     if missed:
                         hint = "Use exatamente estes termos do glossario na traducao: " + "; ".join(
                             f"{m['source']} => {m['target']}" for m in missed[:6])
-                    retry = translate_solo(src, args.model, glossary, tone, hint)
+                    retry = translate_solo(src, chunk_model, glossary, tone, hint)
                     if valid(retry, src, toks):
                         pt_text = retry
                 if not valid(pt_text, src, toks):
@@ -299,17 +324,19 @@ def main():
                 if missed:
                     hint = "Reescreva mantendo o sentido e use exatamente: " + "; ".join(
                         f"{m['source']} => {m['target']}" for m in missed[:6])
-                    retry = translate_solo(src, args.model, glossary, tone, hint)
+                    retry = translate_solo(src, chunk_model, glossary, tone, hint)
                     if valid(retry, src, toks) and not glossary_misses(src, normalize_aliases(retry, src, glossary), glossary):
                         pt_text = normalize_aliases(retry, src, glossary)
                     else:
                         qa_issues.append({"source": src[:60], "pt": pt_text[:60],
                                           "reason": "glossario", "term": missed[0]["source"]})
-                state[src] = {"pt": pt_text, "model": args.model, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+                state[src] = {"pt": pt_text, "model": chunk_model,
+                              "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
                 done += 1
+            processed += len(chunk)
             atomic_save(state_path, {"updatedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                                      "model": args.model, "glossary": len(glossary), "entries": state})
-            progress.tick(current=start + len(chunk), preview_source=chunk[-1],
+            progress.tick(current=processed, preview_source=chunk[-1],
                           preview_target=state.get(chunk[-1], {}).get("pt", ""),
                           errors=errors)
         progress.complete(stage=f"Concluido: {done} traduzidos, {errors} falhas")
@@ -319,7 +346,9 @@ def main():
     report = {
         "ok": errors == 0 or done > 0, "translated": done, "errors": errors,
         "total_state": len(state), "seconds": round(time.time() - t0, 1),
-        "model": args.model, "glossaryEntries": len(glossary), "qa": qa_issues[:60],
+        "model": args.model, "complexModel": args.complex_model,
+        "clean": len(clean_q), "complex": len(complex_q),
+        "glossaryEntries": len(glossary), "qa": qa_issues[:60],
         "state": state_path,
     }
     rp = os.path.join(trans_dir, "flexi_translate_report.json")
