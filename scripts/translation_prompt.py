@@ -64,6 +64,7 @@ TONE_PROFILES = {
     "jrpg": "Entusiasmo juvenil com honra e amizade; interjeições leves; sem meme brasileiro datado.",
     "comedia": "Piadas localizadas (não literais): trocadilhos ganham equivalente BR atual e familiar; gíria leve, sem ofensa e sem meme morto.",
     "terror": "Clima de ameaça: frases secas no presente ('Ele está atrás de você'); sem solenidade arcaica e sem piada.",
+    "wuxia": "Wuxia (artes marciais chinesas): registro firme e respeitoso, tratamento por 'você' e 'senhor(a)'; termos de cultivo marcial conforme glossário (energia interna, qi verdadeiro, seita, discípulo); sem gíria moderna; nomes próprios em pinyin.",
 }
 SUPPORTED_TONES = sorted(TONE_PROFILES)
 

@@ -52,6 +52,10 @@ export const SUPPORTED_SOURCE_LANGS = Object.keys(SOURCE_NOTES);
 
 /** Perfis de tom por jogo — escolhe 1 por projeto e mantém do início ao fim. */
 export const TONE_PROFILES = {
+  wuxia: {
+    label: "Wuxia",
+    rules: "Artes marciais chinesas: registro firme e respeitoso, tratamento por 'você'/'senhor(a)'; termos de cultivo conforme glossário (energia interna, qi verdadeiro, seita, discípulo); sem gíria moderna; nomes próprios em pinyin.",
+  },
   neutro: {
     label: "Neutro (padrão)",
     rules: "Tom padrão de jogos BR: direto, sem arcaísmo e sem gíria datada.",

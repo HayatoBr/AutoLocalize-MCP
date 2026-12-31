@@ -7,6 +7,27 @@
 >
 > Atual: **v0.40.0 · 31 tools · 136/136 testes**.
 
+## ✅ Adapter Flexi 3.0 (PCK0 v16) e projeto Wushu Chronicles 2 (pós-v0.40.0, 31 tools, 136 testes — 31/12/2026)
+
+**Mudança:** pedido do usuário — tradução PT-BR do Wushu Chronicles 2 (Steam, `wlz2`):
+`scripts/flexi-package.mjs` (PCK0 v16: índice em texto claro, zstd/cru),
+`scripts/flexi-text.mjs` (UTF-8/GBK, `.idres`, allowlist XML, offset rewrite),
+`scripts/flexi-extract.mjs` (27.098 registros em `01_extracted`), `scripts/flexi-translate.py`
+(lote com HUD/glossário/retomada) e `scripts/flexi-build.mjs` (aplica traduções, alarga
+caixas de texto dos XML de `res/skin` com `05_review/ui_widen.json`, reempacota).
+Tom `wuxia` em `TONE_PROFILES` (JS/Python); `engines/flexi/CAPABILITIES.md` e fixture
+`tests/fixtures/flexi/FLEXI_PCK0_V16.json`.
+
+**Verificado:** `npm test` 136/136; selftest do pacote ok; extração 44 pacotes/89.465
+entradas → 27.098 registros (0 mojibake); build `res_2.package` 7.815 entradas
+verificadas (0 ruins), 204 arquivos/1.306 registros aplicados, 5.678 controles alargados
+em 179 XML de skin. Jogo não instalado/aberto; tradução completa em segundo plano
+(estado `03_translated/flexi_translations.json` + `continuar_traducao.bat`).
+
+**Limitação/próximo passo:** acompanhar o lote de tradução, revisar QA (`apply_patches`/
+`review_translation`), ajustar `ui_widen.json` por tela, corrigir fontes (`SGktjw`,
+`fzcy_gbk`, `SGdbs_GBK` sem acentos) e montar instalação com backup + QA visual.
+
 ## ✅ Release v1.4 do Bloody Spell com o selo `Novo` do equipamento afastado (pós-v0.40.0, 31 tools, 136 testes — 31/12/2026)
 
 **Mudança:** a pedido do usuário, `build_nsis_installer` (offset, v1.4) recompilou o
@@ -1919,4 +1940,5 @@ as etapas deixaram de operar sobre strings planas.
 
 <!-- engine-adapters:start -->
 - `tamsoft` · TAMSOFT_CAT — Formato Tamsoft .cat (TextBank.cat com 2 tabelas TEXT e AvsScript.cat com children EN/JA) mapeado à mão; agora tem adapter oficial extract/apply em slot fixo com round-trip (fixture: tests/fixtures/tamsoft/TAMSOFT_CAT.json)
+- `flexi` · FLEXI_PCK0_V16 — Engine Flexi 3.0 (Snail/JiangHu Studio): pacotes .package PCK0 v16 com indice em texto claro e payload zstd; texto em res/text/chineses/*.idres (UTF-8 chave=valor) e atributos XML em res/share/res/skin/res/ini; UI com Width/Height em XML de skin (alargar caixas para PT-BR). (fixture: tests/fixtures/flexi/FLEXI_PCK0_V16.json)
 <!-- engine-adapters:end -->

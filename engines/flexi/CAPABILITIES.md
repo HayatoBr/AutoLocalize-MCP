@@ -1,0 +1,67 @@
+# Capacidades da engine Flexi 3.0 (`.package` PCK0)
+
+Catálogo de consulta rápida: **sintoma/superfície → script → como funciona / restrição**.
+Referência: **Wushu Chronicles 2** (Steam, `wlz2/01_client/res/*.package`, PCK0 **v16** com
+índice em texto claro). `detect_engine` ainda devolve `unknown`; o projeto declara
+`engine: "flexi"` na mão.
+
+## 1. Container `.package` (PCK0 v16)
+
+- Cabeçalho 20 B: `PCK0` · `u16 version=16 @4` · `u32 patchVersion @6` · `u8 flag1 @10` ·
+  `u32 totalFiles @0x0b` · `u32 indexSize/dataOffset @0x0f` · `u8 flag2 @0x13`.
+- Índice não é criptografado nem comprimido; entradas consecutivas de tamanho variável:
+  `u16 recLen` · `u64 offset` · `u32 dsize` · `u32 csize` · 7 B data/hora · `u16 flag` ·
+  nome NUL (ASCII/GBK). `recLen = 27 + len(nome) + 1`.
+- Payload: `zstd` quando `csize != dsize`; **cru** quando `csize == dsize` (o rebuild preserva
+  o modo original de cada entrada; entradas não alteradas são copiadas byte a byte).
+- `scripts/flexi-package.mjs` (`probe`, `list`, `extract`, `selftest`) lê/grava o pacote;
+  `buildPackage` recalcula offsets e `verifyPackage` relê cada entrada.
+
+## 2. Superfícies de texto
+
+| Superfície | Script / regra | Como funciona | Restrição |
+| --- | --- | --- | --- |
+| `res/text/chineses/*.idres` e `res/text/chinesesyy/*.idres` | `scripts/flexi-extract.mjs` | UTF-8 (BOM, CRLF), linhas `chave=valor`, comentários `//`; 16.180 registros com CJK (15.548 + 752 chaves) | arquivo reescrito inteiro (sem slot fixo); preservar tags `<font>/<img>/<center>` e `{@N:tipo}`; valores sem CJK (sólidos/placeholders) ficam fora |
+| `res/skin/**.xml` | allowlist `XML_RULES` (`prop@Text`, `prop@HtmlText`) | texto fixo de controles nas telas (1.142 + 82 com CJK) | XMLs de skin podem ser GBK; ao traduzir com acento o arquivo é convertido para UTF-8 (declaração atualizada) |
+| `res/share/**.xml` | allowlist `XML_RULES` em `scripts/flexi-text.mjs` | atributos exibidos: `menu@Name` (npc_menu), `property@Name/Desc` (skill/buff, rule/newschool, item, modifypack...), `data@Name` (talenttree), `guide`/`struct`/`ai`/`columns` ficam **fora** (nota de editor) | comentários `<!-- -->` e atributos técnicos não entram; 10.553 registros UTF-8 + 565 em 19 XML GBK |
+| `res/ini/**.xml` | allowlist (`face`, `title`, `map`, `mainhall_active`, `gui*`) | rótulos de criação de personagem/títulos/mapas | `.ini` desta instalação só tem CJK em comentários (`fight_word.ini`, `quality_level.ini`) → não gera registro |
+| `res/text/chineset/*`, `res/text/english/*`, `nickname/*.csv`, `res/default/text/zh_cn` | — | tradicional inativo, pivô EN legado desalinhado, pools de nomes aleatórios, texto do editor/engine | fora da tradução nesta etapa |
+| `res_1.package` (fontes) | `scripts/unity-patch-font.py` não serve | fontes `SGktjw.ttf`, `fzcy_gbk.ttf`, `SGdbs_GBK.ttf` sem acentos PT-BR; `wrya.ttf`/`simsun.ttc`/`syzt-e.otf` cobrem | corrigir por doador/mapeamento no build de fontes (etapa seguinte) |
+
+## 3. Estouro de largura (caixas de texto)
+
+- A UI do Flexi define geometria em XML de skin:
+  `<control name="lbl_x" entity="Label"><prop Width="655" Height="252" Left="46" .../></control>`.
+- `scripts/flexi-build.mjs` alarga os controles de texto (`Label/Button/Edit/...` ou `prop`
+  com `Text`/`HtmlText`) em `res/skin/**.xml`: `Width *= factor` (padrão **1.35**), limitado
+  à largura do controle pai; centralizado (`HAnchor=Center` ou `0.5/0.5`): `Left -= Δ/2` e
+  `Right -= Δ/2`; alinhado à direita: `Left -= Δ`; à esquerda: `Right -= Δ`.
+- Ajuste fino por arquivo/controle em `projects/<slug>/05_review/ui_widen.json`
+  (`factor`, `minWidth`, `skipNameRe`, `overrides: {"regex": 1.25}`). Relatório em
+  `06_build/ui_widen_report.json` (controle, largura antiga/nova).
+- Limitação: formas com `ClipChildren="true"` cortam se o filho crescer além do pai; por isso
+  o clamp é a largura do pai − 4. Validar no jogo e ajustar `factor`/`overrides` por tela.
+
+## 4. Pipeline (Wushu Chronicles 2)
+
+1. `node scripts/flexi-package.mjs selftest` (round-trip sintético).
+2. `node scripts/flexi-extract.mjs --project <slug>` → `01_extracted/**/*.jsonl` + `coverage.json`.
+3. `build_glossary` (rascunho) + curadoria em `02_glossaries/glossary.json` (tom `wuxia`).
+4. Tradução em lote: `scripts/flexi-translate.py --slug <slug> --batch 16` (HUD/`progress.json`,
+   retomada em `03_translated/flexi_translations.json`, glossário obrigatório com reparo,
+   `continuar_traducao.bat` → `continue_batch.py <slug>`).
+5. Build: `node scripts/flexi-build.mjs --project <slug> [--packages res_2.package]` →
+   `06_build/packages/<pkg>` + `build_report.json` + `ui_widen_report.json` (não instala no jogo).
+6. Instalação/validação (com backup) e QA visual ficam para a etapa de release; o jogo não é
+   aberto sem pedido do usuário.
+
+## 5. Diagnóstico rápido
+
+| Sintoma | Primeira checagem |
+| --- | --- |
+| texto sai com mojibake ou `?` | encoding do XML (`utf-8` declarado com bytes GBK é comum: `common_event_condition.xml`); `decodeText` decide por bytes inválidos UTF-8 e declaração |
+| arquivo GBK alterado corrompe acentos | o build converte o XML alterado para UTF-8 e troca `encoding="gbk"` na declaração |
+| texto traduzido não aparece | conferir `recordsApplied` no `build_report.json` e se o `source` do registro é igual ao valor traduzido (sem espaços nas pontas) |
+| caixa cortando PT-BR | aumentar `factor`/override em `05_review/ui_widen.json`, reconstruir e conferir `ui_widen_report.json` |
+| pacote inválido no jogo | rodar `verifyPackage`/`probe` no arquivo de `06_build/packages` e comparar `md5` com `build_report.json` |
+| `W_LOCATE_ERRORS` do MCP | `detect_engine`/`locate_text_surfaces` não conhecem Flexi; usar este adapter |

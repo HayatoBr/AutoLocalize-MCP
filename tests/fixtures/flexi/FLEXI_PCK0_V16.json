@@ -1,0 +1,42 @@
+{
+ "engine": "flexi",
+ "project": "wushu-chronicles-2",
+ "fixId": "FLEXI_PCK0_V16",
+ "reason": "Engine Flexi 3.0 (Snail/JiangHu Studio): pacotes .package PCK0 v16 com indice em texto claro e payload zstd; texto em res/text/chineses/*.idres (UTF-8 chave=valor) e atributos XML em res/share/res/skin/res/ini; UI com Width/Height em XML de skin (alargar caixas para PT-BR).",
+ "rule": {
+  "id": "FLEXI_PCK0_V16",
+  "engine": "flexi",
+  "container": "PCK0 v16",
+  "index": "texto claro: u16 recLen|u64 off|u32 dsize|u32 csize|7B data|u16 flag|nome NUL; recLen=27+len(nome)+1",
+  "payload": "zstd se csize!=dsize, cru se iguais",
+  "scripts": [
+   "scripts/flexi-package.mjs",
+   "scripts/flexi-text.mjs",
+   "scripts/flexi-extract.mjs",
+   "scripts/flexi-build.mjs",
+   "scripts/flexi-translate.py"
+  ],
+  "surfaces": [
+   "res/text/chineses/*.idres",
+   "res/text/chinesesyy/*.idres",
+   "res/skin/**/*.xml (prop@Text/HtmlText)",
+   "res/share/**/*.xml (allowlist XML_RULES)",
+   "res/ini/**/*.xml (allowlist)"
+  ],
+  "ui_fix": "flexi-build.mjs alarga Width/Left/Right dos controles de texto dos XML de res/skin (05_review/ui_widen.json)"
+ },
+ "sample": {
+  "pckHeaderHex": "50434b301000000001000000000200000000000000",
+  "entry": {
+   "recLen": 34,
+   "offset": 83,
+   "dsize": 11,
+   "csize": 20,
+   "flag": 0,
+   "name": "01_client/res/text/chineses/letter.idres"
+  },
+  "idres": "chave=valor (UTF-8 BOM, CRLF, comentarios //)",
+  "xml": "<prop Text=\"...\" Width=\"227\" Height=\"40\" Left=\"-111\" Right=\"-116\" HAnchor=\"Center\"/>"
+ },
+ "createdAt": "2026-12-31T23:02:10.791Z"
+}

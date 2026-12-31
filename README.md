@@ -1237,6 +1237,9 @@ engines/<engine>/    camada por engine (patches.engine.jsonl, qa_rules.json,
                      CAPABILITIES.md)
 src/                 tools MCP (index.js) + lógica (logger.js, patcher.js, promote.js, ...)
 scripts/             extratores/patchers Unity (Python) + project_paths.py
+  flexi-package.mjs / flexi-text.mjs / flexi-extract.mjs / flexi-build.mjs
+                             adapter Flexi 3.0 (PCK0 v16): índice, .idres/XML, largura UI
+  flexi-translate.py         lote ZH->PT-BR do Flexi (HUD, glossário, retomada)
   continue_batch.py          launcher do continuar_traducao.bat (continue.json)
   unity-locate-surfaces.py   descoberta de superfícies (TextAsset + MonoBehaviour)
   monobehaviour_table.py     parser/patch de tabela chave→idioma (UITable)
