@@ -7,6 +7,23 @@
 >
 > Atual: **v0.40.0 · 31 tools · 136/136 testes**.
 
+## ✅ Release v1.4 do Bloody Spell com o selo `Novo` do equipamento afastado (pós-v0.40.0, 31 tools, 136 testes — 31/12/2026)
+
+**Mudança:** a pedido do usuário, `build_nsis_installer` (offset, v1.4) recompilou o
+instalador com o build do ajuste do selo `Novo` nos equipamentos (level191: 9 selos em
+x=210, 9 Toggles do nome em x=50; 87.038 entradas em 207 arquivos).
+
+**Verificado:** `npm test` 136/136; dryRun ok (0 erros abertos); instalador `ok:true`,
+207 arquivos, 207 `.pat` = 79.714.953 B, `PATCH_VERSION "1.4"`, exe 25.692.847 B MD5
+`6b4aae1680fb64b144ec578822eddfe2`; `LEIA-ME.txt` 6.216 B MD5
+`eb3291e1fd30dd892e757bd78771937b`; `POST.md` 6.373 B MD5
+`0748e9632cb64d1449fc2b245e4c3173`; ZIP `bloodyspell_PTBR_v1.4.zip` 25.470.720 B MD5
+`e129c413ea5abeb67a66c26c85436e10` (exe CRC `e0b23a78`, LEIA-ME CRC `93b09837`);
+`work/x/verify_zip_v14.py` ok; `work/x/check_installer_pat_v14.py` 6/6 `.pat` = MD5 de
+`06_build/patch`. Jogo não aberto nesta rodada.
+
+**Limitação/próximo passo:** usuário publicar o ZIP v1.4/POST.md.
+
 ## ✅ Selo `Novo` do equipamento do Bloody Spell afastado do nome do item (pós-v0.40.0, 31 tools, 136 testes — 31/12/2026)
 
 **Mudança:** o usuário validou a v1.3 no jogo e viu o selo `Novo` cobrindo o nome dos

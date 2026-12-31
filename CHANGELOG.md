@@ -6,6 +6,11 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**Pós-v0.40.0 (release v1.4 do Bloody Spell: instalador NSIS, ZIP, LEIA-ME e POST com o selo `Novo` do equipamento afastado; 31 tools, 136 testes — 31/12/2026):**
+o usuário pediu para recompilar o instalador na v1.4 com o ajuste do selo `Novo` nos equipamentos.
+
+- **Release v1.4:** `build_nsis_installer` (modo offset, versão 1.4; `npm test` 136/136; dryRun ok, 0 erros abertos) gerou `bloodyspell_PTBR_setup.exe` 25.692.847 B (24,5 MB), MD5 `6b4aae1680fb64b144ec578822eddfe2`, 207 arquivos / 87.038 entradas, 207 `.pat` = 79.714.953 B, `PATCH_VERSION "1.4"` no `.nsi`; copiado para `06_build/release/`. `work/x/update_release_v14.py` gerou `LEIA-ME.txt` 6.216 B MD5 `eb3291e1fd30dd892e757bd78771937b` e `POST.md` 6.373 B MD5 `0748e9632cb64d1449fc2b245e4c3173` com a v1.4 e as novidades (selo `Novo` afastado do nome nos equipamentos; mantém v1.3/v1.2/v1.0; 614 textos na DLL); ZIP `bloodyspell_PTBR_v1.4.zip` 25.470.720 B (24,3 MB) MD5 `e129c413ea5abeb67a66c26c85436e10` (exe CRC `e0b23a78`, LEIA-ME CRC `93b09837`). `work/x/verify_zip_v14.py` ok (`testzip` None, exe/LEIA-ME do ZIP = release, sem placeholders nem números antigos, com 207/87.038/614/v1.4/novidades). `work/x/check_installer_pat_v14.py`: 6/6 `.pat` de amostra em pasta temp (level0, level191, sharedassets191.assets, resources.assets, GameServer DLL e `BloodySpell_Data/Managed/Assembly-CSharp.dll`) = MD5 de `06_build/patch` (`level191` `0a66396233ac9d71c168c964920707d9` com o selo em x=210; DLL principal `9fff5068e7740954e77b38697d77a785`). Jogo não aberto nesta rodada.
+
 **Pós-v0.40.0 (selo `Novo` do equipamento do Bloody Spell afastado do nome do item; 31 tools, 136 testes — 31/12/2026):**
 o usuário validou a v1.3 no jogo e reportou que o selo `Novo` dos equipamentos cobria o nome do item (`Cabeça de Tigre`, `Bonsai de Yilong`, `Chapéu Sem Rosto`, `Fantasia de Gata -...`).
 
