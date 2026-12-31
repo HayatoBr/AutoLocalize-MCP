@@ -6,6 +6,11 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**Pós-v0.40.0 (release v1.3 do Bloody Spell: instalador NSIS, ZIP, LEIA-ME e POST com o HUD do tutorial em PT; 31 tools, 136 testes — 31/12/2026):**
+o usuário pediu para recompilar o instalador na v1.3 com a correção do tutorial (4ª rodada), que o release v1.2 não tinha.
+
+- **Release v1.3:** `build_nsis_installer` (modo offset, versão 1.3; dryRun ok, 0 erros abertos) gerou `bloodyspell_PTBR_setup.exe` 25.691.331 B (24,5 MB), MD5 `79c86700eee5a39e16332582f8b5f837`, 207 arquivos / 87.029 entradas, 207 `.pat` = 79.714.787 B, `PATCH_VERSION "1.3"` no `.nsi`; copiado para `06_build/release/`. `LEIA-ME.txt` 6.028 B MD5 `dcd1db3b979fe61be863007fc593a3ab` e `POST.md` 6.220 B MD5 `b35014d2b817a83bddd3a27a157dddd7` com a v1.3 e as novidades (HUD do tutorial: `ataque: X X X`, `Esquiva: LT`/`Esquiva: Shift`, `Pulo: espaço`, `Dardo: B B B`; dica `(Ao equipar, dê 2 cliques no atalho e 2 na habilidade)`; 614 textos na DLL; mantém v1.2/v1.0); ZIP `bloodyspell_PTBR_v1.3.zip` 25.469.283 B (24,3 MB) MD5 `d00ffc187574cf29ff099919cee35a80` (exe CRC `11b50f53`, LEIA-ME CRC `f3233f3f`). `verify_zip_v13.py` ok (`testzip` None, exe/LEIA-ME do ZIP = release, sem placeholders nem números antigos, com 207/87.029/614/v1.3/novidades). `.pat` de amostra em pasta temp (level0, level191, sharedassets191.assets, resources.assets, GameServer DLL e `BloodySpell_Data/Managed/Assembly-CSharp.dll`) = 6/6 MD5 = `06_build/patch` (DLL principal `9fff5068e7740954e77b38697d77a785`; status `vpatch` só registrado no último item pelo quirk conhecido do mini instalador, critério do script ajustado para conferir pelo MD5). `npm test` 136/136; sem erros novos em `logs/errors.jsonl`. Jogo não aberto nesta rodada.
+
 **Pós-v0.40.0 (tutorial do Bloody Spell: `attack: X X X` do HUD traduzido; `Esquiva: LT/Shift`, `Pulo: espaço` e `Dardo: B B B` por extenso; guarda no verificador do heap `#US`; 31 tools, 136 testes — 30/12/2026, 4ª rodada):**
 o usuário viu no tutorial com controle `attack: X X X` em inglês e `Esq.: LT` abreviado, e pediu para traduzir outros textos em inglês do tutorial e usar as palavras completas (alargando a caixa se preciso).
 

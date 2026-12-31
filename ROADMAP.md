@@ -7,6 +7,24 @@
 >
 > Atual: **v0.40.0 · 31 tools · 136/136 testes**.
 
+## ✅ Release v1.3 do Bloody Spell com o HUD do tutorial em PT (pós-v0.40.0, 31 tools, 136 testes — 31/12/2026)
+
+**Mudança:** a pedido do usuário, `build_nsis_installer` (offset, v1.3) recompilou o
+instalador com o build da 4ª rodada (DLL de 614 textos do tutorial: `ataque: X X X`,
+`Esquiva: LT`/`Esquiva: Shift`, `Pulo: espaço`, `Dardo: B B B` e dica `Ao equipar`).
+
+**Verificado:** `npm test` 136/136; dryRun ok (0 erros abertos); `bloodyspell_PTBR_setup.exe`
+25.691.331 B MD5 `79c86700eee5a39e16332582f8b5f837` (207 arquivos, 207 `.pat`
+= 79.714.787 B, `PATCH_VERSION "1.3"`); `LEIA-ME.txt` 6.028 B MD5
+`dcd1db3b979fe61be863007fc593a3ab`, `POST.md` 6.220 B MD5
+`b35014d2b817a83bddd3a27a157dddd7`, ZIP `bloodyspell_PTBR_v1.3.zip`
+25.469.283 B MD5 `d00ffc187574cf29ff099919cee35a80`; `verify_zip_v13.py` ok;
+`.pat` de amostra 6/6 MD5 = `06_build/patch` (inclui a DLL principal
+`9fff5068e7740954e77b38697d77a785`). Jogo não aberto nesta rodada.
+
+**Limitação/próximo passo:** usuário publicar o ZIP v1.3/POST.md e validar no jogo o
+HUD do tutorial; se o jogo mudar de versão, recompilar o instalador.
+
 ## ✅ Tutorial do Bloody Spell: HUD em PT completo (`ataque`, `Esquiva: LT/Shift`, `Pulo: espaço`, `Dardo: B B B`) (pós-v0.40.0, 31 tools, 136 testes — 30/12/2026, 4ª rodada)
 
 **Mudança:** o usuário viu `attack: X X X` em inglês e `Esq.: LT` abreviado no
