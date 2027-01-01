@@ -637,6 +637,26 @@ export function normalizeAliases(text, entries = [], opts = {}) {
 export const DRAFT_MODEL = "ali6parmak/hy-mt1.5:latest";
 /** Modelo da Fase 2 (polimento literário de diálogo/lore em PT-BR). */
 export const POLISH_MODEL = "MHKetbi/Unsloth_gemma3-12b-it:q3_K_M";
+/**
+ * Modelo do polimento de texto ESTRUTURADO (tags/placeholders) ou com termo do
+ * glossário (A/B de 31/12/2026 no Wushu Chronicles 2: qwen3:8b 5/5 tags contra
+ * 3/5 do qwen3-vl-8b; é o mesmo modelo do lote complexo do adaptador Flexi).
+ */
+export const COMPLEX_MODEL = "qwen3:8b";
+
+/** Texto estruturado: tags `<...>`, placeholders `{...}` ou termo CJK do glossário. */
+const COMPLEX_STRUCT_RE = /<[^<>]+>|\{[^{}\s]{0,40}\}/;
+
+export function isComplexSource(source, entries = []) {
+  const s = String(source ?? "");
+  if (!s.trim()) return false;
+  if (COMPLEX_STRUCT_RE.test(s)) return true;
+  return (entries || []).some((e) => {
+    if (!e || e.translate === false) return false;
+    const term = String(e.source ?? "");
+    return Boolean(term) && CJK_ANY.test(term) && s.includes(term);
+  });
+}
 /** UI curta, controles e MsgTips: concisão e teto de largura vencem estilo. */
 export const UI_MODEL = LLM_MODEL;
 /** Glossário/candidatos: mesmo modelo único de texto/visão. */

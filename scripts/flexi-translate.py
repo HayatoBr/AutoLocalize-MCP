@@ -61,11 +61,48 @@ def protect(text):
 
 
 def restore(text, toks):
+    # O modelo as vezes troca a marca ⟦N⟧ por [N] ou {N}; aceita as tres formas.
     def rep(m):
         i = int(m.group(1))
         return toks[i] if 0 <= i < len(toks) else m.group(0)
     out = re.sub(r"[⟦\[](\d+)[⟧\]]", rep, text)
+    out = re.sub(r"\{(\d+)\}", rep, out)
     return out
+
+
+CJK_NUM = {"零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5,
+           "六": 6, "七": 7, "八": 8, "九": 9}
+CJK_UNIT = {"十": 10, "百": 100, "千": 1000}
+
+
+def numeric_pt(src):
+    """Textos feitos so de numerais CJK (e tags de quebra) viram o numero em aritmetica."""
+    chars = [c for c in re.sub(r"<[^<>]*>|\{[^{}]*\}|\s", "", src)]
+    if not chars or not all(c in CJK_NUM or c in CJK_UNIT for c in chars):
+        return None
+    total = 0
+    section = 0
+    cur = 0
+    for c in chars:
+        if c in CJK_NUM:
+            cur = CJK_NUM[c]
+        elif c in CJK_UNIT:
+            unit = CJK_UNIT[c]
+            section += (cur if cur else 1) * unit
+            cur = 0
+    total = section + cur
+    if total <= 0:
+        return None
+    # "二一" (digito a digito) = 21
+    if total <= 9 and len(chars) >= 2 and all(c in CJK_NUM for c in chars):
+        total = int("".join(str(CJK_NUM[c]) for c in chars))
+    return str(total)
+
+
+def tokens_only(src):
+    """Sem texto traduzivel fora das tags/placeholders (ex.: '<手动存档1>')."""
+    rest = TOKEN_RE.sub("", src)
+    return not rest.strip()
 
 
 def load_glossary(path):
@@ -160,7 +197,11 @@ def valid(pt_text, src, tokens):
         return False
     if re.search(r"⟦\d+⟧", pt_text):
         return False
-    if CJK_RE.search(pt_text):
+    # CJK dentro de um placeholder protegido (`{@0:唐门高手}`) e' legitimo.
+    visible = pt_text
+    for t in tokens:
+        visible = visible.replace(t, "")
+    if CJK_RE.search(visible):
         return False
     if src.strip() and pt_text.strip() == src.strip():
         # nome igual em CJK nao deveria; texto latino identico e aceito
@@ -170,6 +211,10 @@ def valid(pt_text, src, tokens):
             if t not in pt_text:
                 return False
     return True
+
+
+def accept(pt_text, src, tokens):
+    return valid(pt_text, src, tokens) or (tokens_only(src) and bool(pt_text.strip()))
 
 
 def translate_batch(batch, model, glossary, tone="wuxia"):
@@ -193,11 +238,95 @@ def translate_solo(src, model, glossary, tone="wuxia", extra_hint=""):
     if extra_hint:
         prompt += "\n" + extra_hint
     try:
-        raw = ollama_raw(prompt, model, num_predict=1200)
+        raw = ollama_raw(prompt, model, num_predict=max(1200, 8 * len(src)))
     except Exception:
         return ""
     got = parse_numbered(raw, 1)
     return restore(got.get(0, ""), toks)
+
+
+BR_RE = re.compile(r"<br\s*/?>")
+
+
+def _word_cut(pt, target, lower):
+    """Corte de `<br>` em fronteira de palavra perto da posicao proporcional."""
+    target = max(lower, min(len(pt), int(target)))
+    for d in range(0, 25):
+        for cand in (target - d, target + d):
+            if lower < cand < len(pt) and pt[cand] == " ":
+                return cand
+    return target
+
+
+def translate_segments(src, model, glossary, tone="wuxia"):
+    """Fallback deterministico: traduz so o texto entre as tags e recompoe.
+
+    O modelo as vezes derruba `<font>`/`{@0:npc}`/`<br>` no lote; aqui as tags
+    nunca entram no prompt. Textos partidos por `<br>` viram uma frase so e o
+    `<br>` volta por proporcao de largura (a quebra original e de layout).
+    """
+    parts = TOKEN_RE.split(src)
+    out = []
+    run = []
+
+    def flush_text():
+        nonlocal run
+        if not run:
+            return
+        texts = [p for k, p in run if k == "t"]
+        brs = [p for k, p in run if k == "b"]
+        zh = "".join(texts)
+        if not CJK_RE.search(zh):
+            out.append("".join(p for _, p in run))
+            run = []
+            return
+        # `1. texto` de lista numerada: o modelo costuma comer o numero.
+        m = re.match(r"^(\d+)\s*[.、)．]\s*", zh)
+        prefix = m.group(1) + ". " if m else ""
+        body_zh = zh[m.end():] if m else zh
+        pt = translate_solo(body_zh, model, glossary, tone)
+        if not pt or CJK_RE.search(pt):
+            out.append("".join(p for _, p in run))
+            run = []
+            return
+        pt = pt.replace("**", "").strip()
+        if prefix and not re.match(r"^\d", pt):
+            pt = prefix + pt
+        total = sum(len(t) for t in texts)
+        acc = 0
+        cuts = []
+        for k, p in run:
+            if k == "b":
+                cuts.append(acc)
+            else:
+                acc += len(p)
+        pieces = []
+        last = 0
+        for br, cut in zip(brs, cuts):
+            at = _word_cut(pt, round(len(pt) * cut / max(1, total)), last)
+            pieces.append(pt[last:at].rstrip() + br)
+            last = at
+        pieces.append(pt[last:].lstrip())
+        out.append("".join(pieces).strip())
+        run = []
+
+    parts = [p for p in parts if p]
+    for idx, part in enumerate(parts):
+        if BR_RE.fullmatch(part):
+            nxt = parts[idx + 1] if idx + 1 < len(parts) else ""
+            # Item de lista numerada: a quebra e' de estrutura, nao de largura.
+            if not run or re.match(r"^\s*\d+\s*[.、)．]", nxt):
+                flush_text()
+                out.append(part)
+            else:
+                run.append(("b", part))
+        elif TOKEN_RE.fullmatch(part):
+            flush_text()
+            out.append(part)
+        else:
+            run.append(("t", part))
+    flush_text()
+    return "".join(out)
 
 
 def atomic_save(path, doc):
@@ -262,6 +391,12 @@ def main():
                 seen.add(src)
             else:
                 continue
+            # Regras deterministicas: numeral CJK e texto so de tags nao vao ao modelo.
+            rule = numeric_pt(src) if not tokens_only(src) else src
+            if rule is not None:
+                state[src] = {"pt": rule, "model": "rule",
+                              "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+                continue
             queue.append(src)
             if args.limit and len(queue) >= args.limit:
                 break
@@ -306,16 +441,21 @@ def main():
             for i, src in enumerate(chunk):
                 pt_text = got.get(i, "")
                 prot, toks = protect(src)
-                if not valid(pt_text, src, toks):
+                if not accept(pt_text, src, toks):
                     hint = ""
                     missed = glossary_misses(src, pt_text, glossary) if pt_text else []
                     if missed:
                         hint = "Use exatamente estes termos do glossario na traducao: " + "; ".join(
                             f"{m['source']} => {m['target']}" for m in missed[:6])
                     retry = translate_solo(src, chunk_model, glossary, tone, hint)
-                    if valid(retry, src, toks):
+                    if accept(retry, src, toks):
                         pt_text = retry
-                if not valid(pt_text, src, toks):
+                if not accept(pt_text, src, toks):
+                    # Ultimo recurso: tags fora do prompt, texto entre elas traduzido.
+                    seg = translate_segments(src, args.model, glossary, tone)
+                    if accept(seg, src, toks):
+                        pt_text = seg
+                if not accept(pt_text, src, toks):
                     errors += 1
                     qa_issues.append({"source": src[:80], "bad": pt_text[:80], "reason": "invalida"})
                     continue
@@ -325,7 +465,7 @@ def main():
                     hint = "Reescreva mantendo o sentido e use exatamente: " + "; ".join(
                         f"{m['source']} => {m['target']}" for m in missed[:6])
                     retry = translate_solo(src, chunk_model, glossary, tone, hint)
-                    if valid(retry, src, toks) and not glossary_misses(src, normalize_aliases(retry, src, glossary), glossary):
+                    if accept(retry, src, toks) and not glossary_misses(src, normalize_aliases(retry, src, glossary), glossary):
                         pt_text = normalize_aliases(retry, src, glossary)
                     else:
                         qa_issues.append({"source": src[:60], "pt": pt_text[:60],

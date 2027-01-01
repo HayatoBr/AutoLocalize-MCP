@@ -409,7 +409,7 @@ e ComfyUI em `C:\ComfyUI` com `main.py`.
    traduzido (mesmo personagem = mesmo nome em todo o jogo).
 2. `translate_texts(records | texts, sourceLang?, pivotLang?, tone?, model?,
    batchSize?, resume?, projectSlug?, pipelineMode?, draftModel?, polishModel?,
-   windowSize?, polishNumCtx?, polishTemperature?, tableFilter?, ids?,
+   complexModel?, windowSize?, polishNumCtx?, polishTemperature?, tableFilter?, ids?,
    forceRetranslate?, pairTables?, tablesDir?, writeTables?, task?)` — aceita registros
    estruturados (`{table,id,field,source,pivot}`), pareia tabelas paralelas
    (`equipment.xml` zh + `equipment_en.xml`) e manda origem + pivô no prompt
@@ -426,6 +426,13 @@ e ComfyUI em `C:\ComfyUI` com `main.py`.
    `classifyTranslationTask` decide pelo `table`/`field` de cada lote (string
    solta e curta conta como UI), `task` (`ui`/`literary`) força o roteamento e
    `draftModel`/`polishModel` explícitos vencem.
+   **Roteamento por complexidade** (A/B de 31/12/2026 no Wushu Chronicles 2):
+   janela de polimento com tag `<...>`, placeholder `{...}` ou termo CJK do
+   glossário vai para `qwen3:8b` (`complexModel`, env `TRANSLATE_COMPLEX_MODEL`);
+   `isComplexSource` faz a classificação por item e a janela inteira segue o
+   modelo dela (mesmo `table/id`). O texto limpo continua no modelo do task.
+   `pipeline.complexRouted` conta os itens roteados; os reparos da linha
+   (glossário, `segment_split`, condensação) usam o mesmo modelo da janela.
    Placeholders/tags viram `__PH_n__` e são restaurados/validados; `\n` perdido
    é reconstruído por `segment_split`. `pipelineMode: "single"` faz um passe
    único (fallback de mocks/offline). **Blindagens**: homófonos e glossário base

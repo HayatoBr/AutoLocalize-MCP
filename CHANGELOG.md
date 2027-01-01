@@ -6,6 +6,14 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**Pós-v0.40.0 (lote PT-BR do Wushu Chronicles 2 concluído + roteamento por complexidade no `translate_texts`; 31 tools, 136 testes — 01/01/2027):**
+o usuário pediu para conferir o texto e o processo do lote e, se aprovado, aplicar o roteamento testado na tool de tradução.
+
+- **Lote concluído (`scripts/flexi-translate.py`):** 17.856/17.856 fontes únicas em `03_translated/flexi_translations.json` (`hy-mt1.5` 8.561, `qwen3:8b` 7.435, `qwen3-vl-8b-gpu` 1.748 das primeiras rodadas, regra 88, segmentos 18, manual 6). Revisão automática: 0 CJK fora de placeholder, 0 vazio, 0 tag `<...>`/`{...}`/`\n` perdida; 40 "faltas" de token são os numerais `十<br/>一` → `11` (regra) e 76 números do original viraram texto por extenso. Revisão manual dos textos complexos longos (`<s>`) e dos objetivos com `<font>`.
+- **Falhas residuais e fallback:** 24 itens (0,13%) falhavam com tag/placeholder derrubado pelo modelo, palavra CJK sobrando (`粽子`, `连胜`) ou truncamento. `flexi-translate.py` ganhou `restore` tolerante (`⟦N⟧`/`[N]`/`{N}`), regra determinística para numeral CJK e texto só de tags (`<手动存档1>`), CJK permitido dentro de placeholder (`{@0:唐门高手}`), `num_predict` proporcional ao tamanho no retry solo e `translate_segments` (traduz só o texto entre tags, sem mostrar tag ao modelo; `<br>` volta em fronteira de palavra e item numerado mantém `1.`). Pesquisa manual de 6 textos (nomes e objetivos com duas tags `<font>`). `qwen3:8b`/`hy-mt1.5` estouraram contexto em `祭司布莱特`.
+- **Build:** `06_build/packages/res_2.package` 278.640.246 B, md5 `c8d6a7a74ecef9f739a32658dcbd1132`, 272 arquivos, 27.296 registros aplicados, 5.678 controles alargados, `verifyPackage` 7.815/7.815, 0 CJK residual em `interface.idres`; nada instalado no jogo.
+- **Roteamento na tool (`src/translation-guide.js`, `src/translate.js`, `src/config.js`, `src/index.js`):** `COMPLEX_MODEL = "qwen3:8b"` (`CONFIG.translateComplexModel`, env `TRANSLATE_COMPLEX_MODEL`, opção `complexModel` de `translate_texts`) e `isComplexSource(source, entries)` (tag `<...>`, placeholder `{...}` ou termo CJK do glossário). No pipeline de 2 fases, a janela de polimento com item complexo usa o modelo complexo (o resto segue gemma3-12b no literário e qwen3-vl-8b-gpu na UI); os reparos da linha usam o mesmo modelo da janela e `pipeline.complexRouted` conta os itens roteados. Testes 63 e 99 ajustados/ampliados; `npm test` 136/136.
+
 **Pós-v0.40.0 (adapter Flexi 3.0/PCK0 v16 + Wushu Chronicles 2: extração de .idres/XML, glossário wuxia PT-BR, tradução em lote e alargamento de caixas de texto; 31 tools, 136 testes — 31/12/2026):**
 pedido do usuário: nova tradução PT-BR para Wushu Chronicles 2 (Steam, `wlz2`, engine Flexi 3.0), extrair `.idres` e XML com texto exibido, montar glossário, preparar a tradução e alargar as caixas de texto para caber o PT-BR.
 

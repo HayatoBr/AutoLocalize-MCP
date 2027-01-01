@@ -1788,7 +1788,10 @@ function runPy(code, args = []) {
   assert(draftCall.prompt.includes("这一带") && !draftCall.prompt.includes("这一代"), "homófono 这一代 não normalizado");
   assert(draftCall.prompt.includes("__PH_0__终于出来了__PH_1__"), draftCall.prompt.slice(-200));
   const polishCalls = options.filter((o) => o.opts.system === guide.POLISH_SYSTEM_PROMPT);
-  assert(polishCalls.every((c) => c.model === guide.POLISH_MODEL && c.opts.temperature === 0.3 && c.opts.num_ctx === 3072), JSON.stringify(polishCalls.map((c) => [c.model, c.opts])));
+  assert(polishCalls.every((c) => c.opts.temperature === 0.3 && c.opts.num_ctx === 3072), JSON.stringify(polishCalls.map((c) => [c.model, c.opts])));
+  // Janela com tag <color=...> ou termo do glossário vai para o modelo complexo.
+  assert(polishCalls.length === 2 && polishCalls.every((c) => c.model === guide.COMPLEX_MODEL), JSON.stringify(polishCalls.map((c) => c.model)));
+  assert(r.pipeline.complexRouted === 2, JSON.stringify(r.pipeline));
   const byId = r.records.map((x) => x.translation);
   assert(byId[0] === "Sem Rosto: Finalmente saí desta área cheia de armadilhas.", byId[0]);
   assert(byId[1] === "Yejin: <color=#42CE00FF>Finalmente saí</color>", byId[1]);
@@ -2960,6 +2963,19 @@ makeNsisFixture();
   });
   const dialoguePolish = calls.filter((c) => c.system === guide.POLISH_SYSTEM_PROMPT);
   assert(dialoguePolish.length && dialoguePolish.every((c) => c.model === guide.POLISH_MODEL), JSON.stringify(dialoguePolish));
+  // Roteamento do polimento: texto com tag/placeholder ou termo do glossário -> COMPLEX_MODEL.
+  assert(guide.COMPLEX_MODEL === "qwen3:8b" && CONFIG.translateComplexModel === guide.COMPLEX_MODEL, `${guide.COMPLEX_MODEL}/${CONFIG.translateComplexModel}`);
+  assert(guide.isComplexSource("<color=#fff>oi</color>") && guide.isComplexSource("Linha {0} aqui"), "tag/placeholder = complexo");
+  assert(guide.isComplexSource("攻击时有5%概率", [{ source: "攻击", target: "ataque" }]), "termo do glossário = complexo");
+  assert(!guide.isComplexSource("Uma linha simples", [{ source: "攻击", target: "ataque" }]), "texto limpo não é complexo");
+  calls.length = 0;
+  await tr.toolTranslateTexts([], {
+    records: [{ table: "Dialog", id: "5", field: "content", source: "快用<color=#42CE00FF>嗜血印</color>吧。" }],
+    projectSlug: slug, sourceLang: "zh", pipelineMode: "2phase", generate, unload: async () => ({ ok: true }),
+    resume: false,
+  });
+  const complexPolish = calls.filter((c) => c.system === guide.POLISH_SYSTEM_PROMPT);
+  assert(complexPolish.length && complexPolish.every((c) => c.model === guide.COMPLEX_MODEL), JSON.stringify(complexPolish));
   calls.length = 0;
   await tr.toolTranslateTexts([], {
     records: [{ table: "UITable", id: "7", field: "ui_en", source: "开始游戏" }],

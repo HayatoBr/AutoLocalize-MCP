@@ -16,6 +16,8 @@ import {
   DRAFT_TEMPERATURE,
   DRAFT_SYSTEM_PROMPT,
   POLISH_MODEL,
+  COMPLEX_MODEL,
+  isComplexSource,
   POLISH_SYSTEM_PROMPT,
   POLISH_NUM_CTX,
   POLISH_TEMPERATURE,
@@ -728,6 +730,8 @@ async function repairPipelineItem(item, cfg) {
 async function runTwoPhasePipeline(records, pending, cfg) {
   const stats = { dialogShrunk: 0,
     draftCalls: 0, polishCalls: 0, windows: 0, retries: 0,
+    // Itens com tag/placeholder ou termo do glossário: polimento no modelo complexo.
+    complexRouted: 0,
     repairs: { attempted: 0, fixed: 0, failed: 0, segmentSplit: 0 },
     speakers: { extracted: 0, normalized: 0 },
     homophones: 0, cjkResidual: 0, structureFailed: 0, unload: null, seconds: 0,
@@ -746,6 +750,11 @@ async function runTwoPhasePipeline(records, pending, cfg) {
   const repairCfg = { ...cfg, stats };
   const progress = cfg.progress || null;
   dialogBudget(items, cfg.qaSlots);
+  // Roteamento do polimento: complexo (tag/placeholder/glossário) -> complexModel;
+  // limpo -> polishModel do task (gemma 12B no literário, qwen3-vl na UI).
+  const complexModel = cfg.complexModel || cfg.polishModel;
+  const complexItems = new Set(items.filter((it) => isComplexSource(it.bodyZh, cfg.entries)).map((it) => it.index));
+  stats.complexRouted = complexItems.size;
   progress?.setStage({
     stage: "Fase 1 — Rascunho fiel (ZH → PT)", activeModel: cfg.draftModel, total: items.length,
   });
@@ -804,9 +813,11 @@ async function runTwoPhasePipeline(records, pending, cfg) {
   let finalizedCount = 0;
   for (const window of planPolishWindows(items, cfg.windowSize)) {
     const glossary = selectGlossaryTerms(cfg.entries, window.map((w) => w.bodyZh).join(""), window.map((w) => w.bodyEn).join(" "));
+    // Uma janela mista usa o modelo complexo: a janela é do mesmo (tabela,id).
+    const windowModel = window.some((w) => complexItems.has(w.index)) ? complexModel : cfg.polishModel;
     let raw = "";
     try {
-      raw = await cfg.generate(buildPolishPrompt(window, glossary), cfg.polishModel, cfg.host, {
+      raw = await cfg.generate(buildPolishPrompt(window, glossary), windowModel, cfg.host, {
         temperature: cfg.polishTemperature, num_ctx: cfg.polishNumCtx, num_predict: 1400, system: POLISH_SYSTEM_PROMPT,
       });
       stats.polishCalls++;
@@ -821,7 +832,7 @@ async function runTwoPhasePipeline(records, pending, cfg) {
         try {
           const rawSolo = await cfg.generate(
             buildPolishPrompt([item], selectGlossaryTerms(cfg.entries, item.bodyZh, item.bodyEn)),
-            cfg.polishModel, cfg.host,
+            windowModel, cfg.host,
             { temperature: cfg.polishTemperature, num_ctx: cfg.polishNumCtx, num_predict: 600, system: POLISH_SYSTEM_PROMPT },
           );
           stats.polishCalls++;
@@ -833,6 +844,8 @@ async function runTwoPhasePipeline(records, pending, cfg) {
     const finalized = [];
     for (const item of window) {
       // Candidato válido = sem eco de prompt, sem CJK e com todos os tokens.
+      // Reparos da linha seguem o modelo da janela (roteado), não o do task.
+      const itemCfg = { ...repairCfg, polishModel: windowModel };
       let body = "";
       if (usableTranslationBody(item.polished, item, cfg.sourceLang)) {
         body = item.polished;
@@ -841,14 +854,14 @@ async function runTwoPhasePipeline(records, pending, cfg) {
         if (usableTranslationBody(item.draft, item, cfg.sourceLang)) {
           body = item.draft;
         } else {
-          const repaired = await repairPipelineItem(item, repairCfg);
+          const repaired = await repairPipelineItem(item, itemCfg);
           if (repaired && usableTranslationBody(repaired, item, cfg.sourceLang)) body = repaired;
         }
       }
       if (!body) stats.rejectedOut++;
       let finalText = finalizePipelineItem(item, body, cfg.entries);
-      const repairedGlossary = await applyGlossaryRepair(item, finalText, repairCfg, stats);
-      finalText = await enforceLineBudget(item, repairedGlossary, repairCfg, stats);
+      const repairedGlossary = await applyGlossaryRepair(item, finalText, itemCfg, stats);
+      finalText = await enforceLineBudget(item, repairedGlossary, itemCfg, stats);
       // Recalcula pós-reparo: o reparo de glossário/teto pode ter corrigido (ou
       // criado) CJK/estrutura; a telemetria tem de refletir o texto final.
       // Literal preservado (translate:false) pode conter CJK de propósito.
@@ -995,6 +1008,9 @@ export async function toolTranslateTexts(texts, opts = {}) {
     : opts.pipelineMode === "single" ? "single"
       : (customGenerate ? "single" : "2phase");
   const draftModel = opts.draftModel || CONFIG.translateDraftModel || DRAFT_MODEL;
+  // Roteamento do polimento: texto com tag/placeholder ou termo do glossário
+  // (complexo) vai para este modelo; o texto limpo segue o task (ui/literary).
+  const complexModel = opts.complexModel || CONFIG.translateComplexModel || COMPLEX_MODEL;
   // Roteamento: UI curta/controles usam o modelo único (qwen3-vl-8b);
   // diálogo, lore e itens pedem voz (gemma3 12B quantizado).
   const task = opts.task === "ui" || opts.task === "literary" ? opts.task : classifyTranslationTask(records);
@@ -1050,7 +1066,7 @@ export async function toolTranslateTexts(texts, opts = {}) {
     if (pending.length && pipelineMode === "2phase") {
       pipeline = await runTwoPhasePipeline(records, pending, {
         entries, sourceLang, langPack, host, generate, unload,
-        draftModel, polishModel, windowSize, polishNumCtx, polishTemperature,
+        draftModel, polishModel, complexModel, windowSize, polishNumCtx, polishTemperature,
         qaSlots: loadQaLimits(engineOf(ctx), ctx.slug).slots,
         progress,
         onProgress: (finalized) => {

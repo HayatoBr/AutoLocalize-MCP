@@ -77,6 +77,8 @@ export const CONFIG = {
   translateDraftModel: process.env.TRANSLATE_DRAFT_MODEL || "ali6parmak/hy-mt1.5:latest",
   // Fase 2 (polimento literário de diálogo/lore); descarrega a Fase 1 antes (8 GB de VRAM).
   translatePolishModel: process.env.TRANSLATE_POLISH_MODEL || "MHKetbi/Unsloth_gemma3-12b-it:q3_K_M",
+  // Polimento de texto com tag/placeholder ou termo do glossário (A/B 31/12/2026).
+  translateComplexModel: process.env.TRANSLATE_COMPLEX_MODEL || "qwen3:8b",
   ollamaHost: process.env.OLLAMA_HOST || "http://127.0.0.1:11434",
 
   // ---- Ferramentas externas opcionais ----

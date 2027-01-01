@@ -185,10 +185,12 @@ export const TOOL_DESCRIPTIONS = {
 
   translate_texts:
     "Quando usar: traduzir registros {table,id,field,source,pivot} em lotes (padrão 2 fases: rascunho hy-mt1.5 -> "
-    + "unload VRAM -> polimento roteado gemma3-12b/qwen3-vl-8b-gpu). Obrigatórios: records/texts e projectSlug "
+    + "unload VRAM -> polimento roteado: texto com tag/placeholder ou termo do glossário vai para qwen3:8b "
+    + "(complexModel); texto limpo segue o task, gemma3-12b no literário e qwen3-vl-8b-gpu na UI). "
+    + "Obrigatórios: records/texts e projectSlug "
     + "(abre HUD em projects/<slug>/logs/progress.json e grava 03_translated/tables/*.xml). Opcionais: sourceLang, "
     + "pivotLang, pipelineMode, task (ui|literary), tableFilter, ids, forceRetranslate, pairTables, writeTables, "
-    + "draftModel, polishModel, windowSize, polishNumCtx, polishTemperature, batchSize, resume. "
+    + "draftModel, polishModel, complexModel, windowSize, polishNumCtx, polishTemperature, batchSize, resume. "
     + "Armadilha: sem projectSlug não há HUD/continue.json; não use AUTOLOCALIZE_NO_HUD=1 fora de teste; "
     + "think:false é padrão; revisão é manual (agente) e a memória sozinha não chega ao jogo — vale o XML; "
     + "lotes Python diretos exigem Progress (scripts/progress_tracker.py) + continue.json + continuar_traducao.bat "

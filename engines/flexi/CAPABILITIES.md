@@ -49,7 +49,11 @@ Referência: **Wushu Chronicles 2** (Steam, `wlz2/01_client/res/*.package`, PCK0
 3. `build_glossary` (rascunho) + curadoria em `02_glossaries/glossary.json` (tom `wuxia`).
 4. Tradução em lote: `scripts/flexi-translate.py --slug <slug> --batch 16` (HUD/`progress.json`,
    retomada em `03_translated/flexi_translations.json`, glossário obrigatório com reparo,
-   `continuar_traducao.bat` → `continue_batch.py <slug>`).
+   `continuar_traducao.bat` → `continue_batch.py <slug>`). Roteamento: fila limpa com
+   `--model` (`ali6parmak/hy-mt1.5:latest`), complexa (tag/placeholder/glossário) com
+   `--complex-model` (`qwen3:8b`); numeral CJK (`十<br/>一` → `11`) e texto só de tags
+   (`<手动存档1>`) resolvem por regra; retry solo e, por último, `translate_segments`
+   (o texto entre as tags é traduzido sem passar as tags ao modelo).
 5. Build: `node scripts/flexi-build.mjs --project <slug> [--packages res_2.package]` →
    `06_build/packages/<pkg>` + `build_report.json` + `ui_widen_report.json` (não instala no jogo).
 6. Instalação/validação (com backup) e QA visual ficam para a etapa de release; o jogo não é
