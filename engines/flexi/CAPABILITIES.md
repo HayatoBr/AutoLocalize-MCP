@@ -43,6 +43,18 @@ Referência: **Wushu Chronicles 2** (Steam, `wlz2/01_client/res/*.package`, PCK0
   `06_build/ui_widen_report.json` (controle, largura antiga/nova ou `edit`).
 - Limitação: formas com `ClipChildren="true"` cortam se o filho crescer além do pai; por isso
   o clamp é a largura do pai − 4. Validar no jogo e ajustar `factor`/`overrides` por tela.
+- **Ajuste por medição (2º teste):** `scripts/flexi-font-metrics.py` gera
+  `engines/flexi/ui_font_metrics.json` (avanços em em/1000 de `sgktjw.ttf` e `fzcy_gbk.ttf`,
+  acento = letra base). O build lê as definições `<font name font_file height>` de
+  `res_font*.xml/.fonts` do pacote e, para controles com texto estático (valor já traduzido
+  no XML), mede o texto: alarga só até o necessário, com dois limites — área interna do
+  primeiro ancestral com largura ≥ 200 px (caixas decorativas pequenas não cortam) e o irmão
+  à direita na mesma linha (`Left` − 4). Se ainda não cabe, troca `Font` por uma variante
+  menor da mesma família (ex.: `font_normal_26` → `font_normal_22`) ou por uma entrada
+  sintética `<fonte>_fitNN` (0.85/0.75/0.65 do corpo, mesmo estilo) acrescentada ao
+  `res_font_new.fonts` do pacote. `AutoSize="true"` fica de fora (o motor dimensiona).
+  Textos preenchidos em runtime (descrições, valores de opção) continuam só com o fator e
+  `edits`; `edits` aceita qualquer prop, inclusive `Font`.
 
 ## 4. Pipeline (Wushu Chronicles 2)
 
@@ -68,6 +80,6 @@ Referência: **Wushu Chronicles 2** (Steam, `wlz2/01_client/res/*.package`, PCK0
 | texto sai com mojibake ou `?` | encoding do XML (`utf-8` declarado com bytes GBK é comum: `common_event_condition.xml`); `decodeText` decide por bytes inválidos UTF-8 e declaração |
 | arquivo GBK alterado corrompe acentos | o build converte o XML alterado para UTF-8 e troca `encoding="gbk"` na declaração |
 | texto traduzido não aparece | conferir `recordsApplied` no `build_report.json` e se o `source` do registro é igual ao valor traduzido (sem espaços nas pontas) |
-| caixa cortando PT-BR | aumentar `factor`/override em `05_review/ui_widen.json`, reconstruir e conferir `ui_widen_report.json` |
+| caixa cortando PT-BR | `factor`/override em `05_review/ui_widen.json`, reconstruir e conferir `ui_widen_report.json` (campos `font`/`needed`); textos de runtime pedem `edits` de `Font`/`Width` por controle |
 | pacote inválido no jogo | rodar `verifyPackage`/`probe` no arquivo de `06_build/packages` e comparar `md5` com `build_report.json` |
 | `W_LOCATE_ERRORS` do MCP | `detect_engine`/`locate_text_surfaces` não conhecem Flexi; usar este adapter |

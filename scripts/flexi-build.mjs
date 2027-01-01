@@ -18,7 +18,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import { pathToFileURL } from "node:url";
+import { pathToFileURL, fileURLToPath } from "node:url";
 import { parsePackage, readEntry, compressLike, buildPackage, verifyPackage, normName } from "./flexi-package.mjs";
 import { decodeText, applyOffsets, switchXmlDeclarationToUtf8 } from "./flexi-text.mjs";
 import { surfaceKind, relFileOf, gamePaths, extractRecordsFromFile } from "./flexi-extract.mjs";
@@ -48,8 +48,113 @@ function loadWidenConfig(projDir) {
 
 const TEXT_ENTITIES = new Set(["Label", "Button", "RadioButton", "CheckBox", "Edit", "RichText", "HyperLink", "Static", "Tab", "Text", "MultiTextBox"]);
 
+/** Tabela de avanços das fontes de UI (gerada por scripts/flexi-font-metrics.py). */
+const METRICS_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "engines", "flexi", "ui_font_metrics.json");
+let _fontMetrics = null;
+export function loadFontMetrics() {
+  if (_fontMetrics) return _fontMetrics;
+  try { _fontMetrics = JSON.parse(fs.readFileSync(METRICS_FILE, "utf8")); } catch { _fontMetrics = {}; }
+  return _fontMetrics;
+}
+
+/** Lê as definições `<font name font_file height>` de res_font*.xml/.fonts. */
+export function parseFontDefs(text, out = {}) {
+  const re = /<font\s+([^>]+?)\/?>/g;
+  let m;
+  while ((m = re.exec(text))) {
+    const attrs = {};
+    const aRe = /(\w+)="([^"]*)"/g;
+    let a;
+    while ((a = aRe.exec(m[1]))) attrs[a[1]] = a[2];
+    if (!attrs.name) continue;
+    const file = String(attrs.font_file || "").split(/[\\/]/).pop().toLowerCase();
+    out[attrs.name] = { file, height: Number(attrs.height) || 20, raw: m[1] };
+  }
+  return out;
+}
+
+function fontInfo(fontName, fonts = {}) {
+  const def = fonts[fontName];
+  if (def) return def;
+  const digits = String(fontName || "").match(/(\d+)/);
+  return { file: "sgktjw.ttf", height: digits ? Number(digits[1]) : 24 };
+}
+
+/** Largura estimada do texto em px (CJK = 1 em; acentos = letra base). */
+export function measureText(text, fontName, ctx = {}) {
+  const info = fontInfo(fontName, ctx.fonts);
+  const metrics = ctx.metrics || loadFontMetrics();
+  const key = Object.keys(metrics).find((k) => info.file.startsWith(k)) || "sgktjw";
+  const adv = (metrics[key] || {}).adv || {};
+  let units = 0;
+  for (const ch of String(text || "")) {
+    const cp = ch.codePointAt(0);
+    if (cp < 32) continue;
+    if (cp >= 0x2e80) { units += 1000; continue; }
+    let a = adv[String(cp)];
+    if (a === undefined) {
+      const base = ch.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+      a = adv[String(base.codePointAt(0))];
+    }
+    units += a === undefined ? 520 : a;
+  }
+  return (units * info.height) / 1000;
+}
+
+function lineHeight(fontName, ctx = {}) {
+  return fontInfo(fontName, ctx.fonts).height * 1.35;
+}
+
+/** Conta linhas do texto quebrado por palavra na largura dada. */
+export function wrapLines(text, maxWidth, fontName, ctx = {}) {
+  const lines = [];
+  for (const para of String(text || "").split(/\r?\n|<br\s*\/?>/i)) {
+    const words = para.split(/\s+/).filter(Boolean);
+    if (!words.length) { lines.push(""); continue; }
+    let cur = "";
+    for (const w of words) {
+      const cand = cur ? `${cur} ${w}` : w;
+      if (cur && measureText(cand, fontName, ctx) > maxWidth) { lines.push(cur); cur = w; } else cur = cand;
+    }
+    if (cur) lines.push(cur);
+  }
+  return lines;
+}
+
+/** Fontes menores da mesma família + versões sintéticas (mesmo arquivo, corpo menor). */
+export function fontVariants(fontName, fonts = {}, ctx = {}) {
+  const out = [];
+  const seen = new Set();
+  const push = (name, height) => { if (seen.has(name) || height >= fontInfo(fontName, fonts).height) return; seen.add(name); out.push({ name, height }); };
+  const m = String(fontName || "").match(/^(.*?)(\d+)(_?.*)$/);
+  if (m) {
+    const [, prefix, , suffix] = m;
+    for (const [name, def] of Object.entries(fonts)) {
+      const v = name.match(/^(.*?)(\d+)(_?.*)$/);
+      if (!v || v[1] !== prefix || v[3] !== suffix) continue;
+      push(name, def.height);
+    }
+  }
+  // Sem variante na família: cria entradas `_fitNN` no res_font_new.fonts (mesmo estilo).
+  const base = fonts[fontName];
+  if (Array.isArray(ctx.newFontDefs) && ctx.fontDefs && base) {
+    for (const scale of [0.85, 0.75, 0.65]) {
+      const h = Math.max(12, Math.round(base.height * scale));
+      const name = `${fontName}_fit${h}`;
+      if (!fonts[name]) {
+        const raw = String(base.raw || "").replace(/name="[^"]*"/, `name="${name}"`).replace(/height="[^"]*"/, `height="${h}"`);
+        fonts[name] = { file: base.file, height: h, raw, synthetic: true };
+        ctx.newFontDefs.push(raw);
+      }
+      push(name, h);
+    }
+  }
+  out.sort((a, b) => b.height - a.height);
+  return out;
+}
+
 /** Calcula e aplica o alargamento das caixas de texto de um XML de skin. */
-export function widenSkinXml(text, cfg = {}, fileName = "") {
+export function widenSkinXml(text, cfg = {}, fileName = "", ctx = {}) {
   const factor = Number(cfg.factor) > 0 ? Number(cfg.factor) : 1.35;
   const minWidth = Number(cfg.minWidth) >= 0 ? Number(cfg.minWidth) : 36;
   const entities = new Set((cfg.entities || []).map((e) => String(e).toLowerCase()));
@@ -120,46 +225,99 @@ export function widenSkinXml(text, cfg = {}, fileName = "") {
     const oldW = Number(props.Width.value);
     if (!Number.isFinite(oldW) || oldW <= 0) continue;
     if (oldW < minWidth) continue;
+    if (props.AutoSize && /^true$/i.test(props.AutoSize.value)) continue;
     let f = factor;
     for (const [pat, val] of Object.entries(overrides)) {
       try { if (new RegExp(pat, "i").test(`${ctrl.name}|${ctrl.entity}`)) f = Number(val) || factor; } catch { /* ignora */ }
     }
-    const delta = Math.round(oldW * (f - 1));
-    if (delta <= 0) continue;
-    let newW = oldW + delta;
-    // Limite: largura do primeiro ancestral que comporta o controle (contêineres
-    // como GroupBox às vezes têm Width menor que o filho e não cortam o texto).
-    let bound = 0;
+    // Texto conhecido: estático no XML, resolvido pelo mapa de traduções.
+    const rawText = props.Text ? props.Text.value : (props.HtmlText ? props.HtmlText.value : "");
+    const staticText = rawText && !/^@/.test(rawText) ? rawText : "";
+    const knownText = staticText ? (ctx.translations && ctx.translations.get(staticText)) || staticText : "";
+    const isMulti = entLower === "multitextbox" || entLower === "richtext" || entLower === "textbox";
+    const left = props.Left ? Number(props.Left.value) || 0 : 0;
+    // Limites: área interna do pai e o irmão à direita na mesma linha.
+    let limit = Infinity;
     for (let anc = ctrl.parent; anc; anc = anc.parent) {
       const aw = widthOf(anc);
-      if (aw >= oldW) { bound = aw; break; }
+      const b = aw - left - 4;
+      // caixas decorativas pequenas (slots, ícones) não cortam o texto: ignora
+      if (aw > 0 && aw >= 200 && b >= oldW) { limit = Math.min(limit, b); break; }
     }
-    if (bound > 0 && newW > bound - 4) newW = Math.max(oldW, Math.round(bound - 4));
+    const ourTop = props.Top ? Number(props.Top.value) : 0;
+    const ourH = props.Height ? Number(props.Height.value) : 0;
+    for (const sib of controls) {
+      if (sib === ctrl || sib.parent !== ctrl.parent || !sib.prop) continue;
+      const sp = sib.prop;
+      if (!sp.Left || !sp.Width) continue;
+      const sLeft = Number(sp.Left.value);
+      if (!Number.isFinite(sLeft) || sLeft < left + oldW - 2) continue;
+      const sTop = sp.Top ? Number(sp.Top.value) : 0;
+      const sH = sp.Height ? Number(sp.Height.value) : 0;
+      if (ourH > 0 && sH > 0 && (sTop + sH <= ourTop || sTop >= ourTop + ourH)) continue;
+      limit = Math.min(limit, sLeft - left - 4);
+    }
+    let newW;
+    let need = 0;
+    if (knownText && !isMulti) {
+      need = Math.ceil(measureText(knownText, props.Font ? props.Font.value : "", ctx) + 8);
+      newW = need > oldW ? Math.min(need, limit === Infinity ? need : limit) : oldW;
+    } else {
+      newW = Math.round(oldW * f);
+      if (limit !== Infinity) newW = Math.min(newW, limit);
+      newW = Math.max(oldW, Math.round(newW));
+    }
+    if (!Number.isFinite(newW) || newW <= oldW) {
+      newW = oldW;
+    }
+    let fontTo = null;
+    if (knownText && props.Font && props.Font.value) {
+      const curFont = props.Font.value;
+      if (!isMulti) {
+        const nd = Math.ceil(measureText(knownText, curFont, ctx) + 8);
+        if (nd > newW) {
+          const v = fontVariants(curFont, ctx.fonts || {}, ctx).find((x) => Math.ceil(measureText(knownText, x.name, ctx) + 8) <= newW);
+          if (v) fontTo = v.name;
+        }
+      } else {
+        const boxH = props.Height ? Number(props.Height.value) : 0;
+        if (boxH > 0) {
+          const fits = (nm) => wrapLines(knownText, Math.max(20, newW - 8), nm, ctx).length * lineHeight(nm, ctx) <= boxH;
+          if (!fits(curFont)) {
+            const v = fontVariants(curFont, ctx.fonts || {}, ctx).find((x) => fits(x.name));
+            if (v) fontTo = v.name;
+          }
+        }
+      }
+    }
     const realDelta = newW - oldW;
-    if (realDelta <= 0) continue;
+    if (realDelta <= 0 && !fontTo) continue;
+    if (fontTo) edits.push({ ...props.Font, value: fontTo });
     const anchor = props.HAnchor ? props.HAnchor.value.toLowerCase() : "";
     const minA = props.HAnchorMin ? Number(props.HAnchorMin.value) : null;
     const maxA = props.HAnchorMax ? Number(props.HAnchorMax.value) : null;
     const centered = anchor.includes("center") || (minA === 0.5 && maxA === 0.5);
     const rightAnchored = anchor.includes("right");
-    edits.push({ ...props.Width, value: String(newW) });
-    // MultiTextBox: ViewRect="l,t,w,h" define a área visível; acompanha a nova largura
-    if (props.ViewRect) {
-      const vr = props.ViewRect.value.split(",").map((s) => Number(s.trim()));
-      if (vr.length >= 4 && vr.every((n) => Number.isFinite(n)) && vr[2] !== newW) {
-        edits.push({ ...props.ViewRect, value: `${vr[0]},${vr[1]},${newW},${vr[3]}` });
+    if (realDelta > 0) {
+      edits.push({ ...props.Width, value: String(newW) });
+      // MultiTextBox: ViewRect="l,t,w,h" define a área visível; acompanha a nova largura
+      if (props.ViewRect) {
+        const vr = props.ViewRect.value.split(",").map((s) => Number(s.trim()));
+        if (vr.length >= 4 && vr.every((n) => Number.isFinite(n)) && vr[2] !== newW) {
+          edits.push({ ...props.ViewRect, value: `${vr[0]},${vr[1]},${newW},${vr[3]}` });
+        }
+      }
+      if (centered) {
+        const half = Math.round(realDelta / 2);
+        if (props.Left) edits.push({ ...props.Left, value: String(Number(props.Left.value) - half) });
+        if (props.Right) edits.push({ ...props.Right, value: String(Number(props.Right.value) - half) });
+      } else if (rightAnchored) {
+        if (props.Left) edits.push({ ...props.Left, value: String(Number(props.Left.value) - realDelta) });
+      } else if (props.Right) {
+        edits.push({ ...props.Right, value: String(Number(props.Right.value) - realDelta) });
       }
     }
-    if (centered) {
-      const half = Math.round(realDelta / 2);
-      if (props.Left) edits.push({ ...props.Left, value: String(Number(props.Left.value) - half) });
-      if (props.Right) edits.push({ ...props.Right, value: String(Number(props.Right.value) - half) });
-    } else if (rightAnchored) {
-      if (props.Left) edits.push({ ...props.Left, value: String(Number(props.Left.value) - realDelta) });
-    } else if (props.Right) {
-      edits.push({ ...props.Right, value: String(Number(props.Right.value) - realDelta) });
-    }
-    changes.push({ control: ctrl.name, entity: ctrl.entity, oldWidth: oldW, newWidth: newW, factor: f, hasText });
+    changes.push({ control: ctrl.name, entity: ctrl.entity, oldWidth: oldW, newWidth: newW, factor: f, hasText, ...(fontTo ? { font: fontTo, needed: need } : {}) });
   }
   // Ajustes explícitos por tela (05_review/ui_widen.json -> edits), aplicados depois
   // do alargamento: { file: "regex", name: "regex", prop: "Left", value: "40" }.
@@ -210,13 +368,22 @@ export function buildProject({ projectSlug, packages = [], widenUI = true, dryRu
     if (wanted.size && !wanted.has(pkgFile)) continue;
     const srcPath = path.join(res, pkgFile);
     const parsed = parsePackage(srcPath);
+    const widenCtx = { fonts: {}, fontDefs: null, newFontDefs: [], metrics: loadFontMetrics(), translations };
+    widenCtx.fontDefs = widenCtx.fonts;
+    for (const e of parsed.entries) {
+      const fn = relFileOf(e.name);
+      if (!/(^|\/)res_font[^/]*[.](xml|fonts)$/i.test(fn)) continue;
+      try { parseFontDefs(decodeText(readEntry(srcPath, e)).text, widenCtx.fonts); } catch { /* ignora */ }
+    }
     const payloads = [];
     let changedFiles = 0;
     let applied = 0;
     let widened = 0;
+    let fontDefsIdx = -1;
     for (let entryIdx = 0; entryIdx < parsed.entries.length; entryIdx++) {
       const entry = parsed.entries[entryIdx];
       const relFile = relFileOf(entry.name);
+      if (/res_font_new[.]fonts$/i.test(relFile)) { fontDefsIdx = entryIdx; payloads.push(null); continue; }
       const kind = surfaceKind(relFile);
       const isSkin = /^res\/skin\/.*\.xml$/i.test(relFile);
       if (!kind && !isSkin) {
@@ -247,7 +414,7 @@ export function buildProject({ projectSlug, packages = [], widenUI = true, dryRu
         }
       }
       if (isSkin && widenCfg.enabled) {
-        const w = widenSkinXml(text, widenCfg, relFile);
+        const w = widenSkinXml(text, widenCfg, relFile, widenCtx);
         if (w.changes.length) {
           text = w.text;
           fileWidened = w.changes.length;
@@ -271,6 +438,21 @@ export function buildProject({ projectSlug, packages = [], widenUI = true, dryRu
       changedFiles++;
       applied += fileApplied;
       widened += fileWidened;
+    }
+    // Fontes sintéticas (corpo menor) pedidas pelo alargamento: entram no res_font_new.fonts.
+    if (fontDefsIdx >= 0 && widenCtx.newFontDefs.length) {
+      const entry = parsed.entries[fontDefsIdx];
+      try {
+        const raw = readEntry(srcPath, entry);
+        const dec = decodeText(raw);
+        let txt = dec.text;
+        const add = widenCtx.newFontDefs.map((r) => `\t<font ${r}/>`).join("\n");
+        txt = /<\/fonts>/i.test(txt) ? txt.replace(/<\/fonts>/i, `${add}\n</fonts>`) : `${txt}\n${add}`;
+        const outBuf = Buffer.concat([dec.bom ? Buffer.from([0xef, 0xbb, 0xbf]) : Buffer.alloc(0), Buffer.from(txt, dec.encoding === "utf-8" ? "utf8" : "utf8")]);
+        parsed.entries[fontDefsIdx].dsize = outBuf.length;
+        payloads[fontDefsIdx] = compressLike(entry, outBuf);
+        changedFiles++;
+      } catch (e) { report.warnings.push({ file: "res_font_new.fonts", error: e.message }); }
     }
     if (!changedFiles) { report.packages.push({ file: pkgFile, changed: false }); continue; }
     const finalPayloads = payloads.map((p, i) => {
