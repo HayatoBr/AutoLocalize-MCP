@@ -385,7 +385,8 @@ export function buildProject({ projectSlug, packages = [], widenUI = true, dryRu
       const relFile = relFileOf(entry.name);
       if (/res_font_new[.]fonts$/i.test(relFile)) { fontDefsIdx = entryIdx; payloads.push(null); continue; }
       const kind = surfaceKind(relFile);
-      const isSkin = /^res\/skin\/.*\.xml$/i.test(relFile);
+      // skins XML + as duas dicas de item (.ui) do form_equip, que também são XML de skin
+      const isSkin = /^res\/skin\/(?:.*\.xml|form_equip\/itemtips_[^/]*\.ui)$/i.test(relFile);
       if (!kind && !isSkin) {
         payloads.push(null); // copiado depois do arquivo original
         continue;

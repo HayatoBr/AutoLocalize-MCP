@@ -33,7 +33,8 @@ Referência: **Wushu Chronicles 2** (Steam, `wlz2/01_client/res/*.package`, PCK0
 - A UI do Flexi define geometria em XML de skin:
   `<control name="lbl_x" entity="Label"><prop Width="655" Height="252" Left="46" .../></control>`.
 - `scripts/flexi-build.mjs` alarga os controles de texto (`Label/Button/Edit/...` ou `prop`
-  com `Text`/`HtmlText`) em `res/skin/**.xml`: `Width *= factor` (padrão **1.35**), limitado
+  com `Text`/`HtmlText`) em `res/skin/**.xml` e nas duas dicas de item em XML de skin
+  (`res/skin/form_equip/itemtips_*.ui`): `Width *= factor` (padrão **1.35**), limitado
   à largura do controle pai; centralizado (`HAnchor=Center` ou `0.5/0.5`): `Left -= Δ/2` e
   `Right -= Δ/2`; alinhado à direita: `Left -= Δ`; à esquerda: `Right -= Δ`.
 - `MultiTextBox` também é alargado; se o controle tem `ViewRect="l,t,w,h"` o `w` acompanha
