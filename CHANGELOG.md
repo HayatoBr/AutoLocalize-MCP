@@ -6,6 +6,13 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**Pós-v0.40.0 (revisão do lote PT-BR do Wushu Chronicles 2, correções e instalação no jogo para o 1º teste; 31 tools, 136 testes — 01/01/2027):**
+o usuário pediu revisão do texto traduzido e aplicação no jogo para o primeiro teste.
+
+- **Revisão:** amostra estratificada + varredura dos 17.856 itens achou 728 traduções com nome duplicado (`Seita Seita Lótus Branco`, `Cidade Cidade Wushuang`, `Forte do Forte do Dragão e do Tigre`) causadas por `normalize_aliases`, que substituía o alias dentro do próprio alvo; 45 itens ruins (36 com marca `⟧`, 4 com prefixo `1] `, 3 em loop, 3 vazamentos do prompt, 1 em inglês) e nomes curtos errados (`镖`→`Espada`, `镖头`→`Cabeçalho`, `百战奇谋`, `通神散`, `人迎`, `狷`, `传闻道具` variando entre `Rumor de Item`/`Rumores de itens`). Reparo determinístico de 728 itens, 60 re-traduzidos com o lote (57 ok, 3 vazios resolvidos à mão) e 22 escritos à mão. Auditoria final: 0 CJK fora de placeholder, 0 vazio, 0 marca/loop/prompt/inglês.
+- **Script (`scripts/flexi-translate.py`):** `normalize_aliases` não substitui o alias quando o alvo já está no texto (e ignora alias maior que o alvo); `valid` rejeita `⟦`/`⟧` soltos, vazamento do prompt, prefixo `N] ` e loop de n-grama que o original não repete; `clean_line` remove `^\d+\] `; `_loop_grams` ignora tags.
+- **Build e instalação:** `06_build/packages/res_2.package` 278.639.486 B md5 `a83b571ff48ebbf1bc1af04dffa17256`, 272 arquivos, 27.296 registros, 5.678 controles alargados em 179 XML, `verifyPackage` 7.815/7.815, 0 CJK em `interface.idres`. Original guardado em `06_build/_backup_jogo_original/res_2.package` (md5 `c7cc11a0a2c2b8dd1cbcd15f1f4de490`) e pacote copiado para `wlz2/01_client/res/res_2.package` (md5 igual, `probe` 7.815 entradas v16). `npm test` 136/136. Jogo não foi aberto nesta rodada.
+
 **Pós-v0.40.0 (lote PT-BR do Wushu Chronicles 2 concluído + roteamento por complexidade no `translate_texts`; 31 tools, 136 testes — 01/01/2027):**
 o usuário pediu para conferir o texto e o processo do lote e, se aprovado, aplicar o roteamento testado na tool de tradução.
 

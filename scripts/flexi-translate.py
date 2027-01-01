@@ -157,8 +157,12 @@ def normalize_aliases(pt_text, src, glossary):
     for e in glossary:
         if e["source"] not in src:
             continue
+        # Se o alvo completo ja esta no texto, nao substitui alias nenhum: o
+        # alias e' um pedaco do proprio alvo e a troca gerava "Seita Seita ...".
+        if fold(e["target"]) in fold(out):
+            continue
         for a in e["aliases"]:
-            if len(a) < 4:
+            if len(a) < 4 or len(a) >= len(e["target"]):
                 continue
             out = re.sub(r"\b" + re.escape(a) + r"\b", e["target"], out, flags=re.IGNORECASE)
     return out
@@ -168,6 +172,7 @@ def clean_line(s):
     s = str(s or "").strip()
     s = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", s).strip()
     s = re.sub(r"^\[\d+\]\s*", "", s).strip()
+    s = re.sub(r"^\d+\]\s*", "", s).strip()
     s = re.sub(r"^\d+\s*[|).:\-]\s*", "", s).strip()
     s = s.strip('"').strip("'").strip()
     s = re.sub(r"\s*/?no_think\s*$", "", s, flags=re.IGNORECASE).strip()
@@ -192,10 +197,49 @@ def parse_numbered(raw, expected):
     return out
 
 
+PROMPT_LEAK_RE = re.compile(
+    r"Traduza o SENTIDO|palavra por palavra|evite calques|SENTIDO para um jogador", re.IGNORECASE)
+
+
+def _loop_grams(text):
+    words = re.findall(r"[0-9A-Za-zÀ-ÿ]+", re.sub(r"<[^<>]*>|\{[^{}]*\}", " ", text))
+    hits = set()
+    for size in range(1, 7):
+        for i in range(len(words) - size * 3):
+            gram = tuple(w.lower() for w in words[i:i + size])
+            k = 1
+            j = i + size
+            while j + size <= len(words) and tuple(w.lower() for w in words[j:j + size]) == gram:
+                k += 1
+                j += size
+            if k >= 4:
+                hits.add(gram)
+    return hits
+
+
+def _src_has_repeat(src):
+    """O original repete um trecho 3+ vezes seguidas (ex.: aviso de BUG repetido)."""
+    s = re.sub(r"<[^<>]*>|\{[^{}]*\}|\s+", "", src).lower()
+    for size in range(1, min(41, len(s) // 3 + 1)):
+        for i in range(0, len(s) - size * 3 + 1):
+            unit = s[i:i + size]
+            if s[i:i + size * 3] == unit * 3:
+                return True
+    return False
+
+
 def valid(pt_text, src, tokens):
     if not pt_text:
         return False
-    if re.search(r"⟦\d+⟧", pt_text):
+    # Marca de protecao quebrada (`⟧3⟧`, `⟧` solto) ou vazamento do prompt.
+    if "⟦" in pt_text or "⟧" in pt_text:
+        return False
+    if PROMPT_LEAK_RE.search(pt_text):
+        return False
+    if re.match(r"^\s*\d+\]\s", pt_text):
+        return False
+    # Repeticao em loop que o original nao tem (modelo travou numa palavra).
+    if _loop_grams(pt_text) and not _src_has_repeat(src):
         return False
     # CJK dentro de um placeholder protegido (`{@0:唐门高手}`) e' legitimo.
     visible = pt_text
