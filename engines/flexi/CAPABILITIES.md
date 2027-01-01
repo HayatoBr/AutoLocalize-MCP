@@ -32,16 +32,18 @@ Referência: **Wushu Chronicles 2** (Steam, `wlz2/01_client/res/*.package`, PCK0
 
 - A UI do Flexi define geometria em XML de skin:
   `<control name="lbl_x" entity="Label"><prop Width="655" Height="252" Left="46" .../></control>`.
-- `scripts/flexi-build.mjs` alarga só controles com `Text`/`HtmlText` no XML (controles
-  só de imagem/ícone/botão-imagem e fundos ficam com a geometria original; antes o fator
-  136→184 nos ícones do Golpes e 1920→2592 no `Background`) em `res/skin/**.xml` e nas duas dicas de item em XML de skin
+- `scripts/flexi-build.mjs` NÃO alarga controles só de imagem/fundo (com `BackImage/NormalImage/...`,
+  entity `Button`, ou nome com `item/icon/img/image/pic/picture/cover/background/bg/btn/button/effect/ani/frame`):
+  antes o fator levava ícones do Golpes 136→184 e `Background` 1920→2592. Textos de runtime sem
+  placeholder (descrições, valores) continuam a receber o fator. Controles em `res/skin/**.xml` e nas duas dicas de item em XML de skin
   (`res/skin/form_equip/itemtips_*.ui`): `Width *= factor` (padrão **1.35**), limitado
   à largura do controle pai; centralizado (`HAnchor=Center` ou `0.5/0.5`): `Left -= Δ/2` e
   `Right -= Δ/2`; alinhado à direita: `Left -= Δ`; à esquerda: `Right -= Δ`.
 - `MultiTextBox` também é alargado; se o controle tem `ViewRect="l,t,w,h"` o `w` acompanha
   o novo `Width`. Ajuste fino em `projects/<slug>/05_review/ui_widen.json` (`factor`,
   `minWidth`, `skipNameRe`, `overrides: {"regex": 1.25}` e `edits: [{file, name, prop,
-  value}]` aplicado depois do fator; `name` casa com nome OU entity). Relatório em
+  value}]` aplicado depois do fator; `name` casa com nome OU entity; um edit explícito
+  substitui o edit automático da mesma prop). Relatório em
   `06_build/ui_widen_report.json` (controle, largura antiga/nova ou `edit`).
 - Limitação: formas com `ClipChildren="true"` cortam se o filho crescer além do pai; por isso
   o clamp é a largura do pai − 4. Validar no jogo e ajustar `factor`/`overrides` por tela.
@@ -57,6 +59,11 @@ Referência: **Wushu Chronicles 2** (Steam, `wlz2/01_client/res/*.package`, PCK0
   `res_font_new.fonts` do pacote. `AutoSize="true"` fica de fora (o motor dimensiona).
   Textos preenchidos em runtime (descrições, valores de opção) continuam só com o fator e
   `edits`; `edits` aceita qualquer prop, inclusive `Font`.
+- **Imagens de botão (RadioButton):** o motor desenha `NormalImage/FocusImage/CheckedImage` no
+  tamanho nativo do PNG (o `Width` do controle não estica a imagem). Para uma tarja maior (lista de
+  meridianos `gui/jinmai/btn_anniu_1/2/3.png`) é preciso refazer o PNG mais largo (canvas 250x38,
+  conteúdo esticado à direita) e inyectar em `res_2_1.package` com `scripts/flexi-font-build.mjs`;
+  o `Width` do controle acompanha para o texto caber.
 
 ## 4. Pipeline (Wushu Chronicles 2)
 

@@ -47,6 +47,7 @@ function loadWidenConfig(projDir) {
 }
 
 const TEXT_ENTITIES = new Set(["Label", "Button", "RadioButton", "CheckBox", "Edit", "RichText", "HyperLink", "Static", "Tab", "Text", "MultiTextBox"]);
+const IMAGE_PROPS = ["BackImage", "NormalImage", "HoverImage", "PressImage", "DownImage", "FocusImage", "DisableImage", "CheckedImage", "UncheckedImage", "PushImage"];
 
 /** Tabela de avanços das fontes de UI (gerada por scripts/flexi-font-metrics.py). */
 const METRICS_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "engines", "flexi", "ui_font_metrics.json");
@@ -219,12 +220,15 @@ export function widenSkinXml(text, cfg = {}, fileName = "", ctx = {}) {
     const entLower = String(ctrl.entity || "").toLowerCase();
     if (skipEntities.has(entLower)) continue;
     const hasText = Boolean(props.Text || props.HtmlText);
-    // Sem texto no XML não há largura a medir: alargar às cegas aumentava ícones,
-    // botões-imagem e fundos (ex.: Golpes: ícones 136->184, Background 1920->2592).
-    // Ajustes de layout desses controles vão em 05_review/ui_widen.json (edits).
-    if (!hasText) continue;
     const entOk = entities.has(entLower);
-    if (!entOk && !hasText) continue;
+    // Controles só de imagem (ícones, botões-imagem, fundos) não têm texto para
+    // acomodar: alargá-los aumenta o desenho (ex.: Golpes: ícones 136->184,
+    // Background 1920->2592). Textos de runtime sem placeholder continuam a
+    // receber o fator (descrições, valores), salvo esses nomes de imagem.
+    const hasImage = IMAGE_PROPS.some((k) => Boolean(props[k]));
+    const iconName = /(^|_)(item|icon|img|image|pic|picture|cover|background|bg|btn|button|effect|ani|frame)(_|$|\d)/i.test(nameLower);
+    if (!hasText && (hasImage || entLower === "button" || iconName)) continue;
+    if (!hasText && !entOk) continue;
     if (nameLower && skipRe.test(nameLower) && !hasText) continue;
     const oldW = Number(props.Width.value);
     if (!Number.isFinite(oldW) || oldW <= 0) continue;
@@ -335,13 +339,19 @@ export function widenSkinXml(text, cfg = {}, fileName = "", ctx = {}) {
       const p = ctrl.prop[ed.prop];
       if (!p) continue;
       if (p.value === String(ed.value)) continue;
-      edits.push({ start: p.start, end: p.end, value: String(ed.value) });
+      edits.push({ start: p.start, end: p.end, value: String(ed.value), explicit: true });
       changes.push({ control: ctrl.name, entity: ctrl.entity, edit: `${ed.prop}=${ed.value}`, hasText: Boolean(ctrl.prop.Text || ctrl.prop.HtmlText) });
     }
   }
-  edits.sort((a, b) => b.start - a.start);
+  // Um edit explícito substitui o edit automático da mesma prop (senão as duas
+  // trocas usariam offsets do texto original e corromperiam o valor).
+  const exRanges = edits.filter((e) => e.explicit);
+  const finalEdits = exRanges.length
+    ? edits.filter((e) => e.explicit || !exRanges.some((x) => x.start < e.end && e.start < x.end))
+    : edits;
+  finalEdits.sort((a, b) => b.start - a.start);
   let out = text;
-  for (const e of edits) out = out.slice(0, e.start) + e.value + out.slice(e.end);
+  for (const e of finalEdits) out = out.slice(0, e.start) + e.value + out.slice(e.end);
   return { text: out, changes };
 }
 

@@ -6,6 +6,14 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**Pós-v0.40.0 (Menu Meridianos: tarja dos botões maior; build preserva textos de runtime; 31 tools, 136 testes — 01/01/2027):**
+o usuário mostrou a lista de meridianos com os nomes PT-BR passando da tarja e pediu para avaliar aumentá-la.
+
+- **Tarja dos meridianos (`res_2_1.package`):** o motor desenha `NormalImage/FocusImage/CheckedImage` do `RadioButton` no tamanho nativo da imagem (167x38; a tarja escura pintada cobre só 106 px), então alargar o controle no XML não aumentava a tarja. `gui/jinmai/btn_anniu_1/2/3.png` refeitos (canvas 250x38, tarja esticada à direita: branca 0..249, foco 17..242, normal 30..228), mantendo o início à esquerda e o mesmo traço. `06_build/packages/res_2_1.package` 779.044.988 B, md5 `49a403de394b08d7b3b954b9e0cd48f7`, 15 PNG (12 do menu + 3 dos meridianos), `verifyPackage` 6.398/6.398.
+- **Controles (`05_review/ui_widen.json`):** `RadioButton_mai_1..7` com `Width=250` nas 3 formas (`form_jingmai.xml`, `form_stage_main/form_jingmai/form_jingmai.xml`, `form_stage_main/form_well/form_jingmai.xml`); `Left` mantido (o texto fica no mesmo ponto).
+- **Build (`scripts/flexi-build.mjs`):** o alargamento deixa de fora só controles de imagem (com `BackImage/NormalImage/...`, entity `Button` ou nomes `item/icon/img/button/background/bg/...`); textos de runtime sem placeholder continuam a receber o fator (ex.: `mltbox_detail` 520→576). Um `edit` explícito agora substitui o edit automático da mesma prop (antes os dois usavam os offsets do texto original e podiam corromper o valor).
+- **Build e instalação:** `res_2.package` 278.643.817 B, md5 `d93f5674c3b68236232737103387441a`, 246 arquivos, 27.296 registros, 2.815 alterações, `verifyPackage` 7.815/7.815, 0 CJK em `interface.idres`; XML conferido (Golpes: ícones 136/178, `Background` 1920, `mltbox_detail` 576×236, `lbl_name` 20/620/18; meridianos `RadioButton_mai_*` Width 250). `res_2_1` e `res_2` instalados em `wlz2/01_client/res/` (md5 iguais ao build). `npm test` 136/136. Jogo não foi aberto.
+
 **Pós-v0.40.0 (Menu de Golpes: glifos ausentes nas fontes, ícones, nome e descrições; 31 tools, 136 testes — 01/01/2027):**
 o usuário apontou, no Menu de Golpes, ícones aumentados, nomes de habilidade em coluna vertical fora da tarja, palavras cortadas nas descrições e textos com estouro.
 
