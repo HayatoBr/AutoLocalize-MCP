@@ -6,6 +6,15 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**Pós-v0.40.0 (Menu de Golpes: glifos ausentes nas fontes, ícones, nome e descrições; 31 tools, 136 testes — 01/01/2027):**
+o usuário apontou, no Menu de Golpes, ícones aumentados, nomes de habilidade em coluna vertical fora da tarja, palavras cortadas nas descrições e textos com estouro.
+
+- **Causa do texto vertical (fontes):** o patch de acentos (`scripts/flexi-font-patch.py`) só injetava caracteres com decomposição NFD; `–` (U+2013, 294 traduções), `º` (71), `ª` (15) e `ạ` (6) não existiam no `SGktjw.ttf` -> o motor desenhava glifos errados empilhados em coluna (nomes `… – …` do Golpes) e estouros. O script agora também copia `ª º – — aspas …` do doador `wrya.ttf` com escala uniforme (`upm` destino/doador) e avanço proporcional; `ạ` (vietnamita) virou `a` nas traduções. `06_build/packages/res_1.package` 847.453.119 B, md5 `aa2b65b5be7c0aebc04d47caed3f9082`, `verifyPackage` 5.872/5.872.
+- **Ícones (`scripts/flexi-build.mjs`):** o alargamento automático pegava todo controle de entidade de texto mesmo sem `Text/HtmlText`: ícones do Golpes 136→184, `groupbox_skill_itemF` 178→240, `Background` 1920→2592. Agora só controles com `Text`/`HtmlText` entram no alargamento/medição; ajustes de controles de runtime continuam em `edits`. `res_2.package` 278.643.023 B, md5 `26f930dfef794313494147f2d0c70d0b`, 236 arquivos, 27.296 registros, 2.181 alterações, `verifyPackage` 7.815/7.815, 0 CJK em `interface.idres`.
+- **Nome da habilidade (`form_skill_new.xml`):** `lbl_name` em `font_normal_18`, `Left=20`, `Width=620`; 9 nomes acima de ~600 px encurtados (`model:"manual"`). "Tipo de habilidade"/"Modo de liberação" em `font_normal_20` e a tradução `长按鼠标左键` encurtada para "Segure o Botão Esquerdo do Mouse".
+- **Descrições:** 330 textos de `skill.idres` (`desc_*` e `*_Details` das 4 armas) receberam `<br>` em fim de palavra medido no `SGktjw` corrigido (576 px; 1ª linha de `desc_*` desconta o prefixo "Descrição da habilidade: "); `mltbox_detail` 18 px/236 px, `mltbox_Desc` 18 px/180 px (`ViewRect` acompanha), linhas de tipo/liberação/dano e desbloqueio reposicionadas.
+- **Instalação:** `res_1` e `res_2` novos copiados para `wlz2/01_client/res/` (md5 iguais ao build). `npm test` 136/136. Jogo não foi aberto.
+
 **Pós-v0.40.0 (correções de estouro de texto a partir do vídeo do 2º teste do Wushu Chronicles 2; 31 tools, 136 testes — 01/01/2027):**
 o usuário gravou o 2º teste (290 s) e pediu para focar nos estouros de texto da UI e depois traduzir as texturas de menu em chinês.
 

@@ -37,6 +37,9 @@ DONOR = "wrya.ttf"
 
 EXTRA = {0x00AA, 0x00BA, 0x00B0, 0x00B2, 0x00B3, 0x00B9,
          0x2013, 0x2014, 0x2018, 0x2019, 0x201A, 0x201C, 0x201D, 0x201E, 0x2026}
+# Símbolos sem decomposição NFD (não têm "base" para herdar caixa/avanço):
+# ª º – travessão — sem glifo no SGktjw o texto sai em coluna vertical de glifos errados.
+SYMBOLS = {0x00AA, 0x00BA, 0x2013, 0x2014, 0x2018, 0x2019, 0x201C, 0x201D, 0x2026}
 
 
 def char_set():
@@ -137,6 +140,52 @@ def patch_font(src, dst, donor, stats):
         g = pen.glyph()
         adv = t_adv
         # se o glifo ficou mais largo que o avanço, centraliza dentro do avanço
+        if g.numberOfContours:
+            g.recalcBounds(glyf)
+            if g.xMin < 0 or g.xMax > adv:
+                shift = int(round((adv - (g.xMax - g.xMin)) / 2 - g.xMin))
+                from fontTools.ttLib.tables._g_l_y_f import GlyphCoordinates
+                g.coordinates = GlyphCoordinates([(x + shift, y) for (x, y) in g.coordinates])
+                g.recalcBounds(glyf)
+        lsb = int(g.xMin) if g.numberOfContours else 0
+        glyf.glyphs[tname] = g
+        metrics[tname] = (adv, lsb)
+        if is_new:
+            glyph_order.append(tname)
+            new_names.append(tname)
+            for table in font["cmap"].tables:
+                if table.isUnicode():
+                    table.cmap[cp] = tname
+            added += 1
+        else:
+            fixed += 1
+
+    # Símbolos/pontuação sem decomposição: copia o desenho do doador com escala
+    # uniforme (upm destino / upm doador) e o avanço proporcional do doador.
+    ds = upm / float(donor["head"].unitsPerEm)
+    for cp in sorted(SYMBOLS):
+        dname = dcmap.get(cp)
+        if not dname:
+            skipped += 1
+            continue
+        tname = cmap.get(cp)
+        if tname:
+            old_adv, _ = hmtx[tname]
+            if old_adv and old_adv <= upm * 1.2:
+                skipped += 1
+                continue
+            is_new = False
+        else:
+            tname = "uni%04X" % cp
+            if tname in glyph_order:
+                tname = "uni%04X.local" % cp
+            is_new = True
+        rec = DecomposingRecordingPen(dgs)
+        dgs[dname].draw(rec)
+        pen = TTGlyphPen(None)
+        rec.replay(TransformPen(pen, (ds, 0, 0, ds, 0, 0)))
+        g = pen.glyph()
+        adv = max(1, int(round(donor["hmtx"][dname][0] * ds)))
         if g.numberOfContours:
             g.recalcBounds(glyf)
             if g.xMin < 0 or g.xMax > adv:

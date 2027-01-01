@@ -219,8 +219,12 @@ export function widenSkinXml(text, cfg = {}, fileName = "", ctx = {}) {
     const entLower = String(ctrl.entity || "").toLowerCase();
     if (skipEntities.has(entLower)) continue;
     const hasText = Boolean(props.Text || props.HtmlText);
+    // Sem texto no XML não há largura a medir: alargar às cegas aumentava ícones,
+    // botões-imagem e fundos (ex.: Golpes: ícones 136->184, Background 1920->2592).
+    // Ajustes de layout desses controles vão em 05_review/ui_widen.json (edits).
+    if (!hasText) continue;
     const entOk = entities.has(entLower);
-    if (!hasText && !entOk) continue;
+    if (!entOk && !hasText) continue;
     if (nameLower && skipRe.test(nameLower) && !hasText) continue;
     const oldW = Number(props.Width.value);
     if (!Number.isFinite(oldW) || oldW <= 0) continue;

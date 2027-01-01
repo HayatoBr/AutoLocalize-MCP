@@ -26,14 +26,15 @@ Referência: **Wushu Chronicles 2** (Steam, `wlz2/01_client/res/*.package`, PCK0
 | `res/share/**.xml` | allowlist `XML_RULES` em `scripts/flexi-text.mjs` | atributos exibidos: `menu@Name` (npc_menu), `property@Name/Desc` (skill/buff, rule/newschool, item, modifypack...), `data@Name` (talenttree), `guide`/`struct`/`ai`/`columns` ficam **fora** (nota de editor) | comentários `<!-- -->` e atributos técnicos não entram; 10.553 registros UTF-8 + 565 em 19 XML GBK |
 | `res/ini/**.xml` | allowlist (`face`, `title`, `map`, `mainhall_active`, `gui*`) | rótulos de criação de personagem/títulos/mapas | `.ini` desta instalação só tem CJK em comentários (`fight_word.ini`, `quality_level.ini`) → não gera registro |
 | `res/text/chineset/*`, `res/text/english/*`, `nickname/*.csv`, `res/default/text/zh_cn` | — | tradicional inativo, pivô EN legado desalinhado, pools de nomes aleatórios, texto do editor/engine | fora da tradução nesta etapa |
-| `res_1.package` (fontes) | `scripts/flexi-font-patch.py` + `scripts/flexi-font-build.mjs` | glifos acentuados de `SGktjw.ttf`/`SGdbs_GBK.ttf`/`sghtjw2.ttf`/`sgshjw.ttf` (`font/` e `fonts/`) não existiam ou tinham avanço de largura cheia; o script redesenha cada acento a partir do doador `fonts/wrya.ttf` na caixa do glifo base e com o avanço do base | `fzcy_gbk.ttf`/`sgszjw.ttf` fora: `hmtx` truncado em 2 B quebra o save do `fontTools`; `res_2_1.package` tem texturas de UI com CJK queimado (botões do menu `gui/dl/*.png` já refeitos com PIL/fonte de pincel) |
+| `res_1.package` (fontes) | `scripts/flexi-font-patch.py` + `scripts/flexi-font-build.mjs` | glifos acentuados de `SGktjw.ttf`/`SGdbs_GBK.ttf`/`sghtjw2.ttf`/`sgshjw.ttf` (`font/` e `fonts/`) não existiam ou tinham avanço de largura cheia; o script redesenha cada acento a partir do doador `fonts/wrya.ttf` na caixa do glifo base e com o avanço do base. Símbolos sem decomposição (`ª º – — aspas “ ” …`) são copiados do doador com escala uniforme (`upm` destino ÷ doador) e avanço proporcional — sem eles o motor desenha glifos errados empilhados em coluna vertical (nomes de habilidade `… – …` do Golpes) | `fzcy_gbk.ttf`/`sgszjw.ttf` fora: `hmtx` truncado em 2 B quebra o save do `fontTools`; `res_2_1.package` tem texturas de UI com CJK queimado (botões do menu `gui/dl/*.png` já refeitos com PIL/fonte de pincel) |
 
 ## 3. Estouro de largura (caixas de texto)
 
 - A UI do Flexi define geometria em XML de skin:
   `<control name="lbl_x" entity="Label"><prop Width="655" Height="252" Left="46" .../></control>`.
-- `scripts/flexi-build.mjs` alarga os controles de texto (`Label/Button/Edit/...` ou `prop`
-  com `Text`/`HtmlText`) em `res/skin/**.xml` e nas duas dicas de item em XML de skin
+- `scripts/flexi-build.mjs` alarga só controles com `Text`/`HtmlText` no XML (controles
+  só de imagem/ícone/botão-imagem e fundos ficam com a geometria original; antes o fator
+  136→184 nos ícones do Golpes e 1920→2592 no `Background`) em `res/skin/**.xml` e nas duas dicas de item em XML de skin
   (`res/skin/form_equip/itemtips_*.ui`): `Width *= factor` (padrão **1.35**), limitado
   à largura do controle pai; centralizado (`HAnchor=Center` ou `0.5/0.5`): `Left -= Δ/2` e
   `Right -= Δ/2`; alinhado à direita: `Left -= Δ`; à esquerda: `Right -= Δ`.
