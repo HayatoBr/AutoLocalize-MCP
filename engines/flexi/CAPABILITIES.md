@@ -26,7 +26,7 @@ Referência: **Wushu Chronicles 2** (Steam, `wlz2/01_client/res/*.package`, PCK0
 | `res/share/**.xml` | allowlist `XML_RULES` em `scripts/flexi-text.mjs` | atributos exibidos: `menu@Name` (npc_menu), `property@Name/Desc` (skill/buff, rule/newschool, item, modifypack...), `data@Name` (talenttree), `guide`/`struct`/`ai`/`columns` ficam **fora** (nota de editor) | comentários `<!-- -->` e atributos técnicos não entram; 10.553 registros UTF-8 + 565 em 19 XML GBK |
 | `res/ini/**.xml` | allowlist (`face`, `title`, `map`, `mainhall_active`, `gui*`) | rótulos de criação de personagem/títulos/mapas | `.ini` desta instalação só tem CJK em comentários (`fight_word.ini`, `quality_level.ini`) → não gera registro |
 | `res/text/chineset/*`, `res/text/english/*`, `nickname/*.csv`, `res/default/text/zh_cn` | — | tradicional inativo, pivô EN legado desalinhado, pools de nomes aleatórios, texto do editor/engine | fora da tradução nesta etapa |
-| `res_1.package` (fontes) | `scripts/unity-patch-font.py` não serve | fontes `SGktjw.ttf`, `fzcy_gbk.ttf`, `SGdbs_GBK.ttf` sem acentos PT-BR; `wrya.ttf`/`simsun.ttc`/`syzt-e.otf` cobrem | corrigir por doador/mapeamento no build de fontes (etapa seguinte) |
+| `res_1.package` (fontes) | `scripts/flexi-font-patch.py` + `scripts/flexi-font-build.mjs` | glifos acentuados de `SGktjw.ttf`/`SGdbs_GBK.ttf`/`sghtjw2.ttf`/`sgshjw.ttf` (`font/` e `fonts/`) não existiam ou tinham avanço de largura cheia; o script redesenha cada acento a partir do doador `fonts/wrya.ttf` na caixa do glifo base e com o avanço do base | `fzcy_gbk.ttf`/`sgszjw.ttf` fora: `hmtx` truncado em 2 B quebra o save do `fontTools`; `res_2_1.package` tem texturas de UI com CJK queimado (botões do menu `gui/dl/*.png` já refeitos com PIL/fonte de pincel) |
 
 ## 3. Estouro de largura (caixas de texto)
 
@@ -36,9 +36,11 @@ Referência: **Wushu Chronicles 2** (Steam, `wlz2/01_client/res/*.package`, PCK0
   com `Text`/`HtmlText`) em `res/skin/**.xml`: `Width *= factor` (padrão **1.35**), limitado
   à largura do controle pai; centralizado (`HAnchor=Center` ou `0.5/0.5`): `Left -= Δ/2` e
   `Right -= Δ/2`; alinhado à direita: `Left -= Δ`; à esquerda: `Right -= Δ`.
-- Ajuste fino por arquivo/controle em `projects/<slug>/05_review/ui_widen.json`
-  (`factor`, `minWidth`, `skipNameRe`, `overrides: {"regex": 1.25}`). Relatório em
-  `06_build/ui_widen_report.json` (controle, largura antiga/nova).
+- `MultiTextBox` também é alargado; se o controle tem `ViewRect="l,t,w,h"` o `w` acompanha
+  o novo `Width`. Ajuste fino em `projects/<slug>/05_review/ui_widen.json` (`factor`,
+  `minWidth`, `skipNameRe`, `overrides: {"regex": 1.25}` e `edits: [{file, name, prop,
+  value}]` aplicado depois do fator; `name` casa com nome OU entity). Relatório em
+  `06_build/ui_widen_report.json` (controle, largura antiga/nova ou `edit`).
 - Limitação: formas com `ClipChildren="true"` cortam se o filho crescer além do pai; por isso
   o clamp é a largura do pai − 4. Validar no jogo e ajustar `factor`/`overrides` por tela.
 

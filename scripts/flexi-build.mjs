@@ -34,7 +34,7 @@ function loadWidenConfig(projDir) {
     enabled: true,
     factor: 1.35,
     minWidth: 36,
-    entities: ["Label", "Button", "RadioButton", "CheckBox", "Edit", "RichText", "HyperLink", "Static", "Tab", "Text"],
+    entities: ["Label", "Button", "RadioButton", "CheckBox", "Edit", "RichText", "HyperLink", "Static", "Tab", "Text", "MultiTextBox"],
     skipNameRe: "icon|img|image|close|min|max|num|hp|mp|exp|bar|slider|thumb|arrow|bg|mask|line|frame|dot|circle|cursor|check$|value|count|gold|money|coin|time|level|lvl|point|slot|cell|grid|page|index|hot|key|tag$|mark$|new$|red$|select$",
     overrides: {},
   };
@@ -46,10 +46,10 @@ function loadWidenConfig(projDir) {
   }
 }
 
-const TEXT_ENTITIES = new Set(["Label", "Button", "RadioButton", "CheckBox", "Edit", "RichText", "HyperLink", "Static", "Tab", "Text"]);
+const TEXT_ENTITIES = new Set(["Label", "Button", "RadioButton", "CheckBox", "Edit", "RichText", "HyperLink", "Static", "Tab", "Text", "MultiTextBox"]);
 
 /** Calcula e aplica o alargamento das caixas de texto de um XML de skin. */
-export function widenSkinXml(text, cfg = {}) {
+export function widenSkinXml(text, cfg = {}, fileName = "") {
   const factor = Number(cfg.factor) > 0 ? Number(cfg.factor) : 1.35;
   const minWidth = Number(cfg.minWidth) >= 0 ? Number(cfg.minWidth) : 36;
   const entities = new Set((cfg.entities || []).map((e) => String(e).toLowerCase()));
@@ -143,6 +143,13 @@ export function widenSkinXml(text, cfg = {}) {
     const centered = anchor.includes("center") || (minA === 0.5 && maxA === 0.5);
     const rightAnchored = anchor.includes("right");
     edits.push({ ...props.Width, value: String(newW) });
+    // MultiTextBox: ViewRect="l,t,w,h" define a área visível; acompanha a nova largura
+    if (props.ViewRect) {
+      const vr = props.ViewRect.value.split(",").map((s) => Number(s.trim()));
+      if (vr.length >= 4 && vr.every((n) => Number.isFinite(n)) && vr[2] !== newW) {
+        edits.push({ ...props.ViewRect, value: `${vr[0]},${vr[1]},${newW},${vr[3]}` });
+      }
+    }
     if (centered) {
       const half = Math.round(realDelta / 2);
       if (props.Left) edits.push({ ...props.Left, value: String(Number(props.Left.value) - half) });
@@ -153,6 +160,22 @@ export function widenSkinXml(text, cfg = {}) {
       edits.push({ ...props.Right, value: String(Number(props.Right.value) - realDelta) });
     }
     changes.push({ control: ctrl.name, entity: ctrl.entity, oldWidth: oldW, newWidth: newW, factor: f, hasText });
+  }
+  // Ajustes explícitos por tela (05_review/ui_widen.json -> edits), aplicados depois
+  // do alargamento: { file: "regex", name: "regex", prop: "Left", value: "40" }.
+  for (const ed of cfg.edits || []) {
+    const fRe = ed.file ? new RegExp(ed.file, "i") : null;
+    if (fRe && !fRe.test(fileName)) continue;
+    const nRe = new RegExp(ed.name, "i");
+    for (const ctrl of controls) {
+      if (!ctrl.prop) continue;
+      if (!nRe.test(ctrl.name) && !nRe.test(ctrl.entity)) continue;
+      const p = ctrl.prop[ed.prop];
+      if (!p) continue;
+      if (p.value === String(ed.value)) continue;
+      edits.push({ start: p.start, end: p.end, value: String(ed.value) });
+      changes.push({ control: ctrl.name, entity: ctrl.entity, edit: `${ed.prop}=${ed.value}`, hasText: Boolean(ctrl.prop.Text || ctrl.prop.HtmlText) });
+    }
   }
   edits.sort((a, b) => b.start - a.start);
   let out = text;
@@ -224,7 +247,7 @@ export function buildProject({ projectSlug, packages = [], widenUI = true, dryRu
         }
       }
       if (isSkin && widenCfg.enabled) {
-        const w = widenSkinXml(text, widenCfg);
+        const w = widenSkinXml(text, widenCfg, relFile);
         if (w.changes.length) {
           text = w.text;
           fileWidened = w.changes.length;
