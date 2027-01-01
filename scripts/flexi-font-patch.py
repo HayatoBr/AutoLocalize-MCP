@@ -124,6 +124,26 @@ def patch_font(src, dst, donor, stats):
                 skipped += 1
                 continue
             is_new = False
+            # i acentuado (í, ì): o glifo nativo já tem o desenho certo (i sem pingo
+            # + acento da própria fonte), só está centralizado no em e com avanço cheio.
+            # O doador (YaHei) esticado na caixa estreita do "i" virava um bloco largo;
+            # aqui só desloca o glifo nativo para o centro do avanço base e troca o avanço.
+            if base == "i" and glyf is not None:
+                tb2 = glyph_bounds(glyph_set, tname)
+                if tb2 and tb2[2] > tb2[0]:
+                    bc = (t_xmin + t_xmax) / 2.0
+                    dx = int(round(bc - (tb2[0] + tb2[2]) / 2.0))
+                    rec0 = DecomposingRecordingPen(glyph_set)
+                    glyph_set[tname].draw(rec0)
+                    pen0 = TTGlyphPen(None)
+                    rec0.replay(TransformPen(pen0, (1, 0, 0, 1, dx, 0)))
+                    g0 = pen0.glyph()
+                    g0.recalcBounds(glyf)
+                    lsb0 = int(g0.xMin) if g0.numberOfContours else 0
+                    glyf.glyphs[tname] = g0
+                    metrics[tname] = (t_adv, lsb0)
+                    fixed += 1
+                    continue
         else:
             tname = "uni%04X" % cp
             if tname in glyph_order:

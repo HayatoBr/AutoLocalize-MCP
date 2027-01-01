@@ -338,7 +338,8 @@ export function widenSkinXml(text, cfg = {}, fileName = "", ctx = {}) {
       if (!nRe.test(ctrl.name) && !nRe.test(ctrl.entity)) continue;
       const p = ctrl.prop[ed.prop];
       if (!p) continue;
-      if (p.value === String(ed.value)) continue;
+      // Sempre registra como explícito (mesmo com o valor original igual) para
+      // cancelar um edit automático da mesma prop (ex.: troca de Font por fit).
       edits.push({ start: p.start, end: p.end, value: String(ed.value), explicit: true });
       changes.push({ control: ctrl.name, entity: ctrl.entity, edit: `${ed.prop}=${ed.value}`, hasText: Boolean(ctrl.prop.Text || ctrl.prop.HtmlText) });
     }

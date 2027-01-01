@@ -26,7 +26,7 @@ Referência: **Wushu Chronicles 2** (Steam, `wlz2/01_client/res/*.package`, PCK0
 | `res/share/**.xml` | allowlist `XML_RULES` em `scripts/flexi-text.mjs` | atributos exibidos: `menu@Name` (npc_menu), `property@Name/Desc` (skill/buff, rule/newschool, item, modifypack...), `data@Name` (talenttree), `guide`/`struct`/`ai`/`columns` ficam **fora** (nota de editor) | comentários `<!-- -->` e atributos técnicos não entram; 10.553 registros UTF-8 + 565 em 19 XML GBK |
 | `res/ini/**.xml` | allowlist (`face`, `title`, `map`, `mainhall_active`, `gui*`) | rótulos de criação de personagem/títulos/mapas | `.ini` desta instalação só tem CJK em comentários (`fight_word.ini`, `quality_level.ini`) → não gera registro |
 | `res/text/chineset/*`, `res/text/english/*`, `nickname/*.csv`, `res/default/text/zh_cn` | — | tradicional inativo, pivô EN legado desalinhado, pools de nomes aleatórios, texto do editor/engine | fora da tradução nesta etapa |
-| `res_1.package` (fontes) | `scripts/flexi-font-patch.py` + `scripts/flexi-font-build.mjs` | glifos acentuados de `SGktjw.ttf`/`SGdbs_GBK.ttf`/`sghtjw2.ttf`/`sgshjw.ttf` (`font/` e `fonts/`) não existiam ou tinham avanço de largura cheia; o script redesenha cada acento a partir do doador `fonts/wrya.ttf` na caixa do glifo base e com o avanço do base. Símbolos sem decomposição (`ª º – — aspas “ ” …`) são copiados do doador com escala uniforme (`upm` destino ÷ doador) e avanço proporcional — sem eles o motor desenha glifos errados empilhados em coluna vertical (nomes de habilidade `… – …` do Golpes) | `fzcy_gbk.ttf`/`sgszjw.ttf` fora: `hmtx` truncado em 2 B quebra o save do `fontTools`; `res_2_1.package` tem texturas de UI com CJK queimado (botões do menu `gui/dl/*.png` já refeitos com PIL/fonte de pincel) |
+| `res_1.package` (fontes) | `scripts/flexi-font-patch.py` + `scripts/flexi-font-build.mjs` | glifos acentuados de `SGktjw.ttf`/`SGdbs_GBK.ttf`/`sghtjw2.ttf`/`sgshjw.ttf` (`font/` e `fonts/`) não existiam ou tinham avanço de largura cheia; o script redesenha cada acento a partir do doador `fonts/wrya.ttf` na caixa do glifo base e com o avanço do base; exceção: `í`/`ì` nativos (base `i`) só são deslocados para o centro do avanço base, porque o doador esticado na caixa estreita do "i" virava um bloco largo. Símbolos sem decomposição (`ª º – — aspas “ ” …`) são copiados do doador com escala uniforme (`upm` destino ÷ doador) e avanço proporcional — sem eles o motor desenha glifos errados empilhados em coluna vertical (nomes de habilidade `… – …` do Golpes) | `fzcy_gbk.ttf`/`sgszjw.ttf` fora: `hmtx` truncado em 2 B quebra o save do `fontTools`; `res_2_1.package` tem texturas de UI com CJK queimado (botões do menu `gui/dl/*.png` já refeitos com PIL/fonte de pincel) |
 
 ## 3. Estouro de largura (caixas de texto)
 
@@ -43,7 +43,8 @@ Referência: **Wushu Chronicles 2** (Steam, `wlz2/01_client/res/*.package`, PCK0
   o novo `Width`. Ajuste fino em `projects/<slug>/05_review/ui_widen.json` (`factor`,
   `minWidth`, `skipNameRe`, `overrides: {"regex": 1.25}` e `edits: [{file, name, prop,
   value}]` aplicado depois do fator; `name` casa com nome OU entity; um edit explícito
-  substitui o edit automático da mesma prop). Relatório em
+  substitui o edit automático da mesma prop, mesmo com valor igual ao original (cancela
+  troca automática de `Font` por `_fitNN`)). Relatório em
   `06_build/ui_widen_report.json` (controle, largura antiga/nova ou `edit`).
 - Limitação: formas com `ClipChildren="true"` cortam se o filho crescer além do pai; por isso
   o clamp é a largura do pai − 4. Validar no jogo e ajustar `factor`/`overrides` por tela.

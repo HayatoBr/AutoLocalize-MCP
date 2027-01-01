@@ -6,6 +6,12 @@ consolidado fica em `STATUS.md`; as capacidades vigentes em
 
 ## Histórico de versões
 
+**Pós-v0.40.0 (Poder interno, Menu Missão e glifo "í" nativo; 31 tools, 136 testes — 01/01/2027):**
+- **Glifo "í" (`scripts/flexi-font-patch.py`, `res_1.package`):** o "í"/"ì" nativo do `SGktjw.ttf` já tem o desenho certo (i sem pingo + acento da fonte), só estava centralizado no em (avanço 256). Agora o glifo existente é deslocado para o centro do avanço base e recebe o avanço base (66); antes o doador YaHei esticado na caixa estreita do "i" virava um bloco largo. `res_1.package` 847.453.303 B, md5 `969ca2e1e90f8d4a42706dd2b1df1197`, 8 TTF, verify 5.872/5.872.
+- **Poder interno (`form_martial_mana.xml`, `form_martial_mana_tips.xml`):** botão `Cultivo` (`btn_upgrade`) Left 347→430, `lbl_need_cultivation` Width 290/Font 18; nome da lista `lbl_list_mana_name` Left -207/Width 320/Font 18 (volta para a direita do ícone) e nível `mtb_mana_level` Left 87/Width 130/Font 18; barra inferior `groupbox_1` Width 900 com textos encurtados ("Arraste o ícone para equipar", "Segure para entrar nos meridianos") e ícones/textos em sequência (mouse 190, texto 222, F 530, texto 574, Font 22); "Praticar acupontos 0/1" com espaço. Tooltip: descrições com `<br>` em fim de palavra (principal, auxílio e histórico, 508 px), `mtb_desc_xuedao` Font 16/Height 60, `mtb_desc_hit` Height 128, `gb_main` Height 708.
+- **Menu Missão (`form_task.xml`, `quest.idres`):** ícones de estado `lbl_state_1..3` Left 388/Top 18 (direita do botão, fora do texto); `mltb_desc` Height 520; 402 descrições `task_desc_*`/`desc_task_*` re-quebradas com `<br>` em fim de palavra a 690 px com `WDJH_SH24` (altura real 26 px).
+- **Build (`scripts/flexi-build.mjs`):** um edit explícito agora é registrado mesmo quando o valor é igual ao original, para cancelar a troca automática da mesma prop (ex.: `Font` → `_fitNN`). `res_2.package` 278.646.947 B, md5 `c15e8a8a2fc32ddecbfeb1f2c4f409bc`, 246 arquivos, 27.296 registros, 2.850 alterações, verify 7.815/7.815, 0 CJK em `interface.idres`; `res_1` e `res_2` instalados no jogo (md5 iguais ao build), `npm test` 136/136; jogo não foi aberto.
+
 **Pós-v0.40.0 (Menu Meridianos: tarja dos botões maior; build preserva textos de runtime; 31 tools, 136 testes — 01/01/2027):**
 o usuário mostrou a lista de meridianos com os nomes PT-BR passando da tarja e pediu para avaliar aumentá-la.
 
