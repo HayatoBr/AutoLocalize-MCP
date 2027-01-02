@@ -136,6 +136,7 @@ export const XML_RULES = [
   { re: /^res\/share\/rule\/newschool\/.*\.xml$/i, attrs: ["data@Name", "data@Desc", "property@Name", "property@Desc", "property@MainSkill", "property@Mgr"] },
   { re: /^res\/share\/rule\/(?!mount|condition|newschool).*\.xml$/i, attrs: ["property@Name", "property@Desc", "data@Name"] },
   { re: /^res\/share\/quest\/.*\.xml$/i, attrs: ["property@name"] },
+  { re: /^res\/share\/skill\/keyboard_transfer\.xml$/i, attrs: ["property@ShowName"] },
   { re: /^res\/share\/skill\/buff\/.*\.xml$/i, attrs: ["property@Name", "property@Desc"] },
   { re: /^res\/share\/skill\/char\/.*\.xml$/i, attrs: ["property@Name"] },
   { re: /^res\/share\/scene\/clone_scene\/.*\.xml$/i, attrs: ["property@Name"] },
